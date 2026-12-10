@@ -137,7 +137,7 @@ pub fn node_color(node: &Node, claudes: &[String]) -> Color32 {
 pub fn node_radius(node_id: &str, graph: &Graph, back_links: &HashMap<String, Vec<String>>) -> f32 {
     let out = graph.nodes.get(node_id).map(|n| n.connects.len()).unwrap_or(0);
     let inn = back_links.get(node_id).map(|v| v.len()).unwrap_or(0);
-    (4.0 + (out + inn) as f32).min(18.0)
+    (4.0 + (out + inn) as f32).clamp(6.0, 18.0)
 }
 
 pub fn node_opacity(node: &Node) -> f32 {

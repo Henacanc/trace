@@ -228,7 +228,8 @@ impl eframe::App for SynapseApp {
         // Filter bar: fixed 48px, content fades via filter_t opacity lerp
         egui::TopBottomPanel::top("header")
             .exact_height(48.0)
-            .frame(egui::Frame::none()  // transparent — buttons float on canvas
+            .frame(egui::Frame::none()
+                .fill(Color32::from_rgb(10, 10, 15))
                 .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
                 .inner_margin(egui::Margin::symmetric(16.0, 0.0)))
             .show(ctx, |ui| {
