@@ -90,15 +90,30 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         app.selected = clicked_id;
     }
     if response.drag_started() { app.drag_node = drag_start; }
-    if drag_done               { app.drag_node = None; }
+    if drag_done {
+        // Zero velocity so the node doesn't fly away after release
+        if let Some(ref id) = app.drag_node {
+            if let Some(n) = app.sim.nodes.iter_mut().find(|n| &n.id == id) {
+                n.vel   = Vec2::ZERO;
+                n.fixed = false;
+            }
+        }
+        app.drag_node = None;
+    }
 
-    // Node drag: move sim node to cursor world position
+    // Node drag: lerp node toward cursor at 0.3/frame, cap delta at 20px
     if drag_going {
         if let (Some(id), Some(pos)) = (app.drag_node.clone(), drag_cur) {
-            let world = screen_to_world(pos, app.pan, app.zoom, rect);
+            let target = screen_to_world(pos, app.pan, app.zoom, rect);
             if let Some(n) = app.sim.nodes.iter_mut().find(|n| n.id == id) {
-                n.pos   = world;
                 n.fixed = true;
+                let raw_delta = (target - n.pos) * 0.3_f32;
+                let capped = if raw_delta.length() > 20.0 {
+                    raw_delta.normalized() * 20.0
+                } else {
+                    raw_delta
+                };
+                n.pos += capped;
             }
         }
     }
@@ -169,14 +184,12 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         let opacity = if visible { graph::node_opacity(node) } else { 0.05 };
         let base    = graph::node_color(node, claudes);
 
-        // 4-layer glow: outer → inner at 3x / 2x / 1.5x / 1x radius
-        painter.circle_filled(sp, r * 3.0_f32, base.gamma_multiply(opacity * 0.08));
-        painter.circle_filled(sp, r * 2.0_f32, base.gamma_multiply(opacity * 0.15));
-        painter.circle_filled(sp, r * 1.5_f32, base.gamma_multiply(opacity * 0.25));
-        painter.circle_filled(sp, r,            base.gamma_multiply(opacity * 0.60));
-
-        let sw = if sel == Some(sim_node.id.as_str()) { 3.0_f32 } else { 1.5_f32 };
-        painter.circle_stroke(sp, r, Stroke::new(sw, base.gamma_multiply(opacity * 0.7)));
+        // Flat filled circle + 1px border at 60% alpha
+        let is_sel = sel == Some(sim_node.id.as_str());
+        painter.circle_filled(sp, r, base.gamma_multiply(opacity));
+        let border_alpha = if is_sel { 1.0_f32 } else { 0.60_f32 };
+        let border_w    = if is_sel { 2.0_f32  } else { 1.0_f32  };
+        painter.circle_stroke(sp, r, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
 
         // Collapse badge: show child count when collapsed
         if collapsed.contains(&sim_node.id) {

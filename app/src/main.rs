@@ -35,6 +35,9 @@ pub struct SynapseApp {
     pub hover:      Option<String>,
     pub drag_node:  Option<String>,
     pub collapsed:  HashSet<String>, // node ids that are collapsed (children hidden)
+    // Panel animation [0,1]: 0=hidden, 1=visible
+    pub panel_t:    f32, // detail panel (right side)
+    pub filter_t:   f32, // filter bar (top)
     // Tray (feature-gated; libayatana-appindicator3-dev required on Linux)
     #[cfg(feature = "tray")]
     tray:     Option<tray_icon::TrayIcon>,
@@ -75,6 +78,8 @@ impl SynapseApp {
             hover: None,
             drag_node: None,
             collapsed: HashSet::new(),
+            panel_t:  0.0,
+            filter_t: 1.0,
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -183,7 +188,26 @@ impl eframe::App for SynapseApp {
             }
         }
 
-        // Panels
+        // ── Panel animation ──────────────────────────────────────────────────
+        // Lerp factor ~0.12/frame → reaches ~0.9 in ~18 frames ≈ 150ms at 60fps
+        const LERP: f32 = 0.12;
+
+        // Detail panel: open when something is selected
+        let detail_target = if self.selected.is_some() { 1.0_f32 } else { 0.0_f32 };
+        self.panel_t += (detail_target - self.panel_t) * LERP;
+
+        // Filter bar: check cursor proximity to top edge of window
+        let cursor_y = ctx.input(|i| i.pointer.latest_pos().map(|p| p.y).unwrap_or(1000.0));
+        let filter_target = if cursor_y < 40.0 { 1.0_f32 } else { 0.0_f32 };
+        self.filter_t += (filter_target - self.filter_t) * LERP;
+
+        if (self.panel_t - detail_target).abs() > 0.001
+            || (self.filter_t - filter_target).abs() > 0.001
+        {
+            ctx.request_repaint();
+        }
+
+        // ── Panels ───────────────────────────────────────────────────────────
         let panel_frame = |border_side: &str| {
             let stroke = match border_side {
                 "bottom" => egui::Stroke::new(1.0_f32, BG_BORDER),
@@ -195,11 +219,15 @@ impl eframe::App for SynapseApp {
                 .inner_margin(egui::Margin::symmetric(16.0, 0.0))
         };
 
+        // Filter bar: collapses to 4px strip, expands to 48px
+        let filter_h = 4.0_f32 + self.filter_t * 44.0_f32;
         egui::TopBottomPanel::top("header")
-            .exact_height(48.0)
+            .exact_height(filter_h)
             .frame(panel_frame("bottom"))
             .show(ctx, |ui| {
-                panel::filter_bar(ui, self);
+                if self.filter_t > 0.1 {
+                    panel::filter_bar(ui, self);
+                }
             });
 
         egui::TopBottomPanel::bottom("legend")
@@ -209,15 +237,18 @@ impl eframe::App for SynapseApp {
                 panel::stats_bar(ui, self);
             });
 
-        let has_sel = self.selected.is_some();
-        egui::SidePanel::right("detail")
-            .exact_width(320.0)
-            .frame(egui::Frame::none().fill(BG_PANEL)
-                .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
-                .inner_margin(egui::Margin::same(0.0)))
-            .show_animated(ctx, has_sel, |ui| {
-                panel::detail_panel(ui, self);
-            });
+        // Detail panel: slides in from right
+        let detail_w = (self.panel_t * 320.0_f32).max(0.0);
+        if detail_w > 1.0 {
+            egui::SidePanel::right("detail")
+                .exact_width(detail_w)
+                .frame(egui::Frame::none().fill(BG_PANEL)
+                    .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
+                    .inner_margin(egui::Margin::same(0.0)))
+                .show(ctx, |ui| {
+                    panel::detail_panel(ui, self);
+                });
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG_CANVAS))

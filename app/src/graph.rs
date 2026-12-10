@@ -118,13 +118,13 @@ pub fn back_links(graph: &Graph) -> HashMap<String, Vec<String>> {
 
 fn type_base_color(t: &NodeType) -> Color32 {
     match t {
-        NodeType::Code      => Color32::from_rgb(0x4F, 0xC3, 0xF7),
-        NodeType::Decision  => Color32::from_rgb(0xFF, 0xB7, 0x4D),
-        NodeType::Research  => Color32::from_rgb(0x81, 0xC7, 0x84),
-        NodeType::Error     => Color32::from_rgb(0xEF, 0x53, 0x50),
-        NodeType::Discovery => Color32::from_rgb(0xFF, 0xF1, 0x76),
-        NodeType::Plan      => Color32::from_rgb(0xCE, 0x93, 0xD8),
-        NodeType::Handoff   => Color32::from_rgb(0xFF, 0xFF, 0xFF),
+        NodeType::Code      => Color32::from_rgb(0x1a, 0x6b, 0x8a),
+        NodeType::Decision  => Color32::from_rgb(0x8a, 0x4f, 0x1a),
+        NodeType::Research  => Color32::from_rgb(0x2d, 0x6b, 0x3a),
+        NodeType::Error     => Color32::from_rgb(0x8a, 0x1a, 0x1a),
+        NodeType::Discovery => Color32::from_rgb(0x7a, 0x7a, 0x1a),
+        NodeType::Plan      => Color32::from_rgb(0x5a, 0x2d, 0x7a),
+        NodeType::Handoff   => Color32::from_rgb(0x4a, 0x4a, 0x4a),
     }
 }
 
@@ -153,13 +153,13 @@ pub fn node_opacity(node: &Node) -> f32 {
 
 pub fn palette_entries() -> Vec<(&'static str, Color32)> {
     vec![
-        ("code",      Color32::from_rgb(0x4F, 0xC3, 0xF7)),
-        ("decision",  Color32::from_rgb(0xFF, 0xB7, 0x4D)),
-        ("research",  Color32::from_rgb(0x81, 0xC7, 0x84)),
-        ("error",     Color32::from_rgb(0xEF, 0x53, 0x50)),
-        ("discovery", Color32::from_rgb(0xFF, 0xF1, 0x76)),
-        ("plan",      Color32::from_rgb(0xCE, 0x93, 0xD8)),
-        ("handoff",   Color32::from_rgb(0xFF, 0xFF, 0xFF)),
+        ("code",      Color32::from_rgb(0x1a, 0x6b, 0x8a)),
+        ("decision",  Color32::from_rgb(0x8a, 0x4f, 0x1a)),
+        ("research",  Color32::from_rgb(0x2d, 0x6b, 0x3a)),
+        ("error",     Color32::from_rgb(0x8a, 0x1a, 0x1a)),
+        ("discovery", Color32::from_rgb(0x7a, 0x7a, 0x1a)),
+        ("plan",      Color32::from_rgb(0x5a, 0x2d, 0x7a)),
+        ("handoff",   Color32::from_rgb(0x4a, 0x4a, 0x4a)),
     ]
 }
 
