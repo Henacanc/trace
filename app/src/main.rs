@@ -225,15 +225,14 @@ impl eframe::App for SynapseApp {
                 .inner_margin(egui::Margin::symmetric(16.0, 0.0))
         };
 
-        // Filter bar: collapses to 4px strip, expands to 48px
-        let filter_h = 4.0_f32 + self.filter_t * 44.0_f32;
+        // Filter bar: fixed 48px, content fades via filter_t opacity lerp
         egui::TopBottomPanel::top("header")
-            .exact_height(filter_h)
-            .frame(panel_frame("bottom"))
+            .exact_height(48.0)
+            .frame(egui::Frame::none()  // transparent — buttons float on canvas
+                .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
+                .inner_margin(egui::Margin::symmetric(16.0, 0.0)))
             .show(ctx, |ui| {
-                if self.filter_t > 0.1 {
-                    panel::filter_bar(ui, self);
-                }
+                panel::filter_bar(ui, self);
             });
 
         egui::TopBottomPanel::bottom("legend")

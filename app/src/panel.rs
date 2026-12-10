@@ -1,13 +1,19 @@
-use egui::{Color32, RichText, Ui};
+use egui::{Color32, FontId, RichText, Ui};
 
 use crate::{graph, SynapseApp};
 
 // ── Filter bar (top header) ────────────────────────────────────────────────
 
 pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
+    // opacity: filter_t lerps 0→1; multiply into every alpha so the whole
+    // bar fades in/out without height changes
+    let opacity = app.filter_t;
+
     let Some(graph) = app.graph.as_ref() else {
         ui.horizontal_centered(|ui| {
-            ui.label(RichText::new("SYNAPSE").monospace().size(12.0).strong().color(Color32::WHITE));
+            let a = (opacity * 0xee as f32) as u8;
+            ui.label(RichText::new("SYNAPSE").monospace().size(12.0).strong()
+                .color(Color32::from_rgba_unmultiplied(a, a, a, a)));
         });
         return;
     };
@@ -16,24 +22,30 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
     let edge_count: usize = graph.nodes.values().map(|n| n.connects.len()).sum();
     let claudes     = graph.meta.claudes.clone();
     let project     = graph.meta.project.clone();
-    let _ = graph; // release immutable field borrow before mutable access below
+    let _ = graph;
 
     ui.horizontal_centered(|ui| {
-        // Title
+        // Title — fades with opacity
+        let title_a = (opacity * 0xee as f32) as u8;
+        let dim_a   = (opacity * 100.0)       as u8;
         ui.label(RichText::new("SYNAPSE").monospace().size(12.0).strong()
-            .color(Color32::from_rgb(0xee, 0xee, 0xee)));
+            .color(Color32::from_rgba_unmultiplied(title_a, title_a, title_a, title_a)));
         ui.label(RichText::new(&project).monospace().size(10.0)
-            .color(Color32::from_gray(100)));
+            .color(Color32::from_rgba_unmultiplied(dim_a, dim_a, dim_a, dim_a)));
         ui.separator();
 
         // Stats
         ui.label(RichText::new(format!("{node_count} nodes  {edge_count} edges"))
-            .monospace().size(10.0).color(Color32::from_gray(120)));
+            .monospace().size(10.0)
+            .color(Color32::from_rgba_unmultiplied(dim_a, dim_a, dim_a, dim_a)));
         ui.separator();
 
-        // Type filter chips — custom-painted, dark glass lantern style
-        // Using painter directly so egui widget styling never overrides our colors
+        // ── Type filter chips ─────────────────────────────────────────────
+        // Pure painter draws — no egui button widget, no strokes, no borders.
+        // Luminosity only: white at varying alpha. Active = dot below + brighter.
         let cursor_pos = app.cursor_pos;
+        ui.spacing_mut().item_spacing.x = 6.0;
+
         for (label, color) in graph::palette_entries() {
             let node_type: graph::NodeType = match label {
                 "code"      => graph::NodeType::Code,
@@ -45,44 +57,49 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
                 "handoff"   => graph::NodeType::Handoff,
                 _           => continue,
             };
-            let _ = color; // no type color on buttons
+            let _ = color; // no type color on buttons — ever
             let active = app.active_types.contains(&node_type);
 
-            // Allocate rect; cursor position is now exact, not estimated
-            let btn_w = label.len() as f32 * 5.5 + 14.0;
+            // Allocate space; actual rect gives exact center for glow
+            let btn_w = label.len() as f32 * 7.5 + 20.0; // proportional 11px + 10px side padding
             let (rect, resp) = ui.allocate_exact_size(
-                egui::vec2(btn_w, 18.0),
+                egui::vec2(btn_w, 20.0),
                 egui::Sense::click(),
             );
 
+            // Glow: distance [0, 80px] → intensity [1, 0]
             let glow = cursor_pos.map(|cp| {
                 (1.0_f32 - cp.distance(rect.center()) / 80.0).clamp(0.0, 1.0)
             }).unwrap_or(0.0);
 
-            // All-white alpha — pure luminosity, no color
-            let fill_a   = (if active { 0.14_f32 } else { 0.06_f32 } + glow * 0.12).min(1.0);
-            let border_a = (if active { 0.35_f32 } else { 0.15_f32 } + glow * 0.25).min(1.0);
-            let text_a   = (if active { 0.90_f32 } else { 0.55_f32 } + glow * 0.35).min(1.0);
-            let bg_color     = Color32::from_white_alpha((fill_a   * 255.0) as u8);
-            let border_color = Color32::from_white_alpha((border_a * 255.0) as u8);
-            let text_color   = Color32::from_white_alpha((text_a   * 255.0) as u8);
-            let ring_color   = Color32::from_white_alpha((glow * 0.20 * 255.0) as u8);
+            // Brightness only — no color, no border, no ring
+            let bg_a   = (0.05 + glow * 0.17 + if active { 0.10 } else { 0.0 }).min(1.0)
+                         * opacity;
+            let text_a = (0.40 + glow * 0.55).min(1.0) * opacity;
+
+            let bg_color   = Color32::from_white_alpha((bg_a   * 255.0) as u8);
+            let text_color = Color32::from_white_alpha((text_a * 255.0) as u8);
 
             let painter = ui.painter();
             painter.rect_filled(rect, 4.0_f32, bg_color);
-            painter.rect_stroke(rect, 4.0_f32, egui::Stroke::new(1.0_f32, border_color));
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                label,
-                egui::FontId::monospace(9.0),
+                label.to_uppercase(),
+                FontId::proportional(11.0),
                 text_color,
             );
-            if glow > 0.01 {
-                painter.rect_stroke(
-                    rect.expand(2.0),
-                    4.0_f32,
-                    egui::Stroke::new(1.0_f32, ring_color),
+
+            // Active indicator: 2×2 bright white dot centered below button
+            if active {
+                let dot_a = (0.90 * opacity * 255.0) as u8;
+                painter.rect_filled(
+                    egui::Rect::from_center_size(
+                        egui::pos2(rect.center().x, rect.max.y + 4.0),
+                        egui::vec2(2.0, 2.0),
+                    ),
+                    1.0_f32,
+                    Color32::from_white_alpha(dot_a),
                 );
             }
 
@@ -92,13 +109,15 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
             }
         }
 
-        // Always repaint — glow must update on every cursor move
+        // Unconditional repaint — glow must track cursor on every frame
         ui.ctx().request_repaint();
 
         if !app.active_types.is_empty() {
             ui.separator();
+            let clear_a = (opacity * 100.0) as u8;
             if ui.add(egui::Button::new(
-                RichText::new("clear").monospace().size(9.0).color(Color32::from_gray(100))
+                RichText::new("clear").monospace().size(9.0)
+                    .color(Color32::from_rgba_unmultiplied(clear_a, clear_a, clear_a, clear_a))
             ).small().frame(false)).clicked() {
                 app.active_types.clear();
             }
