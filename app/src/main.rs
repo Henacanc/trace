@@ -1,4 +1,5 @@
 mod graph;
+mod render;
 mod sim;
 
 use std::collections::{HashMap, HashSet};
@@ -182,9 +183,7 @@ impl eframe::App for SynapseApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG_CANVAS))
             .show(ctx, |ui| {
-                // Filled by Task 5 (render.rs)
-                ui.label(egui::RichText::new("canvas placeholder")
-                    .color(Color32::from_gray(40)));
+                render::paint_canvas(ui, self);
             });
     }
 }
