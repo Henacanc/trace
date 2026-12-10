@@ -5,9 +5,7 @@ use crate::{graph, SynapseApp};
 // ── Filter bar (top header) ────────────────────────────────────────────────
 
 pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
-    // opacity: filter_t lerps 0→1; multiply into every alpha so the whole
-    // bar fades in/out without height changes
-    let opacity = app.filter_t;
+    let opacity = app.filter_bar_t;
 
     let Some(graph) = app.graph.as_ref() else {
         ui.horizontal_centered(|ui| {
@@ -79,15 +77,11 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
                 (1.0_f32 - cp.distance(rect.center()) / 80.0).clamp(0.0, 1.0)
             }).unwrap_or(0.0);
 
-            // 20% resting bg, 80% resting text; glow adds up to +10% each
-            let bg_a   = (0.20 + glow * 0.10).min(0.30) * opacity;
-            let text_a = (0.80 + glow * 0.10).min(0.90) * opacity;
-
-            let bg_color   = Color32::from_white_alpha((bg_a   * 255.0) as u8);
+            // No box — text brightness only: 50% resting → 95% at full glow
+            let text_a = (0.50 + glow * 0.45).min(0.95) * opacity;
             let text_color = Color32::from_white_alpha((text_a * 255.0) as u8);
 
             let painter = ui.painter();
-            painter.rect_filled(rect, 6.0_f32, bg_color);
 
             // Color dot: 4px radius, type palette color at 90% alpha
             let dot_center = egui::pos2(rect.left() + 10.0, rect.center().y);
@@ -149,27 +143,6 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
                     else      { app.active_claudes.insert(claude.clone()); }
                 }
             }
-        }
-    });
-}
-
-// ── Stats bar (bottom legend) ──────────────────────────────────────────────
-
-pub fn stats_bar(ui: &mut Ui, app: &SynapseApp) {
-    ui.horizontal_centered(|ui| {
-        for (label, color) in graph::palette_entries() {
-            let dot = RichText::new("●").size(8.0).color(color);
-            let txt = RichText::new(label).monospace().size(9.0).color(Color32::from_gray(130));
-            ui.label(dot);
-            ui.label(txt);
-            ui.add_space(6.0);
-        }
-        if let Some(graph) = app.graph.as_ref() {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let schema = &graph.meta.schema_version;
-                ui.label(RichText::new(format!("schema {schema}")).monospace().size(9.0)
-                    .color(Color32::from_gray(60)));
-            });
         }
     });
 }

@@ -38,7 +38,8 @@ impl ForceSimulation {
     /// Advance physics one step. Alpha decays to MIN_ALPHA; sim runs forever with gentle drift.
     pub fn step(&mut self) {
         self.tick = self.tick.wrapping_add(1);
-        self.alpha = (self.alpha * 0.98).max(MIN_ALPHA);
+        self.alpha *= 0.98;
+        if self.alpha < MIN_ALPHA { self.alpha = MIN_ALPHA; } // floor: never freeze
         let alpha = self.alpha;
         let n = self.nodes.len();
 
@@ -67,16 +68,20 @@ impl ForceSimulation {
             if !self.nodes[*j].fixed { forces[*j] -= dir * f; }
         }
 
-        // Center + damping + noise + integrate
+        // Noise: unconditional — fires every frame regardless of alpha
         for (i, node) in self.nodes.iter_mut().enumerate() {
             if node.fixed { continue; }
-            node.vel += forces[i];
-            node.vel += (Vec2::ZERO - node.pos) * 0.015 * alpha; // center
-            // Gentle drift noise — keeps the graph alive at rest
             let nx = tiny_noise(self.tick, i, 0) * 0.4 * MIN_ALPHA;
             let ny = tiny_noise(self.tick, i, 1) * 0.4 * MIN_ALPHA;
             node.vel += Vec2::new(nx, ny);
-            node.vel *= 0.6; // damping
+        }
+
+        // Alpha-scaled forces + center gravity + damping + integrate
+        for (i, node) in self.nodes.iter_mut().enumerate() {
+            if node.fixed { continue; }
+            node.vel += forces[i];
+            node.vel += (Vec2::ZERO - node.pos) * 0.015 * alpha;
+            node.vel *= 0.6;
             node.pos += node.vel;
         }
 

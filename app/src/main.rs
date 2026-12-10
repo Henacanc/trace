@@ -36,8 +36,8 @@ pub struct SynapseApp {
     pub drag_node:  Option<String>,
     pub collapsed:  HashSet<String>, // node ids that are collapsed (children hidden)
     // Panel animation [0,1]: 0=hidden, 1=visible
-    pub panel_t:    f32, // detail panel (right side)
-    pub filter_t:   f32, // filter bar (top)
+    pub panel_t:      f32, // detail panel (right side)
+    pub filter_bar_t: f32, // filter bar: 0=collapsed (4px strip), 1=expanded (48px)
     // Last known cursor position (updated every frame)
     pub cursor_pos: Option<egui::Pos2>,
     // Tray (feature-gated; libayatana-appindicator3-dev required on Linux)
@@ -80,8 +80,8 @@ impl SynapseApp {
             hover: None,
             drag_node: None,
             collapsed: HashSet::new(),
-            panel_t:   0.0,
-            filter_t:  1.0,
+            panel_t:      0.0,
+            filter_bar_t: 0.0,
             cursor_pos: None,
             #[cfg(feature = "tray")]
             tray,
@@ -178,11 +178,9 @@ impl eframe::App for SynapseApp {
                 }
             }
         }
-        ctx.request_repaint_after(Duration::from_secs(2));
-
-        // Advance simulation every frame (runs continuously for alive feel)
+        // Advance simulation every frame; repaint every 50 ms minimum so it never freezes
         for _ in 0..5 { self.sim.step(); }
-        ctx.request_repaint();
+        ctx.request_repaint_after(Duration::from_millis(50));
 
         // Escape: deselect
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -223,45 +221,34 @@ impl eframe::App for SynapseApp {
         let detail_target = if self.selected.is_some() { 1.0_f32 } else { 0.0_f32 };
         self.panel_t += (detail_target - self.panel_t) * LERP;
 
-        // Filter bar: check cursor proximity to top edge of window
-        let cursor_y = self.cursor_pos.map(|p| p.y).unwrap_or(1000.0);
-        let filter_target = if cursor_y < 52.0 { 1.0_f32 } else { 0.0_f32 };
-        self.filter_t += (filter_target - self.filter_t) * LERP;
+        // Filter bar: step-based animation (0.08/frame ≈ 13 frames to open/close)
+        let near_top = self.cursor_pos.map(|p| p.y < 52.0).unwrap_or(false);
+        if near_top { self.filter_bar_t = (self.filter_bar_t + 0.08).min(1.0); }
+        else        { self.filter_bar_t = (self.filter_bar_t - 0.08).max(0.0); }
 
         if (self.panel_t - detail_target).abs() > 0.001
-            || (self.filter_t - filter_target).abs() > 0.001
+            || (self.filter_bar_t > 0.0 && self.filter_bar_t < 1.0)
         {
             ctx.request_repaint();
         }
 
         // ── Panels ───────────────────────────────────────────────────────────
-        let panel_frame = |border_side: &str| {
-            let stroke = match border_side {
-                "bottom" => egui::Stroke::new(1.0_f32, BG_BORDER),
-                "top"    => egui::Stroke::new(1.0_f32, BG_BORDER),
-                "left"   => egui::Stroke::new(1.0_f32, BG_BORDER),
-                _        => egui::Stroke::NONE,
-            };
-            egui::Frame::none().fill(BG_PANEL).stroke(stroke)
-                .inner_margin(egui::Margin::symmetric(16.0, 0.0))
-        };
 
-        // Filter bar: fixed 48px, content fades via filter_t opacity lerp
+        // Filter bar: animates 4px (collapsed strip) → 48px (expanded)
+        let bar_h = 4.0_f32 + 44.0 * self.filter_bar_t;
         egui::TopBottomPanel::top("header")
-            .exact_height(48.0)
-            .frame(egui::Frame::none()
-                .fill(Color32::from_rgb(10, 10, 15))
-                .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
-                .inner_margin(egui::Margin::symmetric(16.0, 0.0)))
+            .exact_height(bar_h)
+            .frame(egui::Frame::none())
             .show(ctx, |ui| {
-                panel::filter_bar(ui, self);
-            });
-
-        egui::TopBottomPanel::bottom("legend")
-            .exact_height(32.0)
-            .frame(panel_frame("top"))
-            .show(ctx, |ui| {
-                panel::stats_bar(ui, self);
+                if self.filter_bar_t < 0.05 {
+                    // Collapsed: draw thin accent strip only
+                    ui.painter().rect_filled(
+                        ui.max_rect(), 0.0_f32,
+                        Color32::from_white_alpha(20),
+                    );
+                } else {
+                    panel::filter_bar(ui, self);
+                }
             });
 
         // Detail panel: slides in from right
