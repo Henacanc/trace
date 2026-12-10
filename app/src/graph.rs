@@ -99,6 +99,63 @@ pub fn load(path: &Path) -> Result<Graph, String> {
     serde_json::from_str(&text).map_err(|e| format!("cannot parse graph: {e}"))
 }
 
+pub fn save(path: &Path, graph: &Graph) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(graph)
+        .map_err(|e| format!("cannot serialize graph: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("cannot save {}: {e}", path.display()))
+}
+
+/// Ensure each claude in meta.claudes has a root node.
+/// Connects root → all nodes created by that claude.
+/// Returns true if any changes were made (caller should save).
+pub fn ensure_root_nodes(graph: &mut Graph) -> bool {
+    let claudes: Vec<String> = graph.meta.claudes.clone();
+    let mut changed = false;
+
+    // Collect non-root nodes grouped by creator
+    let nodes_by_claude: HashMap<String, Vec<String>> = {
+        let mut m: HashMap<String, Vec<String>> = HashMap::new();
+        for (id, node) in &graph.nodes {
+            if !id.starts_with("root_") {
+                m.entry(node.created_by.clone()).or_default().push(id.clone());
+            }
+        }
+        m
+    };
+
+    for name in &claudes {
+        let root_id = format!("root_{name}");
+
+        if !graph.nodes.contains_key(&root_id) {
+            graph.nodes.insert(root_id.clone(), Node {
+                id: root_id.clone(),
+                node_type: NodeType::Plan,
+                summary: format!("Claude: {name}"),
+                detail: format!("Root identity node for Claude instance '{name}'"),
+                created_by: name.clone(),
+                timestamp: Utc::now().to_rfc3339(),
+                updated_at: None,
+                connects: vec![],
+                status: NodeStatus::InProgress,
+                tags: vec!["root".to_string()],
+            });
+            changed = true;
+        }
+
+        // Wire root → all nodes by this claude
+        let children = nodes_by_claude.get(name).cloned().unwrap_or_default();
+        let root = graph.nodes.get_mut(&root_id).unwrap();
+        for child_id in children {
+            if !root.connects.contains(&child_id) {
+                root.connects.push(child_id);
+                changed = true;
+            }
+        }
+    }
+
+    changed
+}
+
 // ── Graph helpers ──────────────────────────────────────────────────────────
 
 /// node_id → ids of nodes that connect TO it (only for existing nodes)

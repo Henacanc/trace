@@ -65,11 +65,10 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
                 "handoff"   => graph::NodeType::Handoff,
                 _           => continue,
             };
-            let _ = color; // no type color on buttons — ever
             let active = app.active_types.contains(&node_type);
 
-            // Allocate space; actual rect gives exact center for glow
-            let btn_w = label.len() as f32 * 7.0 + 20.0;
+            // Wider button to accommodate the color dot on the left (22px extra)
+            let btn_w = label.len() as f32 * 7.0 + 32.0;
             let (rect, resp) = ui.allocate_exact_size(
                 egui::vec2(btn_w, 22.0),
                 egui::Sense::click(),
@@ -80,36 +79,41 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
                 (1.0_f32 - cp.distance(rect.center()) / 80.0).clamp(0.0, 1.0)
             }).unwrap_or(0.0);
 
-            // Always visible resting state; glow adds brightness; active adds more
-            let bg_a   = (0.12 + glow * 0.15 + if active { 0.10 } else { 0.0 }).min(1.0)
-                         * opacity;
-            let text_a = (0.65 + glow * 0.30).min(1.0) * opacity;
+            // 20% resting bg, 80% resting text; glow adds up to +10% each
+            let bg_a   = (0.20 + glow * 0.10).min(0.30) * opacity;
+            let text_a = (0.80 + glow * 0.10).min(0.90) * opacity;
 
             let bg_color   = Color32::from_white_alpha((bg_a   * 255.0) as u8);
             let text_color = Color32::from_white_alpha((text_a * 255.0) as u8);
 
             let painter = ui.painter();
             painter.rect_filled(rect, 6.0_f32, bg_color);
+
+            // Color dot: 4px radius, type palette color at 90% alpha
+            let dot_center = egui::pos2(rect.left() + 10.0, rect.center().y);
+            let dot_color = Color32::from_rgba_unmultiplied(
+                color.r(), color.g(), color.b(),
+                (0.90 * opacity * 255.0) as u8,
+            );
+            painter.circle_filled(dot_center, 4.0_f32, dot_color);
+
+            // Active state: white ring around dot
+            if active {
+                painter.circle_stroke(
+                    dot_center,
+                    4.0_f32,
+                    egui::Stroke::new(1.0_f32, Color32::from_white_alpha((0.60 * opacity * 255.0) as u8)),
+                );
+            }
+
+            // Label text: left-aligned, starting at left + 22px
             painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
+                egui::pos2(rect.left() + 22.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
                 label.to_uppercase(),
                 FontId::proportional(10.5),
                 text_color,
             );
-
-            // Active indicator: 3×2 white dot, radius 1px, 3px below button
-            if active {
-                let dot_a = (0.90 * opacity * 255.0) as u8;
-                painter.rect_filled(
-                    egui::Rect::from_center_size(
-                        egui::pos2(rect.center().x, rect.max.y + 3.0),
-                        egui::vec2(3.0, 2.0),
-                    ),
-                    1.0_f32,
-                    Color32::from_white_alpha(dot_a),
-                );
-            }
 
             if resp.clicked() {
                 if active { app.active_types.remove(&node_type); }

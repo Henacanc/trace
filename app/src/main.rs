@@ -103,21 +103,29 @@ impl SynapseApp {
     }
 
     pub fn reload_graph(&mut self) {
-        let new_graph = match graph::load(&self.graph_path) {
+        let mut new_graph = match graph::load(&self.graph_path) {
             Err(e) => { eprintln!("[synapse-app] load error: {e}"); return; }
             Ok(g) => g,
         };
+
+        // Auto-create root nodes for each claude and wire edges
+        if graph::ensure_root_nodes(&mut new_graph) {
+            if let Err(e) = graph::save(&self.graph_path, &new_graph) {
+                eprintln!("[synapse-app] save error: {e}");
+            }
+        }
+
         let bl = graph::back_links(&new_graph);
         let edge_pairs: Vec<(String, String)> = new_graph.nodes.values()
             .flat_map(|n| n.connects.iter().map(|t| (n.id.clone(), t.clone())))
             .collect();
 
-        if self.graph.is_none() {
-            // Initial load: build sim from scratch
+        let is_initial = self.graph.is_none();
+        if is_initial {
             let all_ids: Vec<String> = new_graph.nodes.keys().cloned().collect();
             self.sim = sim::ForceSimulation::new(&all_ids, &edge_pairs);
+            set_radial_positions(&mut self.sim.nodes, &new_graph);
         } else {
-            // Subsequent reload: add new nodes, keep existing positions
             let existing: HashSet<&str> = self.sim.nodes.iter().map(|n| n.id.as_str()).collect();
             let new_ids: Vec<String> = new_graph.nodes.keys()
                 .filter(|id| !existing.contains(id.as_str()))
@@ -131,6 +139,19 @@ impl SynapseApp {
         self.back_links = bl;
         self.graph = Some(new_graph);
         self.last_reload = Instant::now();
+        self.update_radii();
+    }
+
+    fn update_radii(&mut self) {
+        if let Some(ref graph) = self.graph {
+            for sn in &mut self.sim.nodes {
+                sn.radius = if sn.id.starts_with("root_") {
+                    20.0
+                } else {
+                    graph::node_radius(&sn.id, graph, &self.back_links)
+                };
+            }
+        }
     }
 
     pub fn is_visible(&self, node: &graph::Node) -> bool {
@@ -204,7 +225,7 @@ impl eframe::App for SynapseApp {
 
         // Filter bar: check cursor proximity to top edge of window
         let cursor_y = self.cursor_pos.map(|p| p.y).unwrap_or(1000.0);
-        let filter_target = if cursor_y < 40.0 { 1.0_f32 } else { 0.0_f32 };
+        let filter_target = if cursor_y < 52.0 { 1.0_f32 } else { 0.0_f32 };
         self.filter_t += (filter_target - self.filter_t) * LERP;
 
         if (self.panel_t - detail_target).abs() > 0.001
@@ -244,23 +265,93 @@ impl eframe::App for SynapseApp {
             });
 
         // Detail panel: slides in from right
-        let detail_w = (self.panel_t * 320.0_f32).max(0.0);
-        if detail_w > 1.0 {
-            egui::SidePanel::right("detail")
-                .exact_width(detail_w)
-                .frame(egui::Frame::none().fill(BG_PANEL)
-                    .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
-                    .inner_margin(egui::Margin::same(0.0)))
-                .show(ctx, |ui| {
-                    panel::detail_panel(ui, self);
-                });
-        }
+        let has_sel = self.selected.is_some();
+        egui::SidePanel::right("detail")
+            .exact_width(320.0)
+            .frame(egui::Frame::none().fill(BG_PANEL)
+                .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
+                .inner_margin(egui::Margin::same(0.0)))
+            .show_animated(ctx, has_sel, |ui| {
+                panel::detail_panel(ui, self);
+            });
 
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG_CANVAS))
             .show(ctx, |ui| {
                 render::paint_canvas(ui, self);
             });
+    }
+}
+
+// ── Layout helpers ─────────────────────────────────────────────────────────
+
+fn set_radial_positions(sim_nodes: &mut [sim::SimNode], graph: &graph::Graph) {
+    let claudes = &graph.meta.claudes;
+    let n = claudes.len();
+    if n == 0 { return; }
+
+    let mut placed = std::collections::HashSet::<String>::new();
+
+    for (ci, name) in claudes.iter().enumerate() {
+        let root_id = format!("root_{name}");
+        if !graph.nodes.contains_key(&root_id) { continue; }
+
+        // Even horizontal spread: [-300, +300] for two claudes
+        let root_x = if n == 1 { 0.0_f32 }
+                     else { (ci as f32 / (n - 1) as f32 - 0.5) * 600.0 };
+
+        if let Some(sn) = sim_nodes.iter_mut().find(|n| n.id == root_id) {
+            sn.pos = egui::Vec2::new(root_x, 0.0);
+        }
+        placed.insert(root_id.clone());
+
+        // BFS: same-claude nodes only, to keep clusters separate
+        let mut current_level = vec![root_id.clone()];
+        let mut depth = 1u32;
+        loop {
+            let mut next_level: Vec<String> = Vec::new();
+            for parent_id in &current_level {
+                if let Some(node) = graph.nodes.get(parent_id) {
+                    for child_id in &node.connects {
+                        if placed.contains(child_id) || !graph.nodes.contains_key(child_id) { continue; }
+                        let same_claude = graph.nodes.get(child_id)
+                            .map(|n| &n.created_by == name)
+                            .unwrap_or(false);
+                        if same_claude && !child_id.starts_with("root_") {
+                            next_level.push(child_id.clone());
+                            placed.insert(child_id.clone());
+                        }
+                    }
+                }
+            }
+            if next_level.is_empty() { break; }
+
+            let radius = 120.0_f32 + (depth - 1) as f32 * 100.0;
+            let count = next_level.len();
+            for (i, node_id) in next_level.iter().enumerate() {
+                let angle = if count == 1 { -std::f32::consts::FRAC_PI_2 }
+                            else {
+                                (i as f32 / count as f32) * std::f32::consts::TAU
+                                    - std::f32::consts::FRAC_PI_2
+                            };
+                if let Some(sn) = sim_nodes.iter_mut().find(|n| n.id == *node_id) {
+                    sn.pos = egui::Vec2::new(root_x + radius * angle.cos(), radius * angle.sin());
+                }
+            }
+            current_level = next_level;
+            depth += 1;
+        }
+    }
+
+    // Unplaced nodes → loose cluster at bottom
+    let mut idx = 0usize;
+    for sn in sim_nodes.iter_mut() {
+        if !placed.contains(&sn.id) {
+            let col = (idx % 5) as f32;
+            let row = (idx / 5) as f32;
+            sn.pos = egui::Vec2::new((col - 2.0) * 80.0, 500.0 + row * 80.0);
+            idx += 1;
+        }
     }
 }
 

@@ -8,6 +8,7 @@ pub struct SimNode {
     pub pos: Vec2,
     pub vel: Vec2,
     pub fixed: bool,
+    pub radius: f32, // world-unit radius, used for separation constraint
 }
 
 pub const MIN_ALPHA: f32 = 0.004; // floor: sim runs continuously, never fully stops
@@ -28,6 +29,7 @@ impl ForceSimulation {
             pos: scatter_pos(id),
             vel: Vec2::ZERO,
             fixed: false,
+            radius: 10.0,
         }).collect();
         let edges = build_edges(&nodes, edge_pairs);
         Self { nodes, edges, alpha: 1.0, tick: 0 }
@@ -46,7 +48,7 @@ impl ForceSimulation {
             for j in (i + 1)..n {
                 let d = self.nodes[i].pos - self.nodes[j].pos;
                 let dist = d.length().max(1.0);
-                let f = -240.0 / (dist * dist) * alpha;
+                let f = -800.0 / (dist * dist) * alpha;
                 let dir = d / dist;
                 if !self.nodes[i].fixed { forces[i] += dir * f; }
                 if !self.nodes[j].fixed { forces[j] -= dir * f; }
@@ -77,6 +79,21 @@ impl ForceSimulation {
             node.vel *= 0.6; // damping
             node.pos += node.vel;
         }
+
+        // Hard separation constraint: push overlapping nodes apart
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let d = self.nodes[i].pos - self.nodes[j].pos;
+                let min_dist = self.nodes[i].radius + self.nodes[j].radius + 8.0;
+                let dist = d.length();
+                if dist < min_dist && dist > 0.001 {
+                    let push = (min_dist - dist) * 0.5;
+                    let dir = d / dist;
+                    if !self.nodes[i].fixed { self.nodes[i].pos += dir * push; }
+                    if !self.nodes[j].fixed { self.nodes[j].pos -= dir * push; }
+                }
+            }
+        }
     }
 
     /// Pin all nodes at their current positions.
@@ -94,6 +111,7 @@ impl ForceSimulation {
                     pos: scatter_pos(id),
                     vel: Vec2::ZERO,
                     fixed: false,
+                    radius: 10.0,
                 });
             }
         }
@@ -128,8 +146,8 @@ fn build_edges(nodes: &[SimNode], pairs: &[(String, String)]) -> Vec<(usize, usi
 fn tiny_noise(tick: u64, idx: usize, axis: u64) -> f32 {
     let v = tick
         .wrapping_mul(6_364_136_223_846_793_005)
-        .wrapping_add(idx as u64 * 1_442_695_040_888_963_407)
-        .wrapping_add(axis * 2_246_822_519);
+        .wrapping_add((idx as u64).wrapping_mul(1_442_695_040_888_963_407))
+        .wrapping_add(axis.wrapping_mul(2_246_822_519));
     ((v >> 32) as f32 / u32::MAX as f32) * 2.0 - 1.0
 }
 

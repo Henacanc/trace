@@ -76,17 +76,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     // Apply events
     app.hover = hover_id;
     if response.clicked() {
-        if let Some(ref id) = clicked_id {
-            // Toggle collapse state on click
-            if app.collapsed.contains(id) {
-                app.collapsed.remove(id);
-            } else {
-                app.collapsed.insert(id.clone());
-            }
-        } else {
-            // Click on empty canvas: deselect
-            app.selected = None;
-        }
+        // Click = select (or deselect when clicking empty canvas)
         app.selected = clicked_id;
     }
     if response.drag_started() { app.drag_node = drag_start; }
@@ -179,35 +169,50 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         if hidden.contains(sim_node.id.as_str()) { continue; }
         let Some(node) = graph.nodes.get(&sim_node.id) else { continue };
         let Some(&sp)  = pos_map.get(sim_node.id.as_str()) else { continue };
-        let r       = graph::node_radius(&sim_node.id, graph, bl) * zoom;
-        let visible = is_vis(node);
-        let opacity = if visible { graph::node_opacity(node) } else { 0.05 };
+
+        let is_root = sim_node.id.starts_with("root_");
+        let is_sel  = sel == Some(sim_node.id.as_str());
         let base    = graph::node_color(node, claudes);
 
-        // Flat filled circle + 1px border at 60% alpha
-        let is_sel = sel == Some(sim_node.id.as_str());
-        painter.circle_filled(sp, r, base.gamma_multiply(opacity));
-        let border_alpha = if is_sel { 1.0_f32 } else { 0.60_f32 };
-        let border_w    = if is_sel { 2.0_f32  } else { 1.0_f32  };
-        painter.circle_stroke(sp, r, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
+        if is_root {
+            // Root node: 20px, rounded square, always full opacity
+            let r = 20.0_f32 * zoom;
+            let sq = egui::Rect::from_center_size(sp, Vec2::splat(r * 2.0));
+            painter.rect_filled(sq, 6.0_f32 * zoom, base);
+            let ring_a = if is_sel { 230u8 } else { 102u8 }; // 90% or 40%
+            painter.rect_stroke(sq, 6.0_f32 * zoom,
+                Stroke::new(2.0_f32, Color32::from_white_alpha(ring_a)));
+            // Always-visible agent name label below
+            let agent_name = sim_node.id.trim_start_matches("root_");
+            painter.text(
+                egui::pos2(sp.x, sp.y + r + 6.0),
+                egui::Align2::CENTER_TOP,
+                agent_name,
+                egui::FontId::proportional(11.0),
+                Color32::from_white_alpha(178), // 70%
+            );
+        } else {
+            let r       = graph::node_radius(&sim_node.id, graph, bl) * zoom;
+            let visible = is_vis(node);
+            let opacity = if visible { graph::node_opacity(node) } else { 0.05 };
 
-        // Collapse badge: show child count when collapsed
-        if collapsed.contains(&sim_node.id) {
-            let child_count = node.connects.iter()
-                .filter(|c| graph.nodes.contains_key(c.as_str()))
-                .count();
-            if child_count > 0 {
-                let badge_pos = sp + Vec2::new(r + 2.0_f32, -(r + 2.0_f32));
-                let label = format!("{child_count}");
-                painter.circle_filled(badge_pos, 7.0_f32,
-                    Color32::from_rgb(0x2a, 0x2a, 0x40));
-                painter.text(
-                    badge_pos,
-                    egui::Align2::CENTER_CENTER,
-                    &label,
-                    egui::FontId::monospace(8.0),
-                    base,
-                );
+            painter.circle_filled(sp, r, base.gamma_multiply(opacity));
+            let border_alpha = if is_sel { 1.0_f32 } else { 0.60_f32 };
+            let border_w     = if is_sel { 2.0_f32  } else { 1.0_f32  };
+            painter.circle_stroke(sp, r, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
+
+            // Collapse badge
+            if collapsed.contains(&sim_node.id) {
+                let child_count = node.connects.iter()
+                    .filter(|c| graph.nodes.contains_key(c.as_str()))
+                    .count();
+                if child_count > 0 {
+                    let badge_pos = sp + Vec2::new(r + 2.0_f32, -(r + 2.0_f32));
+                    painter.circle_filled(badge_pos, 7.0_f32,
+                        Color32::from_rgb(0x2a, 0x2a, 0x40));
+                    painter.text(badge_pos, egui::Align2::CENTER_CENTER,
+                        &format!("{child_count}"), egui::FontId::monospace(8.0), base);
+                }
             }
         }
     }
