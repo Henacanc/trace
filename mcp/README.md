@@ -40,7 +40,7 @@ Requires Go 1.21+. No external dependencies.
       "env": {
         "SYNAPSE_BIN": "/usr/local/bin/synapse",
         "SYNAPSE_GRAPH": "/absolute/path/to/your/project/graph.json",
-        "SYNAPSE_CLAUDE_ID": "claude-desktop"
+        "SYNAPSE_CLAUDE_ID": "aria"
       }
     }
   }
@@ -60,7 +60,7 @@ Then set env vars in your shell profile or in `.claude/settings.json`:
   "env": {
     "SYNAPSE_BIN": "/usr/local/bin/synapse",
     "SYNAPSE_GRAPH": "./graph.json",
-    "SYNAPSE_CLAUDE_ID": "claude-code"
+    "SYNAPSE_CLAUDE_ID": "aria"
   }
 }
 ```
@@ -71,7 +71,7 @@ Then set env vars in your shell profile or in `.claude/settings.json`:
 |---|---|---|
 | `SYNAPSE_BIN` | `synapse` | Path to the synapse binary |
 | `SYNAPSE_GRAPH` | `./graph.json` | Path to graph.json (resolved to absolute at startup) |
-| `SYNAPSE_CLAUDE_ID` | — | Claude instance ID; passed through to `synapse push --by` |
+| `SYNAPSE_CLAUDE_ID` | `claude` | Your name, a persona, or project role (e.g. "aria", "zeus", "rene"). Passed to `synapse push --by`. Defaults to "claude" if unset. |
 
 **Note:** `SYNAPSE_GRAPH` should be an absolute path when used with Claude Desktop, since the MCP server's working directory is not the project root in that context.
 

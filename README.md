@@ -18,7 +18,7 @@ cp target/release/synapse /usr/local/bin/synapse
 
 ```bash
 synapse init --project "my-project"
-export SYNAPSE_CLAUDE_ID=claude-A
+export SYNAPSE_CLAUDE_ID=aria   # your name, a persona, a project role — any string
 
 synapse push --type plan --summary "Start the auth module" \
   --detail "Build JWT auth with refresh tokens, RS256 signing"
@@ -49,7 +49,7 @@ synapse serve   # opens http://localhost:8765/ui/ in your browser
 --summary     One-line description, max 15 words
 --detail      Full text (use - to read from stdin for long content)
 --connects    Node ID this node follows from (repeatable)
---by          Claude instance ID (or set $SYNAPSE_CLAUDE_ID)
+--by          Any name: "aria", "zeus", "rene", a project role (or set $SYNAPSE_CLAUDE_ID)
 --tags        Keywords (repeatable)
 ```
 
@@ -68,21 +68,21 @@ synapse serve   # opens http://localhost:8765/ui/ in your browser
 ## Multi-Claude workflow
 
 ```bash
-# Instance A starts
+# Instance A starts — set SYNAPSE_CLAUDE_ID to any meaningful name
 synapse init --project "myapp"
-export SYNAPSE_CLAUDE_ID=claude-A
+export SYNAPSE_CLAUDE_ID=aria          # a persona, your name, a project role
 synapse push --type plan --summary "implement auth" --detail "..."
 
-# Instance B joins
-export SYNAPSE_CLAUDE_ID=claude-B
-synapse status                             # sees A's work instantly
+# Instance B joins with its own identity
+export SYNAPSE_CLAUDE_ID=zeus
+synapse status                             # sees aria's work instantly
 synapse context --task "continue auth"     # gets relevant nodes
 
-# Instance A hits context limit
+# aria hits context limit
 synapse push --type handoff --summary "Handoff: wire up refresh tokens" --detail "..."
-synapse handoff --from claude-A --to claude-B
+synapse handoff --from aria --to zeus
 
-# Instance B picks up
+# zeus picks up
 synapse pull node_NNN      # the handoff node
 synapse context --task "implement refresh tokens"
 ```
@@ -100,7 +100,8 @@ Run `synapse serve` and open `http://localhost:8765/ui/`
 ## Environment
 
 ```bash
-SYNAPSE_CLAUDE_ID=claude-A   # default --by value for push and handoff
+SYNAPSE_CLAUDE_ID=aria   # your name, a persona, a project role — any string works
+                         # omit --by on every push; defaults to "claude" if unset
 ```
 
 ## Stack

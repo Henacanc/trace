@@ -16,7 +16,7 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
     let edge_count: usize = graph.nodes.values().map(|n| n.connects.len()).sum();
     let claudes     = graph.meta.claudes.clone();
     let project     = graph.meta.project.clone();
-    drop(graph); // release immutable borrow before mutable access below
+    let _ = graph; // release immutable field borrow before mutable access below
 
     ui.horizontal_centered(|ui| {
         // Title

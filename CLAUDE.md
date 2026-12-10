@@ -1,5 +1,7 @@
 # Synapse Protocol
 
+**YOU MUST run synapse push after every action. This is not optional.**
+
 You are in a Synapse-enabled session. The `synapse` binary is in your PATH.
 `graph.json` lives in the project root. Never read it directly — use the commands below.
 
@@ -18,7 +20,9 @@ synapse context --task "<specific task description>"
 
 Read the returned `hot` and `warm` nodes to understand relevant prior work before writing a line.
 
-## After every significant action
+## After EVERY action that changes anything
+
+After every tool use that writes a file, runs a command, makes an edit, or reaches a decision — push immediately. No asking, no waiting.
 
 ```
 synapse push \
@@ -26,7 +30,7 @@ synapse push \
   --summary "<max 15 words>" \
   --detail "<full explanation>" \
   --connects <related_node_id> \
-  --by <your-claude-id>
+  --by <your-name>
 ```
 
 Use `--detail -` to pipe long detail text from stdin.
@@ -60,10 +64,10 @@ synapse push \
   --detail "State: <current state>
 Next: <concrete next steps>
 Blockers: <anything blocking progress>" \
-  --by <your-claude-id>
+  --by <your-name>
 
 # Step 2 — mark the transfer
-synapse handoff --from <your-claude-id> --to <next-claude-id>
+synapse handoff --from <your-name> --to <next-name>
 ```
 
 ## Picking up a handoff
@@ -74,3 +78,5 @@ synapse list
 synapse pull <handoff_node_id>
 synapse context --task "<continuation description>"
 ```
+
+**Did you just do something? Push a node. Right now. Every time.**

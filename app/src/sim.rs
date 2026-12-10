@@ -10,10 +10,13 @@ pub struct SimNode {
     pub fixed: bool,
 }
 
+pub const MIN_ALPHA: f32 = 0.004; // floor: sim runs continuously, never fully stops
+
 pub struct ForceSimulation {
     pub nodes: Vec<SimNode>,
     pub edges: Vec<(usize, usize)>, // indices into nodes
     pub alpha: f32,
+    tick: u64,
 }
 
 impl ForceSimulation {
@@ -27,16 +30,13 @@ impl ForceSimulation {
             fixed: false,
         }).collect();
         let edges = build_edges(&nodes, edge_pairs);
-        Self { nodes, edges, alpha: 1.0 }
+        Self { nodes, edges, alpha: 1.0, tick: 0 }
     }
 
-    /// Advance physics one step. No-op once converged (alpha < 0.001).
+    /// Advance physics one step. Alpha decays to MIN_ALPHA; sim runs forever with gentle drift.
     pub fn step(&mut self) {
-        if self.alpha < 0.001 {
-            self.freeze_all();
-            return;
-        }
-        self.alpha *= 0.98;
+        self.tick = self.tick.wrapping_add(1);
+        self.alpha = (self.alpha * 0.98).max(MIN_ALPHA);
         let alpha = self.alpha;
         let n = self.nodes.len();
 
@@ -65,11 +65,15 @@ impl ForceSimulation {
             if !self.nodes[*j].fixed { forces[*j] -= dir * f; }
         }
 
-        // Center + damping + integrate
+        // Center + damping + noise + integrate
         for (i, node) in self.nodes.iter_mut().enumerate() {
             if node.fixed { continue; }
             node.vel += forces[i];
             node.vel += (Vec2::ZERO - node.pos) * 0.015 * alpha; // center
+            // Gentle drift noise — keeps the graph alive at rest
+            let nx = tiny_noise(self.tick, i, 0) * 0.4 * MIN_ALPHA;
+            let ny = tiny_noise(self.tick, i, 1) * 0.4 * MIN_ALPHA;
+            node.vel += Vec2::new(nx, ny);
             node.vel *= 0.6; // damping
             node.pos += node.vel;
         }
@@ -120,17 +124,28 @@ fn build_edges(nodes: &[SimNode], pairs: &[(String, String)]) -> Vec<(usize, usi
     }).collect()
 }
 
+/// Deterministic hash-based noise in [-1, 1] — no external RNG needed.
+fn tiny_noise(tick: u64, idx: usize, axis: u64) -> f32 {
+    let v = tick
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(idx as u64 * 1_442_695_040_888_963_407)
+        .wrapping_add(axis * 2_246_822_519);
+    ((v >> 32) as f32 / u32::MAX as f32) * 2.0 - 1.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_sim_converges() {
+    fn test_sim_settles_at_floor() {
         let ids: Vec<String> = vec!["a".into(), "b".into(), "c".into()];
         let edges = vec![("a".to_string(), "b".to_string()), ("b".to_string(), "c".to_string())];
         let mut sim = ForceSimulation::new(&ids, &edges);
         for _ in 0..2000 { sim.step(); }
-        assert!(sim.alpha < 0.001, "sim must converge: alpha={}", sim.alpha);
+        // Alpha decays to MIN_ALPHA and stays there (continuous sim never stops)
+        assert!((sim.alpha - MIN_ALPHA).abs() < 0.0002,
+            "alpha must settle at floor {MIN_ALPHA}: got {}", sim.alpha);
     }
 
     #[test]

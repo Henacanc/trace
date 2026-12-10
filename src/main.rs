@@ -243,8 +243,7 @@ fn resolve_claude_id(by: Option<String>) -> Result<String> {
     if let Some(id) = by {
         return Ok(id);
     }
-    std::env::var("SYNAPSE_CLAUDE_ID")
-        .context("Provide --by <id> or set the SYNAPSE_CLAUDE_ID environment variable")
+    Ok(std::env::var("SYNAPSE_CLAUDE_ID").unwrap_or_else(|_| "claude".to_string()))
 }
 
 fn resolve_detail(detail: &str) -> Result<String> {

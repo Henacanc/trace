@@ -137,7 +137,7 @@ pub fn node_color(node: &Node, claudes: &[String]) -> Color32 {
 pub fn node_radius(node_id: &str, graph: &Graph, back_links: &HashMap<String, Vec<String>>) -> f32 {
     let out = graph.nodes.get(node_id).map(|n| n.connects.len()).unwrap_or(0);
     let inn = back_links.get(node_id).map(|v| v.len()).unwrap_or(0);
-    (8.0 + 2.0 * (out + inn) as f32).min(36.0)
+    (4.0 + (out + inn) as f32).min(18.0)
 }
 
 pub fn node_opacity(node: &Node) -> f32 {
@@ -246,7 +246,7 @@ mod tests {
         let graph = make_graph(vec![node]);
         let bl = back_links(&graph);
         let r = node_radius("node_001", &graph, &bl);
-        assert_eq!(r, 36.0, "radius must be capped at 36");
+        assert_eq!(r, 18.0, "radius must be capped at 18");
     }
 
     #[test]

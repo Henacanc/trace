@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 
-use crate::{graph, sim, SynapseApp};
+use crate::{graph, SynapseApp};
 
 // ── Coordinate transforms ──────────────────────────────────────────────────
 // Transform: screen = rect.center() + world * zoom + pan
@@ -20,7 +20,14 @@ pub fn screen_to_world(screen: Pos2, pan: Vec2, zoom: f32, rect: Rect) -> Vec2 {
 
 fn hit_test(pos: Pos2, app: &SynapseApp, rect: Rect) -> Option<String> {
     let graph = app.graph.as_ref()?;
+    // Build hidden set: direct children of collapsed nodes
+    let hidden: std::collections::HashSet<&str> = graph.nodes.values()
+        .filter(|n| app.collapsed.contains(&n.id))
+        .flat_map(|n| n.connects.iter().map(|c| c.as_str()))
+        .filter(|id| graph.nodes.contains_key(*id))
+        .collect();
     for n in app.sim.nodes.iter().rev() {
+        if hidden.contains(n.id.as_str()) { continue; }
         let sp = world_to_screen(n.pos, app.pan, app.zoom, rect);
         let r = graph::node_radius(&n.id, graph, &app.back_links) * app.zoom;
         if sp.distance(pos) <= r {
@@ -45,7 +52,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     let drag_delta  = response.drag_delta();
     let drag_cur    = if response.dragged()       { response.interact_pointer_pos() } else { None };
     let drag_going  = response.dragged();
-    let drag_done   = response.drag_released();
+    let drag_done   = response.drag_stopped();
 
     // Pan: canvas drag (not on a node)
     if drag_going && app.drag_node.is_none() {
@@ -68,7 +75,20 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
 
     // Apply events
     app.hover = hover_id;
-    if response.clicked()      { app.selected  = clicked_id; }
+    if response.clicked() {
+        if let Some(ref id) = clicked_id {
+            // Toggle collapse state on click
+            if app.collapsed.contains(id) {
+                app.collapsed.remove(id);
+            } else {
+                app.collapsed.insert(id.clone());
+            }
+        } else {
+            // Click on empty canvas: deselect
+            app.selected = None;
+        }
+        app.selected = clicked_id;
+    }
     if response.drag_started() { app.drag_node = drag_start; }
     if drag_done               { app.drag_node = None; }
 
@@ -96,15 +116,16 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         return;
     };
 
-    let bl      = &app.back_links;
-    let pan     = app.pan;
-    let zoom    = app.zoom;
-    let sel     = app.selected.as_deref();
-    let hover   = app.hover.as_deref();
-    let claudes = &graph.meta.claudes;
-    let at      = &app.active_types;
-    let ac      = &app.active_claudes;
-    let ast     = &app.active_statuses;
+    let bl        = &app.back_links;
+    let pan       = app.pan;
+    let zoom      = app.zoom;
+    let sel       = app.selected.as_deref();
+    let hover     = app.hover.as_deref();
+    let claudes   = &graph.meta.claudes;
+    let at        = &app.active_types;
+    let ac        = &app.active_claudes;
+    let ast       = &app.active_statuses;
+    let collapsed = &app.collapsed;
 
     let is_vis = |n: &graph::Node| -> bool {
         (at.is_empty()  || at.contains(&n.node_type))
@@ -112,8 +133,16 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         && (ast.is_empty() || ast.contains(&n.status))
     };
 
-    // Build a quick pos lookup: node_id → screen Pos2
+    // Nodes hidden because their parent is collapsed
+    let hidden: std::collections::HashSet<&str> = graph.nodes.values()
+        .filter(|n| collapsed.contains(&n.id))
+        .flat_map(|n| n.connects.iter().map(|c| c.as_str()))
+        .filter(|id| graph.nodes.contains_key(*id))
+        .collect();
+
+    // Build a quick pos lookup: node_id → screen Pos2 (only non-hidden)
     let pos_map: HashMap<&str, Pos2> = app.sim.nodes.iter()
+        .filter(|n| !hidden.contains(n.id.as_str()))
         .map(|n| (n.id.as_str(), world_to_screen(n.pos, pan, zoom, rect)))
         .collect();
 
@@ -124,30 +153,50 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
             let Some(tgt_node) = graph.nodes.get(tgt_id) else { continue };
             let Some(&src_sp)  = pos_map.get(sim_node.id.as_str()) else { continue };
             let Some(&tgt_sp)  = pos_map.get(tgt_id.as_str())      else { continue };
-            let alpha = if is_vis(node) && is_vis(tgt_node) { 0.28 } else { 0.05 };
+            let alpha = if is_vis(node) && is_vis(tgt_node) { 0.50 } else { 0.05 };
             let color = graph::node_color(node, claudes).gamma_multiply(alpha);
-            painter.line_segment([src_sp, tgt_sp], Stroke::new(1.0, color));
+            painter.line_segment([src_sp, tgt_sp], Stroke::new(1.5_f32, color));
         }
     }
 
     // Nodes
     for sim_node in &app.sim.nodes {
+        if hidden.contains(sim_node.id.as_str()) { continue; }
         let Some(node) = graph.nodes.get(&sim_node.id) else { continue };
         let Some(&sp)  = pos_map.get(sim_node.id.as_str()) else { continue };
         let r       = graph::node_radius(&sim_node.id, graph, bl) * zoom;
         let visible = is_vis(node);
         let opacity = if visible { graph::node_opacity(node) } else { 0.05 };
         let base    = graph::node_color(node, claudes);
-        // Glow radius grows with zoom but capped so it stays tasteful
-        let glow_z  = zoom.min(2.0);
 
-        painter.circle_filled(sp, r + 6.0 * glow_z, base.gamma_multiply(opacity * 0.08));
-        painter.circle_filled(sp, r + 3.0 * glow_z, base.gamma_multiply(opacity * 0.15));
-        painter.circle_filled(sp, r + 1.0 * glow_z, base.gamma_multiply(opacity * 0.30));
-        painter.circle_filled(sp, r,                 base.gamma_multiply(opacity));
+        // 4-layer glow: outer → inner at 3x / 2x / 1.5x / 1x radius
+        painter.circle_filled(sp, r * 3.0_f32, base.gamma_multiply(opacity * 0.08));
+        painter.circle_filled(sp, r * 2.0_f32, base.gamma_multiply(opacity * 0.15));
+        painter.circle_filled(sp, r * 1.5_f32, base.gamma_multiply(opacity * 0.25));
+        painter.circle_filled(sp, r,            base.gamma_multiply(opacity * 0.60));
 
-        let sw = if sel == Some(sim_node.id.as_str()) { 3.0 } else { 1.5 };
+        let sw = if sel == Some(sim_node.id.as_str()) { 3.0_f32 } else { 1.5_f32 };
         painter.circle_stroke(sp, r, Stroke::new(sw, base.gamma_multiply(opacity * 0.7)));
+
+        // Collapse badge: show child count when collapsed
+        if collapsed.contains(&sim_node.id) {
+            let child_count = node.connects.iter()
+                .filter(|c| graph.nodes.contains_key(c.as_str()))
+                .count();
+            if child_count > 0 {
+                let badge_pos = sp + Vec2::new(r + 2.0_f32, -(r + 2.0_f32));
+                let label = format!("{child_count}");
+                painter.circle_filled(badge_pos, 7.0_f32,
+                    Color32::from_rgb(0x2a, 0x2a, 0x40));
+                painter.text(
+                    badge_pos,
+                    egui::Align2::CENTER_CENTER,
+                    &label,
+                    egui::FontId::monospace(8.0),
+                    base,
+                );
+            }
+        }
     }
 
     // Hover tooltip

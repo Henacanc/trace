@@ -31,9 +31,10 @@ pub struct SynapseApp {
     pub active_claudes:  HashSet<String>,
     pub active_statuses: HashSet<graph::NodeStatus>,
     // Interaction
-    pub selected:  Option<String>,
-    pub hover:     Option<String>,
-    pub drag_node: Option<String>,
+    pub selected:   Option<String>,
+    pub hover:      Option<String>,
+    pub drag_node:  Option<String>,
+    pub collapsed:  HashSet<String>, // node ids that are collapsed (children hidden)
     // Tray (feature-gated; libayatana-appindicator3-dev required on Linux)
     #[cfg(feature = "tray")]
     tray:     Option<tray_icon::TrayIcon>,
@@ -73,6 +74,7 @@ impl SynapseApp {
             selected: None,
             hover: None,
             drag_node: None,
+            collapsed: HashSet::new(),
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -149,11 +151,9 @@ impl eframe::App for SynapseApp {
         }
         ctx.request_repaint_after(Duration::from_secs(2));
 
-        // Advance simulation while unsettled
-        if self.sim.alpha >= 0.001 {
-            for _ in 0..5 { self.sim.step(); }
-            ctx.request_repaint();
-        }
+        // Advance simulation every frame (runs continuously for alive feel)
+        for _ in 0..5 { self.sim.step(); }
+        ctx.request_repaint();
 
         // Escape: deselect
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -186,9 +186,9 @@ impl eframe::App for SynapseApp {
         // Panels
         let panel_frame = |border_side: &str| {
             let stroke = match border_side {
-                "bottom" => egui::Stroke::new(1.0, BG_BORDER),
-                "top"    => egui::Stroke::new(1.0, BG_BORDER),
-                "left"   => egui::Stroke::new(1.0, BG_BORDER),
+                "bottom" => egui::Stroke::new(1.0_f32, BG_BORDER),
+                "top"    => egui::Stroke::new(1.0_f32, BG_BORDER),
+                "left"   => egui::Stroke::new(1.0_f32, BG_BORDER),
                 _        => egui::Stroke::NONE,
             };
             egui::Frame::none().fill(BG_PANEL).stroke(stroke)
@@ -213,7 +213,7 @@ impl eframe::App for SynapseApp {
         egui::SidePanel::right("detail")
             .exact_width(320.0)
             .frame(egui::Frame::none().fill(BG_PANEL)
-                .stroke(egui::Stroke::new(1.0, BG_BORDER))
+                .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
                 .inner_margin(egui::Margin::same(0.0)))
             .show_animated(ctx, has_sel, |ui| {
                 panel::detail_panel(ui, self);
