@@ -1,6 +1,6 @@
 use egui::{Color32, RichText, Ui};
 
-use crate::{graph, BG_BORDER, BG_PANEL, SynapseApp};
+use crate::{graph, SynapseApp};
 
 // ── Filter bar (top header) ────────────────────────────────────────────────
 

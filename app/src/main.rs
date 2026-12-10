@@ -34,6 +34,15 @@ pub struct SynapseApp {
     pub selected:  Option<String>,
     pub hover:     Option<String>,
     pub drag_node: Option<String>,
+    // Tray (feature-gated; libayatana-appindicator3-dev required on Linux)
+    #[cfg(feature = "tray")]
+    tray:     Option<tray_icon::TrayIcon>,
+    #[cfg(feature = "tray")]
+    open_id:  Option<tray_icon::menu::MenuId>,
+    #[cfg(feature = "tray")]
+    quit_id:  Option<tray_icon::menu::MenuId>,
+    #[cfg(feature = "tray")]
+    should_quit: bool,
 }
 
 impl SynapseApp {
@@ -44,6 +53,9 @@ impl SynapseApp {
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = BG_CANVAS;
         cc.egui_ctx.set_visuals(visuals);
+
+        #[cfg(feature = "tray")]
+        let (tray, open_id, quit_id) = build_tray();
 
         let mut app = Self {
             graph: None,
@@ -61,6 +73,14 @@ impl SynapseApp {
             selected: None,
             hover: None,
             drag_node: None,
+            #[cfg(feature = "tray")]
+            tray,
+            #[cfg(feature = "tray")]
+            open_id,
+            #[cfg(feature = "tray")]
+            quit_id,
+            #[cfg(feature = "tray")]
+            should_quit: false,
         };
         app.reload_graph();
         // Snapshot mtime so first 2s poll doesn't re-reload
@@ -140,6 +160,29 @@ impl eframe::App for SynapseApp {
             self.selected = None;
         }
 
+        // Tray events + hide-on-close
+        #[cfg(feature = "tray")]
+        {
+            use tray_icon::menu::MenuEvent;
+            if let Ok(ev) = MenuEvent::receiver().try_recv() {
+                if self.quit_id.as_ref() == Some(&ev.id) {
+                    self.should_quit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else if self.open_id.as_ref() == Some(&ev.id) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+            }
+            if ctx.input(|i| i.viewport().close_requested()) {
+                if self.should_quit {
+                    // let the close proceed
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                }
+            }
+        }
+
         // Panels
         let panel_frame = |border_side: &str| {
             let stroke = match border_side {
@@ -181,6 +224,54 @@ impl eframe::App for SynapseApp {
             .show(ctx, |ui| {
                 render::paint_canvas(ui, self);
             });
+    }
+}
+
+// ── Tray helper ────────────────────────────────────────────────────────────
+
+#[cfg(feature = "tray")]
+fn build_tray() -> (
+    Option<tray_icon::TrayIcon>,
+    Option<tray_icon::menu::MenuId>,
+    Option<tray_icon::menu::MenuId>,
+) {
+    use tray_icon::{TrayIconBuilder, menu::{Menu, MenuItem}};
+
+    // 32×32 RGBA circle in the brand accent colour
+    let mut px = vec![0u8; 32 * 32 * 4];
+    for y in 0i32..32 {
+        for x in 0i32..32 {
+            let i = (y * 32 + x) as usize * 4;
+            if (x - 16) * (x - 16) + (y - 16) * (y - 16) < 100 {
+                px[i]     = 0x4f; // R
+                px[i + 1] = 0xc3; // G
+                px[i + 2] = 0xf7; // B
+                px[i + 3] = 0xff; // A
+            }
+        }
+    }
+    let icon = match tray_icon::Icon::from_rgba(px, 32, 32) {
+        Ok(i) => i,
+        Err(e) => { eprintln!("[synapse-app] tray icon error: {e}"); return (None, None, None); }
+    };
+
+    let open_item = MenuItem::new("Open Window", true, None);
+    let quit_item = MenuItem::new("Quit", true, None);
+    let open_id   = open_item.id().clone();
+    let quit_id   = quit_item.id().clone();
+
+    let menu = Menu::new();
+    let _ = menu.append(&open_item);
+    let _ = menu.append(&quit_item);
+
+    match TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_icon(icon)
+        .with_tooltip("Synapse")
+        .build()
+    {
+        Ok(t) => (Some(t), Some(open_id), Some(quit_id)),
+        Err(e) => { eprintln!("[synapse-app] tray build error: {e}"); (None, None, None) }
     }
 }
 
