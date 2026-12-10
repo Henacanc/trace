@@ -31,7 +31,10 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
             .monospace().size(10.0).color(Color32::from_gray(120)));
         ui.separator();
 
-        // Type filter chips
+        // Type filter chips — with proximity glow
+        let cursor_pos = app.cursor_pos;
+        let mut any_glow = false;
+
         for (label, color) in graph::palette_entries() {
             let node_type: graph::NodeType = match label {
                 "code"      => graph::NodeType::Code,
@@ -44,17 +47,51 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
                 _           => continue,
             };
             let active = app.active_types.contains(&node_type);
-            let chip_color = if active { color } else { Color32::from_gray(60) };
-            if ui.add(egui::Button::new(
-                RichText::new(label).monospace().size(9.0).color(chip_color)
-            ).small().frame(active)).clicked() {
-                if active {
-                    app.active_types.remove(&node_type);
-                } else {
-                    app.active_types.insert(node_type);
-                }
+            let [r, g, b, _] = color.to_array();
+
+            // Estimate button center for glow (cursor position before widget is placed)
+            let top_left = ui.cursor().left_top();
+            let est_w = label.len() as f32 * 5.5 + 14.0;
+            let est_h = 20.0_f32;
+            let est_center = top_left + egui::vec2(est_w / 2.0, est_h / 2.0);
+            let glow = cursor_pos.map(|cp| {
+                (1.0_f32 - cp.distance(est_center) / 80.0).clamp(0.0, 1.0)
+            }).unwrap_or(0.0);
+
+            let fill_base   = if active { 0.90_f32 } else { 0.40_f32 };
+            let fill_a      = ((fill_base + glow * 0.4).min(1.0) * 255.0) as u8;
+            let border_base = if active { 0.90_f32 } else { 0.80_f32 };
+            let border_a    = ((border_base + glow * 0.2).min(1.0) * 255.0) as u8;
+            let fill_color   = Color32::from_rgba_unmultiplied(r, g, b, fill_a);
+            let border_color = Color32::from_rgba_unmultiplied(r, g, b, border_a);
+
+            let resp = ui.add(
+                egui::Button::new(RichText::new(label).monospace().size(9.0).color(Color32::WHITE))
+                    .small()
+                    .fill(fill_color)
+                    .stroke(egui::Stroke::new(1.0_f32, border_color))
+            );
+
+            // Outer ring
+            if glow > 0.01 {
+                any_glow = true;
+                let ring_a = (glow * 0.6 * 255.0) as u8;
+                let ring_color = Color32::from_rgba_unmultiplied(r, g, b, ring_a);
+                let rounding = ui.style().visuals.widgets.inactive.rounding;
+                ui.painter().rect_stroke(
+                    resp.rect.expand(2.0),
+                    rounding,
+                    egui::Stroke::new(1.0_f32, ring_color),
+                );
+            }
+
+            if resp.clicked() {
+                if active { app.active_types.remove(&node_type); }
+                else      { app.active_types.insert(node_type); }
             }
         }
+
+        if any_glow { ui.ctx().request_repaint(); }
 
         if !app.active_types.is_empty() {
             ui.separator();

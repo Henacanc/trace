@@ -38,6 +38,8 @@ pub struct SynapseApp {
     // Panel animation [0,1]: 0=hidden, 1=visible
     pub panel_t:    f32, // detail panel (right side)
     pub filter_t:   f32, // filter bar (top)
+    // Last known cursor position (updated every frame)
+    pub cursor_pos: Option<egui::Pos2>,
     // Tray (feature-gated; libayatana-appindicator3-dev required on Linux)
     #[cfg(feature = "tray")]
     tray:     Option<tray_icon::TrayIcon>,
@@ -78,8 +80,9 @@ impl SynapseApp {
             hover: None,
             drag_node: None,
             collapsed: HashSet::new(),
-            panel_t:  0.0,
-            filter_t: 1.0,
+            panel_t:   0.0,
+            filter_t:  1.0,
+            cursor_pos: None,
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -188,6 +191,9 @@ impl eframe::App for SynapseApp {
             }
         }
 
+        // ── Cursor tracking ──────────────────────────────────────────────────
+        self.cursor_pos = ctx.input(|i| i.pointer.hover_pos());
+
         // ── Panel animation ──────────────────────────────────────────────────
         // Lerp factor ~0.12/frame → reaches ~0.9 in ~18 frames ≈ 150ms at 60fps
         const LERP: f32 = 0.12;
@@ -197,7 +203,7 @@ impl eframe::App for SynapseApp {
         self.panel_t += (detail_target - self.panel_t) * LERP;
 
         // Filter bar: check cursor proximity to top edge of window
-        let cursor_y = ctx.input(|i| i.pointer.latest_pos().map(|p| p.y).unwrap_or(1000.0));
+        let cursor_y = self.cursor_pos.map(|p| p.y).unwrap_or(1000.0);
         let filter_target = if cursor_y < 40.0 { 1.0_f32 } else { 0.0_f32 };
         self.filter_t += (filter_target - self.filter_t) * LERP;
 
