@@ -1,4 +1,5 @@
 mod graph;
+mod sim;
 
 fn main() {
     let options = eframe::NativeOptions::default();
