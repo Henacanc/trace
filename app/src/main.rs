@@ -1,3 +1,5 @@
+mod graph;
+
 fn main() {
     let options = eframe::NativeOptions::default();
     eframe::run_native("Synapse", options, Box::new(|_cc| Ok(Box::new(App)))).unwrap();
