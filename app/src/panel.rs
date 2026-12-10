@@ -31,7 +31,7 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
             .monospace().size(10.0).color(Color32::from_gray(120)));
         ui.separator();
 
-        // Type filter chips — with proximity glow
+        // Type filter chips — dark glass style with lantern glow
         let cursor_pos = app.cursor_pos;
         let mut any_glow = false;
 
@@ -46,8 +46,9 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
                 "handoff"   => graph::NodeType::Handoff,
                 _           => continue,
             };
+            // color is consumed only by the click handler (node_type match) — not used for button drawing
+            let _ = color;
             let active = app.active_types.contains(&node_type);
-            let [r, g, b, _] = color.to_array();
 
             // Estimate button center for glow (cursor position before widget is placed)
             let top_left = ui.cursor().left_top();
@@ -58,25 +59,25 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
                 (1.0_f32 - cp.distance(est_center) / 80.0).clamp(0.0, 1.0)
             }).unwrap_or(0.0);
 
-            let fill_base   = if active { 0.90_f32 } else { 0.40_f32 };
-            let fill_a      = ((fill_base + glow * 0.4).min(1.0) * 255.0) as u8;
-            let border_base = if active { 0.90_f32 } else { 0.80_f32 };
-            let border_a    = ((border_base + glow * 0.2).min(1.0) * 255.0) as u8;
-            let fill_color   = Color32::from_rgba_unmultiplied(r, g, b, fill_a);
-            let border_color = Color32::from_rgba_unmultiplied(r, g, b, border_a);
+            // All white, varying alpha only — dark glass lantern style
+            let fill_a   = if active { 0.14_f32 } else { 0.06_f32 } + glow * 0.12;
+            let border_a = if active { 0.35_f32 } else { 0.15_f32 } + glow * 0.25;
+            let text_a   = if active { 0.90_f32 } else { 0.55_f32 } + glow * 0.35;
+            let fill_color   = Color32::from_white_alpha((fill_a.min(1.0)   * 255.0) as u8);
+            let border_color = Color32::from_white_alpha((border_a.min(1.0) * 255.0) as u8);
+            let text_color   = Color32::from_white_alpha((text_a.min(1.0)   * 255.0) as u8);
 
             let resp = ui.add(
-                egui::Button::new(RichText::new(label).monospace().size(9.0).color(Color32::WHITE))
+                egui::Button::new(RichText::new(label).monospace().size(9.0).color(text_color))
                     .small()
                     .fill(fill_color)
                     .stroke(egui::Stroke::new(1.0_f32, border_color))
             );
 
-            // Outer ring
+            // Outer ring: white at glow × 20% alpha
             if glow > 0.01 {
                 any_glow = true;
-                let ring_a = (glow * 0.6 * 255.0) as u8;
-                let ring_color = Color32::from_rgba_unmultiplied(r, g, b, ring_a);
+                let ring_color = Color32::from_white_alpha((glow * 0.20 * 255.0) as u8);
                 let rounding = ui.style().visuals.widgets.inactive.rounding;
                 ui.painter().rect_stroke(
                     resp.rect.expand(2.0),
