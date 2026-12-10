@@ -1,4 +1,5 @@
 mod graph;
+mod panel;
 mod render;
 mod sim;
 
@@ -155,18 +156,14 @@ impl eframe::App for SynapseApp {
             .exact_height(48.0)
             .frame(panel_frame("bottom"))
             .show(ctx, |ui| {
-                // Filled by Task 6 (panel.rs)
-                ui.horizontal_centered(|ui| {
-                    ui.label(egui::RichText::new("SYNAPSE").monospace().size(12.0)
-                        .strong().color(Color32::from_rgb(0xee, 0xee, 0xee)));
-                });
+                panel::filter_bar(ui, self);
             });
 
         egui::TopBottomPanel::bottom("legend")
             .exact_height(32.0)
             .frame(panel_frame("top"))
-            .show(ctx, |_ui| {
-                // Filled by Task 7 (panel.rs)
+            .show(ctx, |ui| {
+                panel::stats_bar(ui, self);
             });
 
         let has_sel = self.selected.is_some();
@@ -176,8 +173,7 @@ impl eframe::App for SynapseApp {
                 .stroke(egui::Stroke::new(1.0, BG_BORDER))
                 .inner_margin(egui::Margin::same(0.0)))
             .show_animated(ctx, has_sel, |ui| {
-                // Filled by Task 7 (panel.rs)
-                ui.label("detail");
+                panel::detail_panel(ui, self);
             });
 
         egui::CentralPanel::default()
