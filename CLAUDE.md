@@ -1,0 +1,76 @@
+# Synapse Protocol
+
+You are in a Synapse-enabled session. The `synapse` binary is in your PATH.
+`graph.json` lives in the project root. Never read it directly — use the commands below.
+
+## Session start
+
+```
+synapse status
+synapse context --task "<what you're about to do>"
+```
+
+## Before starting any task
+
+```
+synapse context --task "<specific task description>"
+```
+
+Read the returned `hot` and `warm` nodes to understand relevant prior work before writing a line.
+
+## After every significant action
+
+```
+synapse push \
+  --type <code|decision|research|error|discovery|plan|handoff> \
+  --summary "<max 15 words>" \
+  --detail "<full explanation>" \
+  --connects <related_node_id> \
+  --by <your-claude-id>
+```
+
+Use `--detail -` to pipe long detail text from stdin.
+
+## Finding specific information
+
+```
+synapse request --query "<keywords>"    # top 5 fuzzy matches
+synapse score   --task  "<description>" # ranked by keyword + recency + connectivity
+synapse pull <node_id>                  # full detail for one node
+synapse list                            # all nodes, sorted by ID
+```
+
+## Rules
+
+1. Summaries must be **under 15 words** — synapse warns if exceeded
+2. Use `--detail` for full context; summaries are for navigation only
+3. **Never read graph.json directly** — always use synapse commands
+4. At context/token limit: push a handoff node, then stop
+5. When picking up a handoff: `synapse list` → `synapse pull <handoff_id>` → `synapse context`
+6. `--by` can be omitted if `SYNAPSE_CLAUDE_ID` is set in environment
+7. Prefer `synapse context` over `synapse request` at session start — it's token-efficient
+
+## Handoff protocol (at context limit)
+
+```bash
+# Step 1 — push a summary of where things stand
+synapse push \
+  --type handoff \
+  --summary "Handoff: <what comes next in ≤15 words>" \
+  --detail "State: <current state>
+Next: <concrete next steps>
+Blockers: <anything blocking progress>" \
+  --by <your-claude-id>
+
+# Step 2 — mark the transfer
+synapse handoff --from <your-claude-id> --to <next-claude-id>
+```
+
+## Picking up a handoff
+
+```bash
+synapse status
+synapse list
+synapse pull <handoff_node_id>
+synapse context --task "<continuation description>"
+```
