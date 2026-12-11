@@ -290,6 +290,25 @@ pub fn type_color(t: &NodeType) -> Color32 {
     }
 }
 
+pub fn type_color_by_name(name: &str) -> Color32 {
+    match name {
+        "code"          => type_color(&NodeType::Code),
+        "decision"      => type_color(&NodeType::Decision),
+        "research"      => type_color(&NodeType::Research),
+        "error"         => type_color(&NodeType::Error),
+        "discovery"     => type_color(&NodeType::Discovery),
+        "plan"          => type_color(&NodeType::Plan),
+        "handoff"       => type_color(&NodeType::Handoff),
+        "safeguard"     => type_color(&NodeType::Safeguard),
+        "plan_change"   => type_color(&NodeType::PlanChange),
+        "context_limit" => type_color(&NodeType::ContextLimit),
+        "model_switch"  => type_color(&NodeType::ModelSwitch),
+        "human"         => type_color(&NodeType::Human),
+        "benchmark"     => type_color(&NodeType::Benchmark),
+        _               => Color32::from_gray(60),
+    }
+}
+
 pub fn node_color(node: &Node, claudes: &[String]) -> Color32 {
     // Safeguard is always full bright red — no agent tinting
     if node.node_type == NodeType::Safeguard {

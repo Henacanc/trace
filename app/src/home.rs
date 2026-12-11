@@ -76,34 +76,99 @@ pub fn paint_home(
     let gap    = 20.0_f32;
     let start_x = available.min.x + (available.width() - (cols as f32 * (card_w + gap) - gap)) / 2.0;
 
+    // Empty state (Part 1b)
+    if projects.is_empty() {
+        let center = available.center();
+        let painter = ui.painter();
+        painter.text(
+            egui::pos2(center.x, center.y - 60.0),
+            egui::Align2::CENTER_CENTER,
+            "⬡",
+            FontId::proportional(64.0),
+            Color32::from_gray(40),
+        );
+        painter.text(
+            egui::pos2(center.x, center.y),
+            egui::Align2::CENTER_CENTER,
+            "Synapse",
+            FontId::proportional(24.0),
+            Color32::from_gray(80),
+        );
+        painter.text(
+            egui::pos2(center.x, center.y + 32.0),
+            egui::Align2::CENTER_CENTER,
+            "Drop a folder here or click + to add your first project",
+            FontId::proportional(12.0),
+            Color32::from_gray(60),
+        );
+        return action;
+    }
+
     egui::ScrollArea::vertical()
         .id_source("home_scroll")
         .auto_shrink([false; 2])
         .show(ui, |ui| {
             ui.add_space(32.0);
 
-            // Header
+            // Header (Part 1d: show project count)
             ui.horizontal(|ui| {
                 ui.add_space(start_x - available.min.x);
                 ui.label(egui::RichText::new("SYNAPSE")
                     .font(FontId::monospace(18.0))
                     .color(Color32::from_white_alpha(220)));
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(format!("{} projects", projects.len()))
+                ui.label(egui::RichText::new(format!("{} project{}", projects.len(),
+                    if projects.len() == 1 { "" } else { "s" }))
                     .font(FontId::proportional(12.0))
                     .color(Color32::from_gray(100)));
             });
             ui.add_space(20.0);
 
-            // Project grid
+            // Project grid — top-level projects first, then subprojects indented below their parent
+            let top_level: Vec<&ProjectEntry> = projects.iter().filter(|p| p.parent.is_none()).collect();
             let mut row = 0usize;
             let mut col = 0usize;
             let canvas_top = ui.cursor().min.y;
 
-            for proj in projects {
-                let x = start_x + col as f32 * (card_w + gap);
+            // We render top-level + inline subprojects in one pass
+            let mut proj_idx = 0usize;
+            let render_list: Vec<(bool, &ProjectEntry)> = {
+                let mut list = vec![];
+                for tp in &top_level {
+                    list.push((false, *tp));
+                    // Subprojects immediately after their parent
+                    for sp in projects.iter().filter(|p| p.parent.as_deref() == Some(&tp.graph)) {
+                        list.push((true, sp));
+                    }
+                }
+                // Projects without matching parent graph (edge case)
+                for p in projects {
+                    if p.parent.is_some() && !top_level.iter().any(|tp| p.parent.as_deref() == Some(&tp.graph)) {
+                        list.push((false, p));
+                    }
+                }
+                list
+            };
+
+            for (is_sub, proj) in &render_list {
+                let (this_w, this_h) = if *is_sub { (200.0_f32, 140.0_f32) } else { (card_w, card_h) };
+                let indent = if *is_sub { 20.0_f32 } else { 0.0_f32 };
+                let x = start_x + indent + col as f32 * (card_w + gap);
                 let y = canvas_top + row as f32 * (card_h + gap);
-                let card_rect = Rect::from_min_size(egui::pos2(x, y), Vec2::new(card_w, card_h));
+                let card_rect = Rect::from_min_size(egui::pos2(x, y), Vec2::new(this_w, this_h));
+                // For subprojects: draw a small connecting line on the left
+                if *is_sub {
+                    let line_x = start_x + indent - 10.0;
+                    ui.painter().line_segment(
+                        [egui::pos2(line_x, y), egui::pos2(line_x, y + this_h / 2.0)],
+                        Stroke::new(1.0, Color32::from_gray(40)),
+                    );
+                    ui.painter().line_segment(
+                        [egui::pos2(line_x, y + this_h / 2.0), egui::pos2(x, y + this_h / 2.0)],
+                        Stroke::new(1.0, Color32::from_gray(40)),
+                    );
+                }
+                let _ = (proj_idx, this_w, this_h);
 
                 // Hover detection
                 let hover_t_prev = state.hover_t.get(&proj.graph).copied().unwrap_or(0.0);
@@ -138,7 +203,7 @@ pub fn paint_home(
             }
 
             // Reserve height for all rows
-            let total_rows = (projects.len() + cols - 1) / cols;
+            let total_rows = (render_list.len() + cols - 1) / cols;
             let total_h = total_rows as f32 * (card_h + gap) + card_h + 20.0;
             ui.allocate_space(Vec2::new(available.width(), total_h.max(0.0)));
 
@@ -224,10 +289,17 @@ fn paint_card(
         painter.rect_filled(shadow_rect, 10.0_f32, Color32::from_black_alpha((hover_t * 60.0) as u8));
     }
 
-    // Card background
+    // Card background: subtle gradient (dark top → slightly lighter bottom)
+    // Approximate with two overlaid fills
     painter.rect_filled(rect, 8.0_f32, BG_PANEL);
+    // Bottom gradient wash
+    let grad_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.min.x, rect.center().y),
+        rect.max,
+    );
+    painter.rect_filled(grad_rect, 0.0_f32, Color32::from_white_alpha(5));
 
-    // Border color: red tint if safeguards, green pulsing if active, dim otherwise
+    // Border: red if safeguards, green pulse if active, grey otherwise
     let border_color = if has_safeguards {
         Color32::from_rgb(0xcc, 0x22, 0x22)
     } else if is_active {
@@ -238,20 +310,44 @@ fn paint_card(
     };
     painter.rect_stroke(rect, 8.0_f32, Stroke::new(1.5_f32, border_color));
 
-    // Top 60%: minimap
-    let mm_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), rect.height() * 0.60));
+    // Top 55%: minimap
+    let mm_h = rect.height() * 0.55;
+    let mm_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), mm_h));
     paint_card_minimap(painter, snap, mm_rect, hover_t, anim_time);
 
-    // Separator
+    // Type color bar at card bottom (3px tall)
+    if let Some(g) = snap.and_then(|s| s.graph.as_ref()) {
+        let non_root: Vec<&graph::Node> = g.nodes.values()
+            .filter(|n| !n.id.starts_with("root_")).collect();
+        let total = non_root.len().max(1);
+        let bar_y = rect.max.y - 3.0;
+        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for n in &non_root {
+            *counts.entry(format!("{:?}", n.node_type).to_lowercase()).or_default() += 1;
+        }
+        let mut x = rect.min.x;
+        let bar_w = rect.width();
+        for (type_name, count) in &counts {
+            let seg_w = (*count as f32 / total as f32) * bar_w;
+            let color = graph::type_color_by_name(type_name);
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(x, bar_y), Vec2::new(seg_w, 3.0)),
+                0.0_f32, color,
+            );
+            x += seg_w;
+        }
+    }
+
+    // Separator below minimap
     painter.line_segment(
         [egui::pos2(rect.min.x + 12.0, mm_rect.max.y),
          egui::pos2(rect.max.x - 12.0, mm_rect.max.y)],
         Stroke::new(1.0_f32, BG_BORDER),
     );
 
-    // Bottom 40%: metadata
+    // Bottom area: metadata
     let pad_x = rect.min.x + 12.0;
-    let info_top = mm_rect.max.y + 10.0;
+    let info_top = mm_rect.max.y + 8.0;
 
     // Health dot
     let dot_color = if has_safeguards {
@@ -264,43 +360,27 @@ fn paint_card(
     };
     painter.circle_filled(egui::pos2(pad_x + 5.0, info_top + 7.0), 4.0_f32, dot_color);
 
-    // Project name
+    // Project icon (if set) + name
+    let icon_str = proj.icon.as_deref().unwrap_or("");
+    let name_offset = if icon_str.is_empty() { 16.0_f32 } else { 30.0_f32 };
+    if !icon_str.is_empty() {
+        painter.text(
+            egui::pos2(pad_x + 4.0, info_top + 7.0),
+            egui::Align2::LEFT_CENTER,
+            icon_str,
+            FontId::proportional(14.0),
+            Color32::WHITE,
+        );
+    }
     painter.text(
-        egui::pos2(pad_x + 16.0, info_top + 7.0),
+        egui::pos2(pad_x + name_offset, info_top + 7.0),
         egui::Align2::LEFT_CENTER,
         &proj.name,
-        FontId::proportional(14.0),
+        FontId::proportional(13.0),
         Color32::from_gray(230),
     );
 
-    // Node count + last active
-    let node_count = snap.and_then(|s| s.graph.as_ref())
-        .map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count())
-        .unwrap_or(0);
-    let ago = crate::time_ago(&proj.last_active);
-    painter.text(
-        egui::pos2(pad_x, info_top + 24.0),
-        egui::Align2::LEFT_CENTER,
-        format!("{node_count} nodes  ·  {ago}"),
-        FontId::monospace(9.0),
-        Color32::from_gray(90),
-    );
-
-    // Agent names
-    let agents = snap.and_then(|s| s.graph.as_ref())
-        .map(|g| g.meta.claudes.join(", "))
-        .unwrap_or_default();
-    if !agents.is_empty() {
-        painter.text(
-            egui::pos2(pad_x, info_top + 38.0),
-            egui::Align2::LEFT_CENTER,
-            &agents,
-            FontId::proportional(10.0),
-            Color32::from_gray(100),
-        );
-    }
-
-    // Safeguard warning badge
+    // Safeguard badge
     if has_safeguards {
         let sg_count = snap.and_then(|s| s.graph.as_ref())
             .map(|g| graph::safeguard_count(g)).unwrap_or(0);
@@ -308,9 +388,68 @@ fn paint_card(
             egui::pos2(rect.max.x - 10.0, info_top + 7.0),
             egui::Align2::RIGHT_CENTER,
             format!("{sg_count} ⚠"),
-            FontId::monospace(10.0),
+            FontId::monospace(9.0),
             Color32::from_rgb(0xff, 0x55, 0x55),
         );
+    }
+
+    // Last node summary (1 line, dim)
+    let last_summary = snap.and_then(|s| s.graph.as_ref())
+        .and_then(|g| {
+            let mut nodes: Vec<&graph::Node> = g.nodes.values()
+                .filter(|n| !n.id.starts_with("root_")).collect();
+            nodes.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+            nodes.first().map(|n| n.summary.clone())
+        })
+        .unwrap_or_default();
+    if !last_summary.is_empty() {
+        let short = if last_summary.len() > 32 { format!("{}…", &last_summary[..30]) } else { last_summary };
+        painter.text(
+            egui::pos2(pad_x, info_top + 22.0),
+            egui::Align2::LEFT_CENTER,
+            &short,
+            FontId::proportional(9.5),
+            Color32::from_gray(100),
+        );
+    }
+
+    // Node count + last active
+    let node_count = snap.and_then(|s| s.graph.as_ref())
+        .map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count())
+        .unwrap_or(0);
+    let ago = crate::time_ago(&proj.last_active);
+    painter.text(
+        egui::pos2(pad_x, info_top + 36.0),
+        egui::Align2::LEFT_CENTER,
+        format!("{node_count} nodes  ·  {ago}"),
+        FontId::monospace(8.5),
+        Color32::from_gray(80),
+    );
+
+    // Agent avatar row: colored squares for each agent
+    let agents: Vec<String> = snap.and_then(|s| s.graph.as_ref())
+        .map(|g| g.meta.claudes.clone())
+        .unwrap_or_default();
+    let mut ax = pad_x;
+    for (i, agent) in agents.iter().enumerate().take(6) {
+        let root_id = format!("root_{agent}");
+        let color = snap.and_then(|s| s.graph.as_ref())
+            .and_then(|g| g.nodes.get(&root_id))
+            .map(|n| graph::node_color(n, &agents))
+            .unwrap_or_else(|| {
+                // Hash-based color for agent
+                let h = agent.bytes().fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
+                let r = (h & 0xff) as u8;
+                let gg = ((h >> 8) & 0xff) as u8;
+                let b = ((h >> 16) & 0xff) as u8;
+                Color32::from_rgb(r.max(80), gg.max(80), b.max(80))
+            });
+        painter.rect_filled(
+            Rect::from_min_size(egui::pos2(ax, info_top + 50.0), Vec2::new(10.0, 10.0)),
+            2.0_f32, color,
+        );
+        ax += 14.0;
+        let _ = i;
     }
 }
 
@@ -319,15 +458,35 @@ fn paint_card_minimap(
     snap: Option<&CardSnapshot>,
     rect: Rect,
     _hover_t: f32,
-    _anim_time: f32,
+    _anim_time: f32, // renamed but used in skeleton
 ) {
     // Dark background
     painter.rect_filled(rect, 8.0_f32, BG_CANVAS);
 
-    let Some(snap) = snap else { return; };
+    let Some(snap) = snap else {
+        // Skeleton: 6 dim grey dots with pulse
+        let positions = [
+            (0.3_f32, 0.3_f32), (0.5, 0.2), (0.7, 0.4),
+            (0.4, 0.6), (0.6, 0.65), (0.5, 0.5),
+        ];
+        let pulse = 0.3 + 0.2 * (_anim_time * std::f32::consts::PI * 0.8).sin();
+        for (rx, ry) in &positions {
+            let pos = egui::pos2(rect.min.x + rx * rect.width(), rect.min.y + ry * rect.height());
+            painter.circle_filled(pos, 2.5, Color32::from_gray((pulse * 120.0) as u8));
+        }
+        return;
+    };
     let Some(ref g) = snap.graph else {
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER,
-            "loading…", FontId::monospace(9.0), Color32::from_gray(60));
+        // Skeleton while snap exists but graph not loaded yet
+        let positions = [
+            (0.3_f32, 0.3_f32), (0.5, 0.2), (0.7, 0.4),
+            (0.4, 0.6), (0.6, 0.65), (0.5, 0.5),
+        ];
+        let pulse = 0.3 + 0.2 * (_anim_time * std::f32::consts::PI * 0.8).sin();
+        for (rx, ry) in &positions {
+            let pos = egui::pos2(rect.min.x + rx * rect.width(), rect.min.y + ry * rect.height());
+            painter.circle_filled(pos, 2.5, Color32::from_gray((pulse * 120.0) as u8));
+        }
         return;
     };
 

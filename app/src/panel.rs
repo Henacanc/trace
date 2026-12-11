@@ -15,7 +15,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 1.0);
 
-                section_header(ui, "PROJECTS");
+                let _ = collapsible_section(ui, app, "PROJECTS"); // always expanded for now — keep visible
 
                 let t = ui.ctx().input(|i| i.time) as f32;
                 let mut switch_to: Option<usize> = None;
@@ -36,9 +36,17 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         let is_active = app.active_projects.contains(&proj.graph);
                         let hours_ago = crate::time_ago_hours(&proj.last_active);
 
-                        let dot_color = if is_active {
+                        let has_safeguards = app.project_graphs.get(&proj.graph)
+                            .map(|g| graph::safeguard_count(g) > 0)
+                            .unwrap_or(false);
+                        let dot_color = if has_safeguards {
+                            Color32::from_rgb(0xff, 0x33, 0x33)
+                        } else if is_active {
                             let pulse = 0.65 + 0.35 * (t * std::f32::consts::PI * 1.4).sin();
                             Color32::from_rgba_premultiplied(60, 200, 90, (pulse * 220.0) as u8)
+                        } else if hours_ago < 2 {
+                            let pulse = 0.6 + 0.4 * (t * std::f32::consts::PI * 1.2).sin();
+                            Color32::from_rgba_premultiplied(60, 200, 90, (pulse * 180.0) as u8)
                         } else if hours_ago < 8 {
                             Color32::from_rgb(200, 180, 50)
                         } else {
@@ -62,10 +70,13 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                             egui::pos2(row_rect.min.x + 14.0, row_rect.center().y),
                             3.5_f32, dot_color,
                         );
+                        let name_prefix = if proj.parent.is_some() { "  └ " } else { "" };
+                        let icon = proj.icon.as_deref().unwrap_or("");
+                        let display_name = format!("{name_prefix}{icon}{}{}", if icon.is_empty() { "" } else { " " }, proj.name);
                         ui.painter().text(
                             egui::pos2(row_rect.min.x + 26.0, row_rect.center().y - 3.0),
                             egui::Align2::LEFT_CENTER,
-                            &proj.name,
+                            &display_name,
                             FontId::proportional(12.0),
                             if is_sel { Color32::from_gray(230) } else { Color32::from_gray(170) },
                         );
@@ -84,46 +95,89 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
 
                 if let Some(idx) = switch_to { app.switch_project(idx); }
 
-                section_header(ui, "AGENTS");
+                if collapsible_section(ui, app, "AGENTS") {
+                    if let Some(ref graph) = app.graph {
+                        let claudes = graph.meta.claudes.clone();
+                        for name in &claudes {
+                            if name.starts_with("root_") { continue; }
+                            let root_id = format!("root_{name}");
+                            let color   = graph.nodes.get(&root_id)
+                                .map(|n| graph::node_color(n, &claudes))
+                                .unwrap_or(Color32::from_gray(100));
+                            let count = graph.nodes.values()
+                                .filter(|n| &n.created_by == name && !n.id.starts_with("root_"))
+                                .count();
+                            let is_on = app.active_claudes.contains(name);
 
-                if let Some(ref graph) = app.graph {
-                    let claudes = graph.meta.claudes.clone();
-                    for name in &claudes {
-                        if name.starts_with("root_") { continue; }
-                        let root_id = format!("root_{name}");
-                        let color   = graph.nodes.get(&root_id)
-                            .map(|n| graph::node_color(n, &claudes))
-                            .unwrap_or(Color32::from_gray(100));
-                        let count = graph.nodes.values()
-                            .filter(|n| &n.created_by == name && !n.id.starts_with("root_"))
-                            .count();
-                        let is_on = app.active_claudes.contains(name);
+                            // Check for context metadata on any node by this agent
+                            let ctx_info: Option<(u64, u64)> = graph.nodes.values()
+                                .filter(|n| &n.created_by == name)
+                                .find_map(|n| {
+                                    if let serde_json::Value::Object(ref m) = n.detail {
+                                        let used = m.get("context_used").and_then(|v| v.as_u64())?;
+                                        let max  = m.get("context_max").and_then(|v| v.as_u64())?;
+                                        Some((used, max))
+                                    } else { None }
+                                });
 
-                        let (row, resp) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 22.0),
-                            egui::Sense::click(),
-                        );
-                        if resp.hovered() || is_on {
-                            ui.painter().rect_filled(row, 0.0_f32,
-                                Color32::from_white_alpha(if is_on { 12 } else { 5 }));
-                        }
-                        ui.painter().rect_filled(
-                            egui::Rect::from_center_size(
-                                egui::pos2(row.min.x + 14.0, row.center().y),
-                                egui::vec2(8.0, 8.0),
-                            ),
-                            2.0_f32, color,
-                        );
-                        ui.painter().text(
-                            egui::pos2(row.min.x + 26.0, row.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{name} · {count}n"),
-                            FontId::proportional(11.0),
-                            if is_on { Color32::from_gray(220) } else { Color32::from_gray(150) },
-                        );
-                        if resp.clicked() {
-                            if is_on { app.active_claudes.remove(name); }
-                            else      { app.active_claudes.insert(name.clone()); }
+                            let row_h = if ctx_info.is_some() { 36.0_f32 } else { 22.0_f32 };
+                            let (row, resp) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), row_h),
+                                egui::Sense::click(),
+                            );
+                            if resp.hovered() || is_on {
+                                ui.painter().rect_filled(row, 0.0_f32,
+                                    Color32::from_white_alpha(if is_on { 12 } else { 5 }));
+                            }
+                            ui.painter().rect_filled(
+                                egui::Rect::from_center_size(
+                                    egui::pos2(row.min.x + 14.0, row.min.y + 11.0),
+                                    egui::vec2(8.0, 8.0),
+                                ),
+                                2.0_f32, color,
+                            );
+                            ui.painter().text(
+                                egui::pos2(row.min.x + 26.0, row.min.y + 11.0),
+                                egui::Align2::LEFT_CENTER,
+                                format!("{name} · {count}n"),
+                                FontId::proportional(11.0),
+                                if is_on { Color32::from_gray(220) } else { Color32::from_gray(150) },
+                            );
+                            // Context bar (Part 4b)
+                            if let Some((ctx_used, ctx_max)) = ctx_info {
+                                let pct = (ctx_used as f32 / ctx_max.max(1) as f32).clamp(0.0, 1.0);
+                                let bar_rect = egui::Rect::from_min_size(
+                                    egui::pos2(row.min.x + 26.0, row.min.y + 24.0),
+                                    egui::vec2(row.width() - 36.0, 4.0),
+                                );
+                                // Background
+                                ui.painter().rect_filled(bar_rect, 2.0_f32, Color32::from_gray(30));
+                                // Fill
+                                let fill_w = bar_rect.width() * pct;
+                                let fill_color = if pct >= 0.95 {
+                                    Color32::from_rgb(0xff, 0x33, 0x33)
+                                } else if pct >= 0.80 {
+                                    Color32::from_rgb(0xff, 0xaa, 0x00)
+                                } else {
+                                    Color32::from_rgb(0x40, 0xc0, 0x60)
+                                };
+                                let fill_rect = egui::Rect::from_min_size(
+                                    bar_rect.min,
+                                    egui::vec2(fill_w, 4.0),
+                                );
+                                ui.painter().rect_filled(fill_rect, 2.0_f32, fill_color);
+                                ui.painter().text(
+                                    egui::pos2(bar_rect.max.x + 4.0, row.min.y + 26.0),
+                                    egui::Align2::LEFT_CENTER,
+                                    format!("{:.0}%", pct * 100.0),
+                                    FontId::monospace(8.0),
+                                    Color32::from_gray(80),
+                                );
+                            }
+                            if resp.clicked() {
+                                if is_on { app.active_claudes.remove(name); }
+                                else      { app.active_claudes.insert(name.clone()); }
+                            }
                         }
                     }
                 }
@@ -220,70 +274,109 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                     }
                 }
 
-                // ── RECENT NODES ─────────────────────────────────────────
-                section_header(ui, "RECENT NODES");
-
-                let recents = {
-                    let mut r = app.recent_nodes();
-                    // Safeguards always at top regardless of timestamp
-                    r.sort_by(|a, b| {
-                        let a_sg = app.project_graphs.get(&a.project_graph)
-                            .and_then(|g| g.nodes.get(&a.node_id))
-                            .map(|n| n.node_type == graph::NodeType::Safeguard)
-                            .unwrap_or(false);
-                        let b_sg = app.project_graphs.get(&b.project_graph)
-                            .and_then(|g| g.nodes.get(&b.node_id))
-                            .map(|n| n.node_type == graph::NodeType::Safeguard)
-                            .unwrap_or(false);
-                        b_sg.cmp(&a_sg).then(b.timestamp.cmp(&a.timestamp))
-                    });
-                    r
-                };
-                let mut jump: Option<(String, String)> = None;
-                for rn in &recents {
-                    let is_sg = app.project_graphs.get(&rn.project_graph)
-                        .and_then(|g| g.nodes.get(&rn.node_id))
-                        .map(|n| n.node_type == graph::NodeType::Safeguard)
-                        .unwrap_or(false);
-                    let prefix = if is_sg { "⚠ " } else { "" };
-                    let short = if rn.summary.len() > 28 {
-                        format!("{prefix}{}…", &rn.summary[..26])
-                    } else {
-                        format!("{prefix}{}", rn.summary)
+                // ── RECENT NODES (12 entries, time-grouped) ───────────────
+                if collapsible_section(ui, app, "RECENT NODES") {
+                    let recents = {
+                        let mut r: Vec<crate::RecentNode> = app.project_graphs.iter()
+                            .flat_map(|(gp, g)| {
+                                let proj_name = app.projects.iter()
+                                    .find(|p| &p.graph == gp)
+                                    .map(|p| p.name.clone())
+                                    .unwrap_or_default();
+                                g.nodes.values()
+                                    .filter(|n| !n.id.starts_with("root_"))
+                                    .map(move |n| crate::RecentNode {
+                                        project_graph: gp.clone(),
+                                        project_name:  proj_name.clone(),
+                                        node_id:   n.id.clone(),
+                                        summary:   n.summary.clone(),
+                                        agent:     n.created_by.clone(),
+                                        timestamp: n.timestamp.clone(),
+                                    })
+                            })
+                            .collect();
+                        // Safeguards at top
+                        r.sort_by(|a, b| {
+                            let a_sg = app.project_graphs.get(&a.project_graph)
+                                .and_then(|g| g.nodes.get(&a.node_id))
+                                .map(|n| n.node_type == graph::NodeType::Safeguard)
+                                .unwrap_or(false);
+                            let b_sg = app.project_graphs.get(&b.project_graph)
+                                .and_then(|g| g.nodes.get(&b.node_id))
+                                .map(|n| n.node_type == graph::NodeType::Safeguard)
+                                .unwrap_or(false);
+                            b_sg.cmp(&a_sg).then(b.timestamp.cmp(&a.timestamp))
+                        });
+                        r.truncate(12);
+                        r
                     };
-                    let ago = crate::time_ago(&rn.timestamp);
 
-                    let (row, resp) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 30.0),
-                        egui::Sense::click(),
-                    );
-                    if resp.hovered() {
-                        ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(5));
-                    }
-                    ui.painter().text(
-                        egui::pos2(row.min.x + 10.0, row.center().y - 4.0),
-                        egui::Align2::LEFT_CENTER,
-                        &short,
-                        FontId::proportional(11.0),
-                        if is_sg { Color32::from_rgb(0xff, 0xaa, 0xaa) } else { Color32::from_gray(190) },
-                    );
-                    ui.painter().text(
-                        egui::pos2(row.min.x + 10.0, row.center().y + 7.0),
-                        egui::Align2::LEFT_CENTER,
-                        format!("{} · {}", rn.agent, ago),
-                        FontId::monospace(9.0),
-                        Color32::from_gray(85),
-                    );
-                    if resp.clicked() {
-                        jump = Some((rn.project_graph.clone(), rn.node_id.clone()));
-                    }
-                }
+                    let mut jump: Option<(String, String)> = None;
+                    let mut last_group = "";
+                    for rn in &recents {
+                        let secs = crate::time_ago_hours(&rn.timestamp);
+                        let group = if secs == 0 { "just now" }
+                            else if secs < 24    { "today" }
+                            else if secs < 48    { "yesterday" }
+                            else                 { "earlier" };
 
-                if let Some((gp, nid)) = jump {
-                    if let Some(idx) = app.projects.iter().position(|p| p.graph == gp) {
-                        if idx != app.selected_project { app.switch_project(idx); }
+                        if group != last_group {
+                            last_group = group;
+                            ui.add_space(4.0);
+                            let (gr, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 12.0), egui::Sense::hover());
+                            ui.painter().text(
+                                egui::pos2(gr.min.x + 10.0, gr.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                group.to_uppercase(),
+                                FontId::monospace(7.5),
+                                Color32::from_gray(60),
+                            );
+                        }
+
+                        let is_sg = app.project_graphs.get(&rn.project_graph)
+                            .and_then(|g| g.nodes.get(&rn.node_id))
+                            .map(|n| n.node_type == graph::NodeType::Safeguard)
+                            .unwrap_or(false);
+                        let prefix = if is_sg { "⚠ " } else { "" };
+                        let short = if rn.summary.len() > 26 {
+                            format!("{prefix}{}…", &rn.summary[..24])
+                        } else {
+                            format!("{prefix}{}", rn.summary)
+                        };
+                        let ago = crate::time_ago(&rn.timestamp);
+
+                        let (row, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 30.0), egui::Sense::click(),
+                        );
+                        if resp.hovered() {
+                            ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(5));
+                        }
+                        ui.painter().text(
+                            egui::pos2(row.min.x + 10.0, row.center().y - 4.0),
+                            egui::Align2::LEFT_CENTER,
+                            &short,
+                            FontId::proportional(11.0),
+                            if is_sg { Color32::from_rgb(0xff, 0xaa, 0xaa) } else { Color32::from_gray(190) },
+                        );
+                        ui.painter().text(
+                            egui::pos2(row.min.x + 10.0, row.center().y + 7.0),
+                            egui::Align2::LEFT_CENTER,
+                            format!("{} · {ago}", rn.agent),
+                            FontId::monospace(9.0),
+                            Color32::from_gray(85),
+                        );
+                        if resp.clicked() {
+                            jump = Some((rn.project_graph.clone(), rn.node_id.clone()));
+                        }
                     }
-                    app.selected = Some(nid);
+
+                    if let Some((gp, nid)) = jump {
+                        if let Some(idx) = app.projects.iter().position(|p| p.graph == gp) {
+                            if idx != app.selected_project { app.switch_project(idx); }
+                        }
+                        app.selected = Some(nid);
+                    }
                 }
             });
     });
@@ -368,6 +461,31 @@ fn section_header(ui: &mut Ui, label: &str) {
         Color32::from_gray(90),
     );
     ui.add_space(2.0);
+}
+
+fn collapsible_section(ui: &mut Ui, app: &mut SynapseApp, label: &'static str) -> bool {
+    ui.add_space(10.0);
+    let is_collapsed = app.sidebar_collapsed.contains(label);
+    let chevron = if is_collapsed { "▶" } else { "▼" };
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 14.0), egui::Sense::click(),
+    );
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 0.0_f32, Color32::from_white_alpha(5));
+    }
+    ui.painter().text(
+        egui::pos2(rect.min.x + 10.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!("{chevron} {label}"),
+        FontId::monospace(8.5),
+        Color32::from_gray(90),
+    );
+    if resp.clicked() {
+        if is_collapsed { app.sidebar_collapsed.remove(label); }
+        else            { app.sidebar_collapsed.insert(label); }
+    }
+    ui.add_space(2.0);
+    !is_collapsed // return true if expanded
 }
 
 fn dot(ui: &mut Ui, color: Color32) {
@@ -544,37 +662,77 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
         .and_then(|g| g.nodes.get(&node_id))
         .map(|n| n.created_by.clone())
         .unwrap_or_default();
-    let tags_str = app.graph.as_ref()
+    let tags: Vec<String> = app.graph.as_ref()
         .and_then(|g| g.nodes.get(&node_id))
-        .map(|n| n.tags.join(", "))
+        .map(|n| n.tags.clone())
         .unwrap_or_default();
     let status_str = app.graph.as_ref()
         .and_then(|g| g.nodes.get(&node_id))
         .map(|n| format!("{:?}", n.status).to_lowercase().replace('_', "-"))
         .unwrap_or_default();
+    let timestamp = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .map(|n| n.timestamp.clone())
+        .unwrap_or_default();
+    let is_safeguard = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .map(|n| n.node_type == graph::NodeType::Safeguard)
+        .unwrap_or(false);
+    // Agent model/effort from detail JSON if present
+    let agent_meta: Option<(String, String)> = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .and_then(|n| {
+            if let serde_json::Value::Object(ref m) = n.detail {
+                let model  = m.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let effort = m.get("effort").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if !model.is_empty() { Some((model, effort)) } else { None }
+            } else { None }
+        });
 
     // ── Header ────────────────────────────────────────────────────────────
+    let header_fill = if is_safeguard {
+        Color32::from_rgb(0x28, 0x08, 0x08)
+    } else {
+        color.gamma_multiply(0.15)
+    };
     egui::Frame::none()
-        .fill(color.gamma_multiply(0.15))
+        .fill(header_fill)
         .inner_margin(egui::Margin::symmetric(16.0, 10.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot_rect.center(), 5.0, color.gamma_multiply(op));
-                ui.label(RichText::new(&type_str).monospace().size(9.0)
-                    .color(color.gamma_multiply(0.9)));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Copy ID button
-                    if ui.add(egui::Button::new(
-                        RichText::new("⎘").size(10.0).color(Color32::from_gray(120))
-                    ).frame(false)).on_hover_text("Copy ID").clicked() {
-                        ui.output_mut(|o| o.copied_text = node_id.clone());
-                    }
-                    ui.label(RichText::new(&node_id[..node_id.len().min(8)])
-                        .monospace().size(9.0).color(Color32::from_gray(100)));
+            if is_safeguard {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("⚠ Safety Event").size(13.0)
+                        .color(Color32::from_rgb(0xff, 0x55, 0x55)).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(
+                            RichText::new("⎘").size(10.0).color(Color32::from_gray(120))
+                        ).frame(false)).on_hover_text("Copy ID").clicked() {
+                            ui.output_mut(|o| o.copied_text = node_id.clone());
+                        }
+                        ui.label(RichText::new(&node_id[..node_id.len().min(8)])
+                            .monospace().size(9.0).color(Color32::from_gray(100)));
+                    });
                 });
-            });
+                ui.label(RichText::new("This node is always visible and cannot be filtered.")
+                    .size(9.0).color(Color32::from_rgb(0xaa, 0x44, 0x44)));
+            } else {
+                ui.horizontal(|ui| {
+                    let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot_rect.center(), 5.0, color.gamma_multiply(op));
+                    ui.label(RichText::new(&type_str).monospace().size(9.0)
+                        .color(color.gamma_multiply(0.9)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(
+                            RichText::new("⎘").size(10.0).color(Color32::from_gray(120))
+                        ).frame(false)).on_hover_text("Copy ID").clicked() {
+                            ui.output_mut(|o| o.copied_text = node_id.clone());
+                        }
+                        ui.label(RichText::new(&node_id[..node_id.len().min(8)])
+                            .monospace().size(9.0).color(Color32::from_gray(100)));
+                    });
+                });
+            }
         });
 
     // ── Scroll content ────────────────────────────────────────────────────
@@ -589,41 +747,137 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
             ui.set_min_width(ui.available_width());
             let pad = egui::Margin::symmetric(16.0, 8.0);
 
-            // Editable summary
+            // Editable summary + copy button (Part 3e)
             egui::Frame::none().inner_margin(pad).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                if let Some(node) = app.graph.as_mut().and_then(|g| g.nodes.get_mut(&node_id)) {
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut node.summary)
-                            .font(FontId::proportional(13.0))
-                            .text_color(Color32::from_gray(220))
-                            .frame(false)
-                            .desired_width(f32::INFINITY),
-                    );
-                    if r.changed() {
-                        summary_edit = Some(node.summary.clone());
+                ui.horizontal(|ui| {
+                    let avail = ui.available_width() - 24.0;
+                    if let Some(node) = app.graph.as_mut().and_then(|g| g.nodes.get_mut(&node_id)) {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut node.summary)
+                                .font(FontId::proportional(13.0))
+                                .text_color(Color32::from_gray(220))
+                                .frame(false)
+                                .desired_width(avail),
+                        );
+                        if r.changed() {
+                            summary_edit = Some(node.summary.clone());
+                        }
+                        // Copy summary button
+                        if ui.add(egui::Button::new(
+                            RichText::new("⎘").size(10.0).color(Color32::from_gray(100))
+                        ).frame(false)).on_hover_text("Copy summary").clicked() {
+                            ui.output_mut(|o| o.copied_text = node.summary.clone());
+                        }
                     }
-                }
-            });
-
-            ui.add(egui::Separator::default().spacing(0.0));
-
-            // Metadata row
-            egui::Frame::none().inner_margin(pad).show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    kv(ui, "by",     &created_by);
-                    kv(ui, "size",   &format!("{radius:.0}px"));
-                    kv(ui, "status", &status_str);
-                    if !tags_str.is_empty() { kv(ui, "tags", &tags_str); }
                 });
             });
 
             ui.add(egui::Separator::default().spacing(0.0));
 
-            // Editable detail (editable only for string values; structured types shown read-only)
+            // Metadata row — timestamps as "2h ago", agent info (Parts 3a, 3b)
             egui::Frame::none().inner_margin(pad).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    kv(ui, "by",     &created_by);
+                    // Agent model/effort if available
+                    if let Some((model, effort)) = &agent_meta {
+                        kv(ui, "model", model);
+                        if !effort.is_empty() { kv(ui, "effort", effort); }
+                    }
+                    kv(ui, "size",   &format!("{radius:.0}px"));
+                    kv(ui, "status", &status_str);
+                    // Timestamp as relative time + ISO tooltip (Part 3a)
+                    let ago = crate::time_ago(&timestamp);
+                    let ts_resp = ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("  {ago}"))
+                                .monospace().size(9.0).color(Color32::from_gray(80))
+                        ).sense(egui::Sense::hover())
+                    );
+                    ts_resp.on_hover_text(&timestamp);
+                });
+            });
+
+            // Safeguard extra info (Part 3d) — show original request + refusal reason
+            if is_safeguard {
+                egui::Frame::none()
+                    .fill(Color32::from_rgb(0x1a, 0x04, 0x04))
+                    .inner_margin(pad)
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        if let Some(node) = app.graph.as_ref().and_then(|g| g.nodes.get(&node_id)) {
+                            if let serde_json::Value::Object(ref m) = node.detail {
+                                if let Some(text) = m.get("text").and_then(|v| v.as_str()) {
+                                    ui.label(RichText::new("Detail").monospace().size(8.0).color(Color32::from_gray(80)));
+                                    ui.label(RichText::new(text).size(10.0).color(Color32::from_rgb(0xff, 0xaa, 0xaa)));
+                                    ui.add_space(4.0);
+                                }
+                                if let Some(model) = m.get("model").and_then(|v| v.as_str()) {
+                                    ui.horizontal(|ui| {
+                                        kv(ui, "model", model);
+                                        if let Some(prov) = m.get("provider").and_then(|v| v.as_str()) {
+                                            kv(ui, "provider", prov);
+                                        }
+                                    });
+                                }
+                                if let (Some(used), Some(max)) = (
+                                    m.get("context_used").and_then(|v| v.as_u64()),
+                                    m.get("context_max").and_then(|v| v.as_u64()),
+                                ) {
+                                    let pct = used as f32 / max.max(1) as f32;
+                                    ui.label(RichText::new(format!("context  {used}k / {max}k  ({:.0}%)", pct * 100.0))
+                                        .monospace().size(9.0).color(Color32::from_gray(100)));
+                                }
+                            }
+                        }
+                    });
+            }
+
+            ui.add(egui::Separator::default().spacing(0.0));
+
+            // Tags as clickable chips (Part 3c)
+            if !tags.is_empty() {
+                egui::Frame::none().inner_margin(pad).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        for tag in &tags {
+                            let active = app.active_types.is_empty(); // tags filter via search
+                            let chip_color = if active { Color32::from_gray(60) } else { Color32::from_gray(40) };
+                            let resp = ui.add(egui::Button::new(
+                                RichText::new(format!("#{tag}"))
+                                    .monospace().size(9.0).color(Color32::from_gray(170))
+                            ).fill(chip_color).small());
+                            if resp.clicked() {
+                                // Insert tag into sidebar search
+                                app.search_query = tag.clone();
+                            }
+                        }
+                    });
+                });
+                ui.add(egui::Separator::default().spacing(0.0));
+            }
+
+            ui.add(egui::Separator::default().spacing(0.0));
+
+            // Editable detail + copy button (Part 3e)
+            egui::Frame::none().inner_margin(pad).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                // Copy detail button at top-right
+                let detail_text_copy = app.graph.as_ref()
+                    .and_then(|g| g.nodes.get(&node_id))
+                    .map(|n| graph::node_detail_text(n))
+                    .unwrap_or_default();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("DETAIL").monospace().size(8.0).color(Color32::from_gray(80)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(
+                            RichText::new("⎘").size(10.0).color(Color32::from_gray(100))
+                        ).frame(false)).on_hover_text("Copy detail").clicked() {
+                            ui.output_mut(|o| o.copied_text = detail_text_copy);
+                        }
+                    });
+                });
                 if let Some(node) = app.graph.as_mut().and_then(|g| g.nodes.get_mut(&node_id)) {
                     if let serde_json::Value::String(ref mut s) = node.detail {
                         let r = ui.add(
@@ -635,11 +889,13 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                                 .desired_rows(4),
                         );
                         if r.changed() { detail_edit = true; }
-                    } else {
+                    } else if !is_safeguard {
+                        // For non-safeguard structured JSON, show pretty
                         let text = serde_json::to_string_pretty(&node.detail).unwrap_or_default();
                         ui.label(RichText::new(&text).monospace().size(10.0)
                             .color(Color32::from_gray(170)));
                     }
+                    // Safeguard detail is shown in the special block above
                 }
             });
 

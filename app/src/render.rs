@@ -37,6 +37,16 @@ fn hit_test(pos: Pos2, app: &SynapseApp, rect: Rect) -> Option<String> {
     None
 }
 
+// ── Geometry helpers ───────────────────────────────────────────────────────
+
+fn point_to_segment_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let len_sq = ab.length_sq();
+    if len_sq < 0.0001 { return p.distance(a); }
+    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
 // ── Node shape painters ────────────────────────────────────────────────────
 
 fn paint_node_shape(
@@ -148,14 +158,17 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     let rect = response.rect;
 
     // Snapshot input state before any borrows (avoids re-borrow issues)
-    let scroll      = ui.input(|i| i.smooth_scroll_delta.y);
-    let hover_pos   = response.hover_pos();
-    let click_pos   = if response.clicked()      { response.interact_pointer_pos() } else { None };
-    let ds_pos      = if response.drag_started() { response.interact_pointer_pos() } else { None };
-    let drag_delta  = response.drag_delta();
-    let drag_cur    = if response.dragged()       { response.interact_pointer_pos() } else { None };
-    let drag_going  = response.dragged();
-    let drag_done   = response.drag_stopped();
+    let scroll        = ui.input(|i| i.smooth_scroll_delta.y);
+    let hover_pos     = response.hover_pos();
+    let click_pos     = if response.clicked()       { response.interact_pointer_pos() } else { None };
+    let dbl_click_pos = if ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary)) {
+        response.interact_pointer_pos()
+    } else { None };
+    let ds_pos        = if response.drag_started()  { response.interact_pointer_pos() } else { None };
+    let drag_delta    = response.drag_delta();
+    let drag_cur      = if response.dragged()        { response.interact_pointer_pos() } else { None };
+    let drag_going    = response.dragged();
+    let drag_done     = response.drag_stopped();
 
     // Minimap rect (160×120, bottom-right corner)
     let mm_rect = Rect::from_min_size(
@@ -210,10 +223,17 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     let drag_start  = ds_pos.and_then(|p| hit_test(p, app, rect));
 
     // Apply events
-    app.hover = hover_id;
+    app.hover = hover_id.clone();
     if response.clicked() {
-        // Click = select (or deselect when clicking empty canvas)
         app.selected = clicked_id;
+    }
+    // Double-click: select + zoom to node
+    if dbl_click_pos.is_some() {
+        let dbl_id = dbl_click_pos.and_then(|p| hit_test(p, app, rect));
+        if let Some(ref id) = dbl_id {
+            app.selected = Some(id.clone());
+            app.zoom_to_node = Some(id.clone());
+        }
     }
     if response.drag_started() { app.drag_node = drag_start; }
     if drag_done {
@@ -289,7 +309,8 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         .map(|n| (n.id.as_str(), world_to_screen(n.pos, pan, zoom, rect)))
         .collect();
 
-    // Edges
+    // Edges — with hover-within-6px highlight
+    let hover_screen = hover_pos.filter(|_| !pointer_in_mm);
     for sim_node in &app.sim.nodes {
         let Some(node) = graph.nodes.get(&sim_node.id) else { continue };
         for tgt_id in &node.connects {
@@ -297,8 +318,34 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
             let Some(&src_sp)  = pos_map.get(sim_node.id.as_str()) else { continue };
             let Some(&tgt_sp)  = pos_map.get(tgt_id.as_str())      else { continue };
             let alpha = if is_vis(node) && is_vis(tgt_node) { 0.50 } else { 0.05 };
-            let color = graph::node_color(node, claudes).gamma_multiply(alpha);
-            painter.line_segment([src_sp, tgt_sp], Stroke::new(1.5_f32, color));
+
+            // Check if pointer is within 6px of this edge
+            let edge_hovered = hover_screen.map(|hp| {
+                point_to_segment_dist(hp, src_sp, tgt_sp) < 6.0
+            }).unwrap_or(false);
+
+            let (line_alpha, line_w) = if edge_hovered {
+                (1.0_f32, 2.5_f32)
+            } else {
+                (alpha, 1.5_f32)
+            };
+            let color = graph::node_color(node, claudes).gamma_multiply(line_alpha);
+            painter.line_segment([src_sp, tgt_sp], Stroke::new(line_w, color));
+
+            // If edge is hovered, highlight both endpoint nodes with a ring
+            if edge_hovered {
+                for ep_id in [sim_node.id.as_str(), tgt_id.as_str()] {
+                    if let Some(&ep_sp) = pos_map.get(ep_id) {
+                        if let Some(ep_node) = graph.nodes.get(ep_id) {
+                            if !ep_node.id.starts_with("root_") {
+                                let r = graph::node_radius(ep_id, graph, bl) * zoom;
+                                painter.circle_stroke(ep_sp, r + 2.0,
+                                    Stroke::new(1.5, Color32::from_white_alpha(120)));
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -347,26 +394,42 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         paint_shield(&painter, sp, r, is_sel);
     }
 
-    // Hover tooltip
-    if let Some(hid) = hover {
-        if !pointer_in_mm {
-            if let Some(node) = graph.nodes.get(hid) {
-                let summary = node.summary.clone();
-                let tip_id = egui::Id::new("node_tip");
-                egui::show_tooltip_at_pointer(
-                    ui.ctx(),
-                    egui::LayerId::new(egui::Order::Tooltip, tip_id),
-                    tip_id,
-                    |ui: &mut egui::Ui| {
-                        ui.label(
-                            egui::RichText::new(&summary)
-                                .monospace()
-                                .size(11.0)
-                                .color(Color32::from_rgb(0xcc, 0xcc, 0xcc)),
+    // Hover tooltip — 400ms delay
+    {
+        use std::time::Instant;
+        let now = Instant::now();
+        if let Some(hid) = hover {
+            if !pointer_in_mm {
+                // Update hover_since: start timer if first frame on this node
+                let since = app.hover_since.entry(hid.to_string())
+                    .or_insert_with(|| now);
+                if since.elapsed().as_millis() >= 400 {
+                    if let Some(node) = graph.nodes.get(hid) {
+                        let type_name = format!("[{:?}]", node.node_type).to_lowercase();
+                        let type_name = type_name.trim_matches(|c: char| !c.is_alphabetic() && c != '_').to_string();
+                        let label = format!("{type_name}  {}", node.summary);
+                        let tip_id = egui::Id::new("node_tip");
+                        egui::show_tooltip_at_pointer(
+                            ui.ctx(),
+                            egui::LayerId::new(egui::Order::Tooltip, tip_id),
+                            tip_id,
+                            |ui: &mut egui::Ui| {
+                                ui.label(
+                                    egui::RichText::new(&label)
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(0xcc, 0xcc, 0xcc)),
+                                );
+                            },
                         );
-                    },
-                );
+                    }
+                } else {
+                    ui.ctx().request_repaint(); // keep checking until delay passes
+                }
             }
+        } else {
+            // Clear hover_since when not hovering
+            app.hover_since.retain(|_, _| false);
         }
     }
 

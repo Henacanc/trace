@@ -37,6 +37,12 @@ pub struct ProjectEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub last_active: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 fn registry_path() -> PathBuf {
@@ -113,6 +119,10 @@ pub struct SynapseApp {
     pub panel_t:      f32,
     pub filter_bar_t: f32,
     pub cursor_pos:   Option<egui::Pos2>,
+    // Tooltip hover timing: node_id → Instant when hover started
+    pub hover_since:  HashMap<String, Instant>,
+    // Double-click target for zoom-to-node
+    pub zoom_to_node: Option<String>,
     // Multi-project
     pub projects:          Vec<ProjectEntry>,
     pub selected_project:  usize,
@@ -127,6 +137,8 @@ pub struct SynapseApp {
     pub transition_t:      f32,
     pub transition_target: f32,
     pub home_state:        home::HomeState,
+    // Sidebar section collapse state
+    pub sidebar_collapsed: std::collections::HashSet<&'static str>,
     // Tray (feature-gated)
     #[cfg(feature = "tray")]
     tray:        Option<tray_icon::TrayIcon>,
@@ -171,6 +183,8 @@ impl SynapseApp {
             panel_t:      0.0,
             filter_bar_t: 0.0,
             cursor_pos:   None,
+            hover_since:  HashMap::new(),
+            zoom_to_node: None,
             projects:         vec![],
             selected_project: 0,
             project_graphs:   HashMap::new(),
@@ -183,6 +197,7 @@ impl SynapseApp {
             transition_t:      0.0,
             transition_target: 0.0,
             home_state:        home::HomeState::default(),
+            sidebar_collapsed: std::collections::HashSet::new(),
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -371,8 +386,54 @@ impl eframe::App for SynapseApp {
         for _ in 0..5 { self.sim.step(); }
         ctx.request_repaint_after(Duration::from_millis(50));
 
+        // ── Keyboard shortcuts ────────────────────────────────────────────────
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.selected = None;
+        }
+        // F — fit all nodes into view
+        if ctx.input(|i| i.key_pressed(egui::Key::F)) && self.view == AppView::Project {
+            if !self.sim.nodes.is_empty() {
+                let min_x = self.sim.nodes.iter().map(|n| n.pos.x).fold(f32::INFINITY, f32::min);
+                let max_x = self.sim.nodes.iter().map(|n| n.pos.x).fold(f32::NEG_INFINITY, f32::max);
+                let min_y = self.sim.nodes.iter().map(|n| n.pos.y).fold(f32::INFINITY, f32::min);
+                let max_y = self.sim.nodes.iter().map(|n| n.pos.y).fold(f32::NEG_INFINITY, f32::max);
+                let world_w = (max_x - min_x).max(1.0);
+                let world_h = (max_y - min_y).max(1.0);
+                // Use a rough canvas size (we don't have the rect here, use 800×600 as estimate)
+                let canvas_w = 800.0_f32;
+                let canvas_h = 600.0_f32;
+                self.zoom = ((canvas_w / world_w) * 0.8).min((canvas_h / world_h) * 0.8).clamp(0.05, 4.0);
+                let cx = (min_x + max_x) / 2.0;
+                let cy = (min_y + max_y) / 2.0;
+                self.pan = egui::Vec2::new(-cx * self.zoom, -cy * self.zoom);
+            }
+        }
+        // Space — reset zoom to 1.0 and center
+        if ctx.input(|i| i.key_pressed(egui::Key::Space)) && self.view == AppView::Project {
+            self.zoom = 1.0;
+            self.pan  = egui::Vec2::ZERO;
+        }
+        // 1-7 — toggle type filters
+        {
+            use graph::NodeType;
+            let type_keys = [
+                (egui::Key::Num1, NodeType::Code),
+                (egui::Key::Num2, NodeType::Decision),
+                (egui::Key::Num3, NodeType::Research),
+                (egui::Key::Num4, NodeType::Error),
+                (egui::Key::Num5, NodeType::Discovery),
+                (egui::Key::Num6, NodeType::Plan),
+                (egui::Key::Num7, NodeType::Handoff),
+            ];
+            for (key, nt) in &type_keys {
+                if ctx.input(|i| i.key_pressed(*key)) && self.view == AppView::Project {
+                    if self.active_types.contains(nt) {
+                        self.active_types.remove(nt);
+                    } else {
+                        self.active_types.insert(nt.clone());
+                    }
+                }
+            }
         }
 
         #[cfg(feature = "tray")]
@@ -396,6 +457,21 @@ impl eframe::App for SynapseApp {
         }
 
         self.cursor_pos = ctx.input(|i| i.pointer.hover_pos());
+
+        // Zoom-to-node: smooth lerp pan toward target node
+        if let Some(ref nid) = self.zoom_to_node.clone() {
+            if let Some(sn) = self.sim.nodes.iter().find(|n| &n.id == nid) {
+                let target_pan = egui::Vec2::new(-sn.pos.x * self.zoom, -sn.pos.y * self.zoom);
+                self.pan += (target_pan - self.pan) * 0.12;
+                if (target_pan - self.pan).length() < 1.0 {
+                    self.zoom_to_node = None;
+                } else {
+                    ctx.request_repaint();
+                }
+            } else {
+                self.zoom_to_node = None;
+            }
+        }
 
         const LERP: f32 = 0.12;
         let detail_target = if self.selected.is_some() { 1.0_f32 } else { 0.0_f32 };

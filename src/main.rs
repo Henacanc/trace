@@ -18,6 +18,12 @@ struct ProjectEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
     last_active: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<String>,   // hex string, e.g. "#4a9eff"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,    // single emoji
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
@@ -55,19 +61,51 @@ fn write_registry(reg: &Registry) {
 }
 
 fn register_project(name: &str, proj_path: &str, graph: &str) {
+    register_project_with_parent(name, proj_path, graph, None);
+}
+
+fn register_project_with_parent(name: &str, proj_path: &str, graph: &str, parent: Option<String>) {
     let mut reg = read_registry();
     if let Some(entry) = reg.projects.iter_mut().find(|e| e.path == proj_path) {
         entry.last_active = now_iso();
+        if parent.is_some() && entry.parent.is_none() {
+            entry.parent = parent;
+        }
     } else {
         reg.projects.push(ProjectEntry {
             name: name.to_string(),
             path: proj_path.to_string(),
             graph: graph.to_string(),
-            parent: None,
+            parent,
             last_active: now_iso(),
+            color: None,
+            icon: None,
+            description: None,
         });
     }
     write_registry(&reg);
+}
+
+/// Scan immediate subdirectories of `dir` for .synapse/graph.json subprojects.
+fn scan_subprojects(dir: &str) {
+    let parent_path = dir;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) { continue; }
+            let sub_path = entry.path();
+            let graph_path = sub_path.join(".synapse").join("graph.json");
+            if graph_path.exists() {
+                let sub_name = sub_path.file_name()
+                    .and_then(|n| n.to_str()).unwrap_or("project").to_string();
+                let graph_str = graph_path.to_string_lossy().to_string();
+                let sub_str   = sub_path.to_string_lossy().to_string();
+                register_project_with_parent(
+                    &sub_name, &sub_str, &graph_str,
+                    Some(parent_path.to_string()),
+                );
+            }
+        }
+    }
 }
 
 fn update_last_active(graph: &str) {
@@ -81,7 +119,7 @@ fn update_last_active(graph: &str) {
 // ── Types ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 enum NodeType {
     Code,
     Decision,
@@ -110,9 +148,9 @@ impl fmt::Display for NodeType {
             Self::Plan         => "plan",
             Self::Handoff      => "handoff",
             Self::Safeguard    => "safeguard",
-            Self::PlanChange   => "plan_change",
-            Self::ContextLimit => "context_limit",
-            Self::ModelSwitch  => "model_switch",
+            Self::PlanChange   => "plan-change",
+            Self::ContextLimit => "context-limit",
+            Self::ModelSwitch  => "model-switch",
             Self::Human        => "human",
             Self::Benchmark    => "benchmark",
         };
@@ -123,8 +161,8 @@ impl fmt::Display for NodeType {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum NodeStatus {
-    #[default]
     InProgress,
+    #[default]
     Done,
     Blocked,
     Transferred,
@@ -311,6 +349,13 @@ fn find_graph_path() -> PathBuf {
     cwd.join(".synapse").join("graph.json")
 }
 
+fn migrate_graph_types(content: &str) -> String {
+    content
+        .replace("\"context_limit\"", "\"context-limit\"")
+        .replace("\"model_switch\"",  "\"model-switch\"")
+        .replace("\"plan_change\"",   "\"plan-change\"")
+}
+
 fn load_graph(path: &Path) -> Result<Graph> {
     if !path.exists() {
         bail!(
@@ -321,6 +366,7 @@ fn load_graph(path: &Path) -> Result<Graph> {
     }
     let content = fs::read_to_string(path)
         .with_context(|| format!("Failed to read {}", path.display()))?;
+    let content = migrate_graph_types(&content);
     serde_json::from_str(&content)
         .with_context(|| format!("Failed to parse {}", path.display()))
 }
@@ -391,6 +437,8 @@ fn cmd_init(project: &str, path: &Path) -> Result<()> {
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| ".".to_string());
     register_project(project, &abs_proj, &abs_graph.to_string_lossy());
+    // Also scan for subprojects in this directory
+    scan_subprojects(&abs_proj);
     println!("Initialized Synapse graph: {}", project);
     println!("Graph: {}", abs_graph.display());
     Ok(())
@@ -1067,6 +1115,27 @@ fn route_handoff(request: &mut tiny_http::Request, path: &Path) -> Result<String
     Ok(format!(r#"{{"id":"{}","type":"handoff"}}"#, id))
 }
 
+fn route_status(path: &Path) -> Result<String> {
+    let graph = load_graph(path)?;
+    let total  = graph.nodes.values().filter(|n| !n.id.starts_with("root_")).count();
+    let mut by_type: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for n in graph.nodes.values() {
+        if n.id.starts_with("root_") { continue; }
+        *by_type.entry(n.node_type.to_string()).or_default() += 1;
+    }
+    let agents = &graph.meta.claudes;
+    let safeguards = by_type.get("safeguard").copied().unwrap_or(0);
+    Ok(format!(
+        r#"{{"project":"{}","total_nodes":{},"agents":{},"safeguards":{},"schema_version":"{}","by_type":{}}}"#,
+        graph.meta.project,
+        total,
+        serde_json::to_string(agents).unwrap_or_default(),
+        safeguards,
+        graph.meta.schema_version,
+        serde_json::to_string(&by_type).unwrap_or_default(),
+    ))
+}
+
 // ── serve command ─────────────────────────────────────────────────────────────
 
 fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
@@ -1121,8 +1190,32 @@ fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
             ("OPTIONS", _) => {
                 (200, r#"{}"#.to_string())
             }
+            ("GET", "/api/status") => {
+                match route_status(graph_path) {
+                    Ok(j) => (200, j),
+                    Err(e) => (500, format!(r#"{{"error":"{}"}}"#, e)),
+                }
+            }
+            ("GET", "/api/nodes") => {
+                match load_graph(graph_path) {
+                    Ok(g) => {
+                        let list: Vec<_> = g.nodes.values()
+                            .filter(|n| !n.id.starts_with("root_"))
+                            .map(|n| serde_json::json!({
+                                "id": n.id,
+                                "type": n.node_type.to_string(),
+                                "summary": n.summary,
+                                "created_by": n.created_by,
+                                "timestamp": n.timestamp,
+                            }))
+                            .collect();
+                        (200, serde_json::to_string(&list).unwrap_or_default())
+                    }
+                    Err(e) => (500, format!(r#"{{"error":"{}"}}"#, e)),
+                }
+            }
             ("GET", "/" ) | ("GET", "/api") => {
-                (200, r#"{"name":"synapse","version":"0.2.0","endpoints":["/api/push","/api/context","/api/node/:id","/api/search","/api/handoff"]}"#.to_string())
+                (200, r#"{"name":"synapse","version":"0.3.0","endpoints":["/api/push","/api/context","/api/node/:id","/api/nodes","/api/search","/api/handoff","/api/status"]}"#.to_string())
             }
             _ => (404, r#"{"error":"Not Found"}"#.to_string()),
         };

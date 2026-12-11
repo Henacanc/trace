@@ -26,12 +26,27 @@ After every tool use that writes a file, runs a command, makes an edit, or reach
 
 ```
 synapse push \
-  --type <code|decision|research|error|discovery|plan|handoff> \
+  --type <type> \
   --summary "<max 15 words>" \
   --detail "<full explanation>" \
   --connects <related_node_id> \
   --by <your-name>
 ```
+
+**Node types:**
+- `code` — A code change, file edit, or implementation step
+- `decision` — An architectural or design decision made
+- `research` — Something investigated or discovered about the codebase/system
+- `error` — A bug, failure, or unexpected behavior encountered
+- `discovery` — A non-error finding worth remembering (surprising behavior, hidden constraint)
+- `plan` — A plan, spec, or roadmap for upcoming work
+- `handoff` — A context-limit handoff to the next agent
+- `safeguard` — A refusal, safety boundary, or policy limit encountered — always visible
+- `plan_change` — A revision or pivot to an existing plan
+- `context_limit` — Approaching or hitting context window limits (auto-pushed by MCP at 80%)
+- `model_switch` — A model or provider change mid-session
+- `human` — A human intervention, correction, or decision
+- `benchmark` — A performance measurement or comparison result
 
 Use `--detail -` to pipe long detail text from stdin.
 
