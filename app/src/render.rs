@@ -367,14 +367,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
             let ring_a = if is_sel { 230u8 } else { 102u8 };
             painter.rect_stroke(sq, 6.0_f32 * zoom,
                 Stroke::new(2.0_f32, Color32::from_white_alpha(ring_a)));
-            let agent_name = sim_node.id.trim_start_matches("root_");
-            painter.text(
-                egui::pos2(sp.x, sp.y + r + 6.0),
-                egui::Align2::CENTER_TOP,
-                agent_name,
-                egui::FontId::proportional(11.0),
-                Color32::from_white_alpha(178),
-            );
+            // Label is drawn in the deferred agent-label pass below (overlap-safe)
         } else {
             let r       = graph::node_radius(&sim_node.id, graph, bl) * zoom;
             let visible = is_vis(node);
@@ -392,6 +385,40 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         let is_sel = sel == Some(sim_node.id.as_str());
         let r = graph::node_radius(&sim_node.id, graph, bl) * zoom;
         paint_shield(&painter, sp, r, is_sel);
+    }
+
+    // Agent label pass — deferred so we can do overlap correction
+    {
+        // Collect all root-node label positions
+        let mut labels: Vec<(Pos2, String)> = vec![];
+        for sim_node in &app.sim.nodes {
+            if !sim_node.id.starts_with("root_") { continue; }
+            let Some(&sp) = pos_map.get(sim_node.id.as_str()) else { continue };
+            let r = 20.0_f32 * zoom;
+            let name = sim_node.id.trim_start_matches("root_").to_string();
+            labels.push((egui::pos2(sp.x, sp.y + r + 6.0), name));
+        }
+        // Sort top-to-bottom so we push downward in a stable direction
+        labels.sort_by(|a, b| a.0.y.partial_cmp(&b.0.y).unwrap());
+        // Nudge overlapping labels downward
+        let min_gap = 14.0_f32;
+        for i in 1..labels.len() {
+            let prev_y = labels[i - 1].0.y;
+            if (labels[i].0.x - labels[i - 1].0.x).abs() < 60.0
+                && labels[i].0.y - prev_y < min_gap
+            {
+                labels[i].0.y = prev_y + min_gap;
+            }
+        }
+        for (pos, name) in &labels {
+            painter.text(
+                *pos,
+                egui::Align2::CENTER_TOP,
+                name.as_str(),
+                egui::FontId::proportional(11.0),
+                Color32::from_white_alpha(178),
+            );
+        }
     }
 
     // Hover tooltip — 400ms delay
@@ -414,12 +441,13 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
                             egui::LayerId::new(egui::Order::Tooltip, tip_id),
                             tip_id,
                             |ui: &mut egui::Ui| {
-                                ui.label(
+                                ui.set_max_width(240.0);
+                                ui.add(egui::Label::new(
                                     egui::RichText::new(&label)
                                         .monospace()
                                         .size(11.0)
                                         .color(Color32::from_rgb(0xcc, 0xcc, 0xcc)),
-                                );
+                                ).wrap_mode(egui::TextWrapMode::Wrap));
                             },
                         );
                     }

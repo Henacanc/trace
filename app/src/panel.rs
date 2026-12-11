@@ -339,11 +339,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                             .map(|n| n.node_type == graph::NodeType::Safeguard)
                             .unwrap_or(false);
                         let prefix = if is_sg { "⚠ " } else { "" };
-                        let short = if rn.summary.len() > 26 {
-                            format!("{prefix}{}…", &rn.summary[..24])
-                        } else {
-                            format!("{prefix}{}", rn.summary)
-                        };
+                        let display_text = format!("{prefix}{}", rn.summary);
                         let ago = crate::time_ago(&rn.timestamp);
 
                         let (row, resp) = ui.allocate_exact_size(
@@ -352,14 +348,16 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         if resp.hovered() {
                             ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(5));
                         }
-                        ui.painter().text(
+                        // Clip painter to row so text never escapes sidebar bounds
+                        let clipped = ui.painter().with_clip_rect(row);
+                        clipped.text(
                             egui::pos2(row.min.x + 10.0, row.center().y - 4.0),
                             egui::Align2::LEFT_CENTER,
-                            &short,
+                            &display_text,
                             FontId::proportional(11.0),
                             if is_sg { Color32::from_rgb(0xff, 0xaa, 0xaa) } else { Color32::from_gray(190) },
                         );
-                        ui.painter().text(
+                        clipped.text(
                             egui::pos2(row.min.x + 10.0, row.center().y + 7.0),
                             egui::Align2::LEFT_CENTER,
                             format!("{} · {ago}", rn.agent),
@@ -754,11 +752,12 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                     let avail = ui.available_width() - 24.0;
                     if let Some(node) = app.graph.as_mut().and_then(|g| g.nodes.get_mut(&node_id)) {
                         let r = ui.add(
-                            egui::TextEdit::singleline(&mut node.summary)
+                            egui::TextEdit::multiline(&mut node.summary)
                                 .font(FontId::proportional(13.0))
                                 .text_color(Color32::from_gray(220))
                                 .frame(false)
-                                .desired_width(avail),
+                                .desired_width(avail)
+                                .desired_rows(1),
                         );
                         if r.changed() {
                             summary_edit = Some(node.summary.clone());
@@ -810,7 +809,9 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                             if let serde_json::Value::Object(ref m) = node.detail {
                                 if let Some(text) = m.get("text").and_then(|v| v.as_str()) {
                                     ui.label(RichText::new("Detail").monospace().size(8.0).color(Color32::from_gray(80)));
-                                    ui.label(RichText::new(text).size(10.0).color(Color32::from_rgb(0xff, 0xaa, 0xaa)));
+                                    ui.add(egui::Label::new(
+                                        RichText::new(text).size(10.0).color(Color32::from_rgb(0xff, 0xaa, 0xaa))
+                                    ).wrap_mode(egui::TextWrapMode::Wrap));
                                     ui.add_space(4.0);
                                 }
                                 if let Some(model) = m.get("model").and_then(|v| v.as_str()) {
@@ -885,15 +886,16 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                                 .font(FontId::monospace(10.0))
                                 .text_color(Color32::from_gray(170))
                                 .frame(false)
-                                .desired_width(f32::INFINITY)
+                                .desired_width(ui.available_width())
                                 .desired_rows(4),
                         );
                         if r.changed() { detail_edit = true; }
                     } else if !is_safeguard {
-                        // For non-safeguard structured JSON, show pretty
+                        // For non-safeguard structured JSON, show pretty with wrapping
                         let text = serde_json::to_string_pretty(&node.detail).unwrap_or_default();
-                        ui.label(RichText::new(&text).monospace().size(10.0)
-                            .color(Color32::from_gray(170)));
+                        ui.add(egui::Label::new(
+                            RichText::new(&text).monospace().size(10.0).color(Color32::from_gray(170))
+                        ).wrap_mode(egui::TextWrapMode::Wrap));
                     }
                     // Safeguard detail is shown in the special block above
                 }

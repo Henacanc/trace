@@ -261,7 +261,12 @@ fn paint_card(
         ));
     }
 
-    // ── Info section ────────────────────────────────────────────────────────
+    // ── Info section — clip to card so long names can't overflow ────────────
+    let info_rect = Rect::from_min_max(
+        egui::pos2(rect.min.x, mm_rect.max.y),
+        rect.max,
+    );
+    let painter = painter.with_clip_rect(info_rect);
     let info_x = rect.min.x + 16.0;
     let info_y = mm_rect.max.y + 14.0;
 
