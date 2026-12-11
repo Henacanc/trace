@@ -128,15 +128,128 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                     }
                 }
 
+                // ── SAFEGUARDS ───────────────────────────────────────────
+                // Only shown if any safeguards exist across all loaded graphs
+                let all_safeguards: Vec<(String, String, String, String)> = {
+                    let mut sg = vec![];
+                    for (gp, g) in &app.project_graphs {
+                        for node in g.nodes.values() {
+                            if node.node_type == graph::NodeType::Safeguard {
+                                sg.push((gp.clone(), node.id.clone(), node.created_by.clone(), node.summary.clone()));
+                            }
+                        }
+                    }
+                    sg
+                };
+                // Also check selected project
+                if let Some(ref g) = app.graph {
+                    for node in g.nodes.values() {
+                        if node.node_type == graph::NodeType::Safeguard {
+                            let gp = app.graph_path.to_string_lossy().to_string();
+                            if !all_safeguards.iter().any(|(p, id, ..)| p == &gp && id == &node.id) {
+                                // won't reach here since project_graphs includes selected, but safety
+                            }
+                        }
+                    }
+                }
+
+                if !all_safeguards.is_empty() {
+                    ui.add_space(10.0);
+                    // Red section header
+                    let (hdr_rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 14.0), egui::Sense::hover(),
+                    );
+                    ui.painter().text(
+                        egui::pos2(hdr_rect.min.x + 10.0, hdr_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        format!("SAFEGUARDS  {} ⚠", all_safeguards.len()),
+                        FontId::monospace(8.5),
+                        Color32::from_rgb(0xff, 0x55, 0x55),
+                    );
+                    ui.add_space(2.0);
+
+                    // Per-agent safeguard counts
+                    let mut by_agent: std::collections::HashMap<String, Vec<(String, String, String)>> = std::collections::HashMap::new();
+                    for (gp, nid, agent, summary) in &all_safeguards {
+                        by_agent.entry(agent.clone()).or_default().push((gp.clone(), nid.clone(), summary.clone()));
+                    }
+
+                    let mut sg_jump: Option<(String, String)> = None;
+                    for (agent, entries) in &by_agent {
+                        let last_summary = entries.last().map(|(_, _, s)| s.as_str()).unwrap_or("");
+                        let short = if last_summary.len() > 24 {
+                            format!("{}…", &last_summary[..22])
+                        } else { last_summary.to_string() };
+
+                        let (row, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 30.0), egui::Sense::click(),
+                        );
+                        if resp.hovered() {
+                            ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(5));
+                        }
+                        // Red dot
+                        ui.painter().circle_filled(
+                            egui::pos2(row.min.x + 14.0, row.center().y),
+                            4.0_f32, Color32::from_rgb(0xff, 0x33, 0x33),
+                        );
+                        ui.painter().text(
+                            egui::pos2(row.min.x + 26.0, row.center().y - 4.0),
+                            egui::Align2::LEFT_CENTER,
+                            format!("{agent}  ·  {}", entries.len()),
+                            FontId::proportional(11.0),
+                            Color32::from_rgb(0xff, 0xaa, 0xaa),
+                        );
+                        ui.painter().text(
+                            egui::pos2(row.min.x + 26.0, row.center().y + 7.0),
+                            egui::Align2::LEFT_CENTER,
+                            &short,
+                            FontId::monospace(9.0),
+                            Color32::from_gray(100),
+                        );
+                        if resp.clicked() {
+                            if let Some((gp, nid, _)) = entries.last() {
+                                sg_jump = Some((gp.clone(), nid.clone()));
+                            }
+                        }
+                    }
+                    if let Some((gp, nid)) = sg_jump {
+                        if let Some(idx) = app.projects.iter().position(|p| p.graph == gp) {
+                            if idx != app.selected_project { app.switch_project(idx); }
+                        }
+                        app.selected = Some(nid);
+                    }
+                }
+
+                // ── RECENT NODES ─────────────────────────────────────────
                 section_header(ui, "RECENT NODES");
 
-                let recents = app.recent_nodes();
+                let recents = {
+                    let mut r = app.recent_nodes();
+                    // Safeguards always at top regardless of timestamp
+                    r.sort_by(|a, b| {
+                        let a_sg = app.project_graphs.get(&a.project_graph)
+                            .and_then(|g| g.nodes.get(&a.node_id))
+                            .map(|n| n.node_type == graph::NodeType::Safeguard)
+                            .unwrap_or(false);
+                        let b_sg = app.project_graphs.get(&b.project_graph)
+                            .and_then(|g| g.nodes.get(&b.node_id))
+                            .map(|n| n.node_type == graph::NodeType::Safeguard)
+                            .unwrap_or(false);
+                        b_sg.cmp(&a_sg).then(b.timestamp.cmp(&a.timestamp))
+                    });
+                    r
+                };
                 let mut jump: Option<(String, String)> = None;
                 for rn in &recents {
-                    let short = if rn.summary.len() > 30 {
-                        format!("{}…", &rn.summary[..28])
+                    let is_sg = app.project_graphs.get(&rn.project_graph)
+                        .and_then(|g| g.nodes.get(&rn.node_id))
+                        .map(|n| n.node_type == graph::NodeType::Safeguard)
+                        .unwrap_or(false);
+                    let prefix = if is_sg { "⚠ " } else { "" };
+                    let short = if rn.summary.len() > 28 {
+                        format!("{prefix}{}…", &rn.summary[..26])
                     } else {
-                        rn.summary.clone()
+                        format!("{prefix}{}", rn.summary)
                     };
                     let ago = crate::time_ago(&rn.timestamp);
 
@@ -152,7 +265,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         egui::Align2::LEFT_CENTER,
                         &short,
                         FontId::proportional(11.0),
-                        Color32::from_gray(190),
+                        if is_sg { Color32::from_rgb(0xff, 0xaa, 0xaa) } else { Color32::from_gray(190) },
                     );
                     ui.painter().text(
                         egui::pos2(row.min.x + 10.0, row.center().y + 7.0),
@@ -198,7 +311,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                 let hay = format!(
                     "{} {} {}",
                     node.summary.to_lowercase(),
-                    node.detail.to_lowercase(),
+                    graph::node_detail_text(node).to_lowercase(),
                     node.tags.join(" ").to_lowercase(),
                 );
                 let score = tokens.iter().filter(|&&t| hay.contains(t)).count();
@@ -466,7 +579,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
 
     // ── Scroll content ────────────────────────────────────────────────────
     let mut summary_edit: Option<String> = None;
-    let mut detail_edit:  Option<String> = None;
+    let mut detail_edit:  bool = false;
     let mut select_node:  Option<String> = None;
     let mut delete_node   = false;
 
@@ -508,20 +621,24 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
 
             ui.add(egui::Separator::default().spacing(0.0));
 
-            // Editable detail
+            // Editable detail (editable only for string values; structured types shown read-only)
             egui::Frame::none().inner_margin(pad).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 if let Some(node) = app.graph.as_mut().and_then(|g| g.nodes.get_mut(&node_id)) {
-                    let r = ui.add(
-                        egui::TextEdit::multiline(&mut node.detail)
-                            .font(FontId::monospace(10.0))
-                            .text_color(Color32::from_gray(170))
-                            .frame(false)
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(4),
-                    );
-                    if r.changed() {
-                        detail_edit = Some(node.detail.clone());
+                    if let serde_json::Value::String(ref mut s) = node.detail {
+                        let r = ui.add(
+                            egui::TextEdit::multiline(s)
+                                .font(FontId::monospace(10.0))
+                                .text_color(Color32::from_gray(170))
+                                .frame(false)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(4),
+                        );
+                        if r.changed() { detail_edit = true; }
+                    } else {
+                        let text = serde_json::to_string_pretty(&node.detail).unwrap_or_default();
+                        ui.label(RichText::new(&text).monospace().size(10.0)
+                            .color(Color32::from_gray(170)));
                     }
                 }
             });
@@ -595,7 +712,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
         });
 
     // Apply edits after scroll area releases borrows
-    if summary_edit.is_some() || detail_edit.is_some() {
+    if summary_edit.is_some() || detail_edit {
         // Auto-save to graph file
         if let Some(ref graph) = app.graph {
             if let Err(e) = graph::save(&app.graph_path, graph) {

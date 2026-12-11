@@ -81,7 +81,7 @@ fn update_last_active(graph: &str) {
 // ── Types ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum NodeType {
     Code,
     Decision,
@@ -90,19 +90,33 @@ enum NodeType {
     Discovery,
     Plan,
     Handoff,
+    // v0.3 extended types
+    Safeguard,
+    PlanChange,
+    ContextLimit,
+    ModelSwitch,
+    Human,
+    Benchmark,
 }
 
 impl fmt::Display for NodeType {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Self::Code => write!(f, "code"),
-            Self::Decision => write!(f, "decision"),
-            Self::Research => write!(f, "research"),
-            Self::Error => write!(f, "error"),
-            Self::Discovery => write!(f, "discovery"),
-            Self::Plan => write!(f, "plan"),
-            Self::Handoff => write!(f, "handoff"),
-        }
+        let s = match self {
+            Self::Code         => "code",
+            Self::Decision     => "decision",
+            Self::Research     => "research",
+            Self::Error        => "error",
+            Self::Discovery    => "discovery",
+            Self::Plan         => "plan",
+            Self::Handoff      => "handoff",
+            Self::Safeguard    => "safeguard",
+            Self::PlanChange   => "plan_change",
+            Self::ContextLimit => "context_limit",
+            Self::ModelSwitch  => "model_switch",
+            Self::Human        => "human",
+            Self::Benchmark    => "benchmark",
+        };
+        write!(f, "{s}")
     }
 }
 
@@ -382,6 +396,31 @@ fn cmd_init(project: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn agent_meta_detail(base_detail: &str) -> String {
+    // Collect agent env vars if set
+    let model    = std::env::var("SYNAPSE_MODEL").ok();
+    let provider = std::env::var("SYNAPSE_PROVIDER").ok();
+    let effort   = std::env::var("SYNAPSE_EFFORT").ok();
+    let session  = std::env::var("SYNAPSE_SESSION_ID").ok();
+    let ctx_used = std::env::var("SYNAPSE_CONTEXT_USED").ok().and_then(|v| v.parse::<u64>().ok());
+    let ctx_max  = std::env::var("SYNAPSE_CONTEXT_MAX").ok().and_then(|v| v.parse::<u64>().ok());
+
+    let has_meta = model.is_some() || provider.is_some() || ctx_used.is_some();
+    if !has_meta {
+        return base_detail.to_string();
+    }
+
+    // Build a JSON object merging detail text with agent meta
+    let mut obj = serde_json::json!({ "text": base_detail });
+    if let Some(m) = model    { obj["model"]    = serde_json::Value::String(m); }
+    if let Some(p) = provider { obj["provider"] = serde_json::Value::String(p); }
+    if let Some(e) = effort   { obj["effort"]   = serde_json::Value::String(e); }
+    if let Some(s) = session  { obj["session"]  = serde_json::Value::String(s); }
+    if let Some(u) = ctx_used { obj["context_used"] = serde_json::Value::Number(u.into()); }
+    if let Some(m) = ctx_max  { obj["context_max"]  = serde_json::Value::Number(m.into()); }
+    obj.to_string()
+}
+
 fn cmd_push(
     node_type: NodeType,
     summary: &str,
@@ -411,11 +450,19 @@ fn cmd_push(
         graph.meta.claudes.push(created_by.to_string());
     }
 
+    // For safeguard/context_limit nodes, embed agent meta into detail
+    let detail_stored = match node_type {
+        NodeType::Safeguard | NodeType::ContextLimit | NodeType::ModelSwitch => {
+            agent_meta_detail(detail)
+        }
+        _ => detail.to_string(),
+    };
+
     let n = Node {
         id: id.clone(),
         node_type,
         summary: summary.to_string(),
-        detail: detail.to_string(),
+        detail: detail_stored,
         created_by: created_by.to_string(),
         timestamp: now_iso(),
         updated_at: None,

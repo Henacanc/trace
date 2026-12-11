@@ -1,4 +1,5 @@
 mod graph;
+mod home;
 mod panel;
 mod render;
 mod sim;
@@ -13,6 +14,18 @@ use serde::{Deserialize, Serialize};
 pub const BG_PANEL: Color32  = Color32::from_rgb(0x0d, 0x0d, 0x1a);
 pub const BG_CANVAS: Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0f);
 pub const BG_BORDER: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x30);
+
+// ── View state ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AppView {
+    Home,
+    Project,
+}
+
+impl Default for AppView {
+    fn default() -> Self { Self::Home }
+}
 
 // ── Project registry ────────────────────────────────────────────────────────
 
@@ -109,6 +122,11 @@ pub struct SynapseApp {
     pub search_query:      String,
     pub registry_check:    Instant,
     pub registry_mtime:    Option<SystemTime>,
+    // View / home screen
+    pub view:              AppView,
+    pub transition_t:      f32,
+    pub transition_target: f32,
+    pub home_state:        home::HomeState,
     // Tray (feature-gated)
     #[cfg(feature = "tray")]
     tray:        Option<tray_icon::TrayIcon>,
@@ -161,6 +179,10 @@ impl SynapseApp {
             search_query:     String::new(),
             registry_check:   Instant::now(),
             registry_mtime:   None,
+            view:              AppView::Home,
+            transition_t:      0.0,
+            transition_target: 0.0,
+            home_state:        home::HomeState::default(),
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -389,50 +411,110 @@ impl eframe::App for SynapseApp {
             ctx.request_repaint();
         }
 
-        // ── Sidebar ──────────────────────────────────────────────────────────
-        egui::SidePanel::left("sidebar")
-            .exact_width(220.0)
-            .resizable(false)
-            .frame(egui::Frame::none()
-                .fill(BG_PANEL)
-                .stroke(egui::Stroke::new(1.0_f32, BG_BORDER)))
-            .show(ctx, |ui| {
-                panel::sidebar(ui, self);
-            });
+        // ── View transition ───────────────────────────────────────────────────
+        let tr_target = match self.view { AppView::Home => 0.0_f32, AppView::Project => 1.0_f32 };
+        self.transition_t += (tr_target - self.transition_t) * 0.10;
+        if (self.transition_t - tr_target).abs() > 0.001 { ctx.request_repaint(); }
 
-        // ── Filter bar ───────────────────────────────────────────────────────
-        let bar_h = 4.0_f32 + 44.0 * self.filter_bar_t;
-        egui::TopBottomPanel::top("header")
-            .exact_height(bar_h)
-            .frame(egui::Frame::none())
-            .show(ctx, |ui| {
-                if self.filter_bar_t < 0.05 {
-                    ui.painter().rect_filled(
-                        ui.max_rect(), 0.0_f32,
-                        Color32::from_white_alpha(20),
+        if self.view == AppView::Home {
+            // ── HOME SCREEN ───────────────────────────────────────────────────
+            // No sidebar / filter bar in home mode
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(BG_CANVAS))
+                .show(ctx, |ui| {
+                    let anim_time = ctx.input(|i| i.time as f32);
+                    // Collect what we need before borrowing home_state mutably
+                    let projects_clone = self.projects.clone();
+                    let active_clone   = self.active_projects.clone();
+                    let action = home::paint_home(
+                        ui,
+                        &projects_clone,
+                        &active_clone,
+                        &mut self.home_state,
+                        anim_time,
                     );
-                } else {
-                    panel::filter_bar(ui, self);
-                }
-            });
+                    match action {
+                        home::HomeAction::OpenProject(gp) => {
+                            if let Some(idx) = self.projects.iter().position(|p| p.graph == gp) {
+                                if idx != self.selected_project { self.switch_project(idx); }
+                            }
+                            self.view = AppView::Project;
+                        }
+                        home::HomeAction::OpenProjectNode(gp, nid) => {
+                            if let Some(idx) = self.projects.iter().position(|p| p.graph == gp) {
+                                if idx != self.selected_project { self.switch_project(idx); }
+                            }
+                            self.selected = Some(nid);
+                            self.view = AppView::Project;
+                        }
+                        home::HomeAction::AddProject => { /* no-op for now */ }
+                        home::HomeAction::None => {}
+                    }
+                });
+        } else {
+            // ── PROJECT VIEW ──────────────────────────────────────────────────
 
-        // ── Detail panel ─────────────────────────────────────────────────────
-        let has_sel = self.selected.is_some();
-        egui::SidePanel::right("detail")
-            .exact_width(320.0)
-            .frame(egui::Frame::none().fill(BG_PANEL)
-                .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
-                .inner_margin(egui::Margin::same(0.0)))
-            .show_animated(ctx, has_sel, |ui| {
-                panel::detail_panel(ui, self);
-            });
+            // Sidebar
+            egui::SidePanel::left("sidebar")
+                .exact_width(220.0)
+                .resizable(false)
+                .frame(egui::Frame::none()
+                    .fill(BG_PANEL)
+                    .stroke(egui::Stroke::new(1.0_f32, BG_BORDER)))
+                .show(ctx, |ui| {
+                    // Breadcrumb back-to-home button
+                    let (bc_rect, bc_resp) = ui.allocate_exact_size(
+                        egui::vec2(220.0, 32.0), egui::Sense::click(),
+                    );
+                    if bc_resp.hovered() {
+                        ui.painter().rect_filled(bc_rect, 0.0_f32, Color32::from_white_alpha(8));
+                    }
+                    ui.painter().text(
+                        egui::pos2(bc_rect.min.x + 10.0, bc_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "← All Projects",
+                        egui::FontId::proportional(11.0),
+                        Color32::from_gray(130),
+                    );
+                    if bc_resp.clicked() { self.view = AppView::Home; }
 
-        // ── Canvas ───────────────────────────────────────────────────────────
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(BG_CANVAS))
-            .show(ctx, |ui| {
-                render::paint_canvas(ui, self);
-            });
+                    panel::sidebar(ui, self);
+                });
+
+            // Filter bar
+            let bar_h = 4.0_f32 + 44.0 * self.filter_bar_t;
+            egui::TopBottomPanel::top("header")
+                .exact_height(bar_h)
+                .frame(egui::Frame::none())
+                .show(ctx, |ui| {
+                    if self.filter_bar_t < 0.05 {
+                        ui.painter().rect_filled(
+                            ui.max_rect(), 0.0_f32,
+                            Color32::from_white_alpha(20),
+                        );
+                    } else {
+                        panel::filter_bar(ui, self);
+                    }
+                });
+
+            // Detail panel
+            let has_sel = self.selected.is_some();
+            egui::SidePanel::right("detail")
+                .exact_width(320.0)
+                .frame(egui::Frame::none().fill(BG_PANEL)
+                    .stroke(egui::Stroke::new(1.0_f32, BG_BORDER))
+                    .inner_margin(egui::Margin::same(0.0)))
+                .show_animated(ctx, has_sel, |ui| {
+                    panel::detail_panel(ui, self);
+                });
+
+            // Canvas
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(BG_CANVAS))
+                .show(ctx, |ui| {
+                    render::paint_canvas(ui, self);
+                });
+        }
     }
 }
 

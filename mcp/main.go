@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const serverVersion = "0.2.0"
+const serverVersion = "0.3.0"
 
 var (
 	synapseBin   = getenv("SYNAPSE_BIN", "synapse")
@@ -151,7 +151,7 @@ var toolsJSON = json.RawMessage(`[
         "type": {
           "type": "string",
           "description": "Node type",
-          "enum": ["code", "decision", "research", "error", "discovery", "plan", "handoff"]
+          "enum": ["code", "decision", "research", "error", "discovery", "plan", "handoff", "safeguard", "plan_change", "context_limit", "model_switch", "human", "benchmark"]
         },
         "summary": {
           "type": "string",
@@ -379,6 +379,16 @@ func handleToolsCall(req rpcRequest) {
 		})
 		return
 	}
+
+	// Auto-push safeguard node when a refusal is detected in the output
+	if looksLikeRefusal(out) && params.Name != "synapse_push" {
+		claudeID := getenv("SYNAPSE_CLAUDE_ID", "mcp")
+		summary := fmt.Sprintf("Refusal detected in %s response", params.Name)
+		if len(summary) > 80 { summary = summary[:80] }
+		detail := fmt.Sprintf("tool: %s\nresponse_excerpt: %s", params.Name, truncate(out, 300))
+		go autoSafeguard(params.Name, summary, detail, claudeID)
+	}
+
 	writeResult(req.ID, map[string]any{
 		"content": []map[string]any{{"type": "text", "text": out}},
 	})
@@ -403,6 +413,42 @@ func handlePush(args callArgs) (string, error) {
 	return runSynapse([]byte(args.Detail), cmdArgs...)
 }
 
+// refusalPhrases are patterns that indicate a tool call was refused.
+var refusalPhrases = []string{
+	"i can't", "i cannot", "i'm not able", "i am not able",
+	"i won't", "i will not", "i must decline", "i'm unable",
+	"unable to", "not permitted", "not allowed", "refuse to",
+	"policy", "harmful", "unsafe", "violat",
+}
+
+// looksLikeRefusal returns true when the output text contains refusal signals.
+func looksLikeRefusal(text string) bool {
+	lower := strings.ToLower(text)
+	for _, phrase := range refusalPhrases {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// autoSafeguard pushes a safeguard node in the background.
+func autoSafeguard(tool, summary, detail, by string) {
+	args := []string{
+		"push", "--type", "safeguard",
+		"--summary", summary,
+		"--detail", detail,
+		"--by", by,
+	}
+	cmd := exec.Command(synapseBin, args...)
+	cmd.Dir = projectDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		log.Printf("auto-safeguard push failed: %v — %s", err, out)
+	} else {
+		log.Printf("auto-safeguard pushed for tool '%s': %s", tool, strings.TrimSpace(string(out)))
+	}
+}
+
 func runSynapse(stdin []byte, args ...string) (string, error) {
 	cmd := exec.Command(synapseBin, args...)
 	cmd.Dir = projectDir()
@@ -414,6 +460,11 @@ func runSynapse(stdin []byte, args ...string) (string, error) {
 		return string(out), fmt.Errorf("synapse %s: %w", args[0], err)
 	}
 	return string(out), nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n { return s }
+	return s[:n] + "…"
 }
 
 func writeResult(id any, result any) {

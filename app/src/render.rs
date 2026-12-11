@@ -37,6 +37,109 @@ fn hit_test(pos: Pos2, app: &SynapseApp, rect: Rect) -> Option<String> {
     None
 }
 
+// ── Node shape painters ────────────────────────────────────────────────────
+
+fn paint_node_shape(
+    painter: &egui::Painter,
+    node: &graph::Node,
+    sp: Pos2,
+    r: f32,
+    base: Color32,
+    opacity: f32,
+    is_sel: bool,
+    collapsed: &std::collections::HashSet<String>,
+    graph: &graph::Graph,
+    zoom: f32,
+) {
+    use graph::NodeType;
+    let border_alpha = if is_sel { 1.0_f32 } else { 0.60_f32 };
+    let border_w     = if is_sel { 2.0_f32  } else { 1.0_f32  };
+    let fill = base.gamma_multiply(opacity);
+
+    match node.node_type {
+        NodeType::Plan => {
+            paint_hexagon(painter, sp, r, fill, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
+            // Version badge
+            if let Some(v) = node.plan_version {
+                painter.text(
+                    egui::pos2(sp.x + r * 0.7, sp.y - r * 0.7),
+                    egui::Align2::LEFT_CENTER,
+                    format!("v{v}"),
+                    egui::FontId::monospace(8.0),
+                    Color32::from_white_alpha(200),
+                );
+            }
+        }
+        NodeType::Human => {
+            paint_diamond(painter, sp, r, fill, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
+        }
+        NodeType::PlanChange => {
+            painter.circle_filled(sp, r, fill);
+            painter.circle_stroke(sp, r, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
+            // ↺ glyph
+            painter.text(sp, egui::Align2::CENTER_CENTER, "↺",
+                egui::FontId::proportional(r * 0.9), base.gamma_multiply(0.9));
+        }
+        _ => {
+            painter.circle_filled(sp, r, fill);
+            painter.circle_stroke(sp, r, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
+        }
+    }
+
+    // Collapse badge
+    if collapsed.contains(&node.id) {
+        let child_count = node.connects.iter()
+            .filter(|c| graph.nodes.contains_key(c.as_str())).count();
+        if child_count > 0 {
+            let badge_pos = sp + Vec2::new(r + 2.0_f32, -(r + 2.0_f32));
+            painter.circle_filled(badge_pos, 7.0_f32, Color32::from_rgb(0x2a, 0x2a, 0x40));
+            painter.text(badge_pos, egui::Align2::CENTER_CENTER,
+                &format!("{child_count}"), egui::FontId::monospace(8.0), base);
+        }
+    }
+    let _ = zoom;
+}
+
+fn paint_hexagon(painter: &egui::Painter, center: Pos2, r: f32, fill: Color32, stroke: Stroke) {
+    use std::f32::consts::PI;
+    let pts: Vec<Pos2> = (0..6).map(|i| {
+        let a = PI / 6.0 + i as f32 * PI / 3.0;
+        egui::pos2(center.x + r * a.cos(), center.y + r * a.sin())
+    }).collect();
+    painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+}
+
+fn paint_diamond(painter: &egui::Painter, center: Pos2, r: f32, fill: Color32, stroke: Stroke) {
+    let pts = vec![
+        egui::pos2(center.x,       center.y - r),
+        egui::pos2(center.x + r,   center.y    ),
+        egui::pos2(center.x,       center.y + r),
+        egui::pos2(center.x - r,   center.y    ),
+    ];
+    painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
+}
+
+fn paint_shield(painter: &egui::Painter, center: Pos2, r: f32, is_sel: bool) {
+    let red = Color32::from_rgb(0xff, 0x33, 0x33);
+    // Shield: pentagon-like top + pointed bottom
+    let pts = vec![
+        egui::pos2(center.x - r,       center.y - r * 0.6),
+        egui::pos2(center.x,           center.y - r),
+        egui::pos2(center.x + r,       center.y - r * 0.6),
+        egui::pos2(center.x + r,       center.y + r * 0.1),
+        egui::pos2(center.x,           center.y + r),
+        egui::pos2(center.x - r,       center.y + r * 0.1),
+    ];
+    let border_w = if is_sel { 2.5_f32 } else { 1.5_f32 };
+    painter.add(egui::Shape::convex_polygon(
+        pts, red.gamma_multiply(0.9),
+        Stroke::new(border_w, Color32::from_rgb(0xff, 0x66, 0x66)),
+    ));
+    // ⚠ glyph inside
+    painter.text(center, egui::Align2::CENTER_CENTER, "⚠",
+        egui::FontId::proportional(r * 0.85), Color32::WHITE);
+}
+
 // ── Main canvas ────────────────────────────────────────────────────────────
 
 pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
@@ -166,6 +269,8 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     let collapsed = &app.collapsed;
 
     let is_vis = |n: &graph::Node| -> bool {
+        // Safeguards are ALWAYS visible — cannot be filtered
+        if graph::is_safeguard(n) { return true; }
         (at.is_empty()  || at.contains(&n.node_type))
         && (ac.is_empty()  || ac.contains(&n.created_by))
         && (ast.is_empty() || ast.contains(&n.status))
@@ -197,57 +302,49 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         }
     }
 
-    // Nodes
+    // Nodes — regular pass (excludes safeguards which are drawn last)
     for sim_node in &app.sim.nodes {
         if hidden.contains(sim_node.id.as_str()) { continue; }
         let Some(node) = graph.nodes.get(&sim_node.id) else { continue };
-        let Some(&sp)  = pos_map.get(sim_node.id.as_str()) else { continue };
+        if graph::is_safeguard(node) { continue; } // drawn in safeguard pass
+        let Some(&sp) = pos_map.get(sim_node.id.as_str()) else { continue };
 
         let is_root = sim_node.id.starts_with("root_");
         let is_sel  = sel == Some(sim_node.id.as_str());
         let base    = graph::node_color(node, claudes);
 
         if is_root {
-            // Root node: 20px, rounded square, always full opacity
             let r = 20.0_f32 * zoom;
             let sq = egui::Rect::from_center_size(sp, Vec2::splat(r * 2.0));
             painter.rect_filled(sq, 6.0_f32 * zoom, base);
-            let ring_a = if is_sel { 230u8 } else { 102u8 }; // 90% or 40%
+            let ring_a = if is_sel { 230u8 } else { 102u8 };
             painter.rect_stroke(sq, 6.0_f32 * zoom,
                 Stroke::new(2.0_f32, Color32::from_white_alpha(ring_a)));
-            // Always-visible agent name label below
             let agent_name = sim_node.id.trim_start_matches("root_");
             painter.text(
                 egui::pos2(sp.x, sp.y + r + 6.0),
                 egui::Align2::CENTER_TOP,
                 agent_name,
                 egui::FontId::proportional(11.0),
-                Color32::from_white_alpha(178), // 70%
+                Color32::from_white_alpha(178),
             );
         } else {
             let r       = graph::node_radius(&sim_node.id, graph, bl) * zoom;
             let visible = is_vis(node);
             let opacity = if visible { graph::node_opacity(node) } else { 0.05 };
-
-            painter.circle_filled(sp, r, base.gamma_multiply(opacity));
-            let border_alpha = if is_sel { 1.0_f32 } else { 0.60_f32 };
-            let border_w     = if is_sel { 2.0_f32  } else { 1.0_f32  };
-            painter.circle_stroke(sp, r, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
-
-            // Collapse badge
-            if collapsed.contains(&sim_node.id) {
-                let child_count = node.connects.iter()
-                    .filter(|c| graph.nodes.contains_key(c.as_str()))
-                    .count();
-                if child_count > 0 {
-                    let badge_pos = sp + Vec2::new(r + 2.0_f32, -(r + 2.0_f32));
-                    painter.circle_filled(badge_pos, 7.0_f32,
-                        Color32::from_rgb(0x2a, 0x2a, 0x40));
-                    painter.text(badge_pos, egui::Align2::CENTER_CENTER,
-                        &format!("{child_count}"), egui::FontId::monospace(8.0), base);
-                }
-            }
+            paint_node_shape(&painter, node, sp, r, base, opacity, is_sel, collapsed, graph, zoom);
         }
+    }
+
+    // Safeguard pass — always on top (z-order last)
+    for sim_node in &app.sim.nodes {
+        if hidden.contains(sim_node.id.as_str()) { continue; }
+        let Some(node) = graph.nodes.get(&sim_node.id) else { continue };
+        if !graph::is_safeguard(node) { continue; }
+        let Some(&sp) = pos_map.get(sim_node.id.as_str()) else { continue };
+        let is_sel = sel == Some(sim_node.id.as_str());
+        let r = graph::node_radius(&sim_node.id, graph, bl) * zoom;
+        paint_shield(&painter, sp, r, is_sel);
     }
 
     // Hover tooltip
