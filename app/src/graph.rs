@@ -14,8 +14,16 @@ use serde_json::Value;
 pub enum NodeType {
     // Original 7
     Code, Decision, Research, Error, Discovery, Plan, Handoff,
-    // New in schema v2
-    Safeguard, PlanChange, ContextLimit, ModelSwitch, Human, Benchmark,
+    // New in schema v2 — accept both snake_case and kebab-case from graph.json
+    Safeguard,
+    #[serde(alias = "plan-change")]
+    PlanChange,
+    #[serde(alias = "context-limit")]
+    ContextLimit,
+    #[serde(alias = "model-switch")]
+    ModelSwitch,
+    Human,
+    Benchmark,
 }
 
 impl std::fmt::Display for NodeType {
