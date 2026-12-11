@@ -2,6 +2,266 @@ use egui::{Color32, FontId, RichText, Ui};
 
 use crate::{graph, SynapseApp};
 
+// ── Sidebar (left panel) ───────────────────────────────────────────────────
+
+pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
+    let available_h = ui.available_height();
+    let search_h    = 52.0_f32;
+
+    ui.allocate_ui(egui::vec2(220.0, (available_h - search_h).max(0.0)), |ui| {
+        egui::ScrollArea::vertical()
+            .id_source("sidebar_scroll")
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 1.0);
+
+                section_header(ui, "PROJECTS");
+
+                let t = ui.ctx().input(|i| i.time) as f32;
+                let mut switch_to: Option<usize> = None;
+
+                if app.projects.is_empty() {
+                    let name = app.graph_path.file_stem()
+                        .and_then(|s| s.to_str()).unwrap_or("project");
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        dot(ui, Color32::from_gray(80));
+                        ui.label(RichText::new(name)
+                            .font(FontId::proportional(12.0))
+                            .color(Color32::from_gray(220)));
+                    });
+                } else {
+                    for (idx, proj) in app.projects.iter().enumerate() {
+                        let is_sel    = idx == app.selected_project;
+                        let is_active = app.active_projects.contains(&proj.graph);
+                        let hours_ago = crate::time_ago_hours(&proj.last_active);
+
+                        let dot_color = if is_active {
+                            let pulse = 0.65 + 0.35 * (t * std::f32::consts::PI * 1.4).sin();
+                            Color32::from_rgba_premultiplied(60, 200, 90, (pulse * 220.0) as u8)
+                        } else if hours_ago < 8 {
+                            Color32::from_rgb(200, 180, 50)
+                        } else {
+                            Color32::from_gray(70)
+                        };
+
+                        let node_count = app.project_graphs.get(&proj.graph)
+                            .map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count())
+                            .unwrap_or(0);
+
+                        let (row_rect, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 28.0),
+                            egui::Sense::click(),
+                        );
+                        let bg = if is_sel { Color32::from_white_alpha(10) }
+                                 else if resp.hovered() { Color32::from_white_alpha(5) }
+                                 else { Color32::TRANSPARENT };
+                        ui.painter().rect_filled(row_rect, 0.0_f32, bg);
+
+                        ui.painter().circle_filled(
+                            egui::pos2(row_rect.min.x + 14.0, row_rect.center().y),
+                            3.5_f32, dot_color,
+                        );
+                        ui.painter().text(
+                            egui::pos2(row_rect.min.x + 26.0, row_rect.center().y - 3.0),
+                            egui::Align2::LEFT_CENTER,
+                            &proj.name,
+                            FontId::proportional(12.0),
+                            if is_sel { Color32::from_gray(230) } else { Color32::from_gray(170) },
+                        );
+                        let ago = crate::time_ago(&proj.last_active);
+                        ui.painter().text(
+                            egui::pos2(row_rect.min.x + 26.0, row_rect.center().y + 8.0),
+                            egui::Align2::LEFT_CENTER,
+                            format!("{node_count} nodes · {ago}"),
+                            FontId::monospace(9.0),
+                            Color32::from_gray(85),
+                        );
+
+                        if resp.clicked() { switch_to = Some(idx); }
+                    }
+                }
+
+                if let Some(idx) = switch_to { app.switch_project(idx); }
+
+                section_header(ui, "AGENTS");
+
+                if let Some(ref graph) = app.graph {
+                    let claudes = graph.meta.claudes.clone();
+                    for name in &claudes {
+                        if name.starts_with("root_") { continue; }
+                        let root_id = format!("root_{name}");
+                        let color   = graph.nodes.get(&root_id)
+                            .map(|n| graph::node_color(n, &claudes))
+                            .unwrap_or(Color32::from_gray(100));
+                        let count = graph.nodes.values()
+                            .filter(|n| &n.created_by == name && !n.id.starts_with("root_"))
+                            .count();
+                        let is_on = app.active_claudes.contains(name);
+
+                        let (row, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 22.0),
+                            egui::Sense::click(),
+                        );
+                        if resp.hovered() || is_on {
+                            ui.painter().rect_filled(row, 0.0_f32,
+                                Color32::from_white_alpha(if is_on { 12 } else { 5 }));
+                        }
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(
+                                egui::pos2(row.min.x + 14.0, row.center().y),
+                                egui::vec2(8.0, 8.0),
+                            ),
+                            2.0_f32, color,
+                        );
+                        ui.painter().text(
+                            egui::pos2(row.min.x + 26.0, row.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            format!("{name} · {count}n"),
+                            FontId::proportional(11.0),
+                            if is_on { Color32::from_gray(220) } else { Color32::from_gray(150) },
+                        );
+                        if resp.clicked() {
+                            if is_on { app.active_claudes.remove(name); }
+                            else      { app.active_claudes.insert(name.clone()); }
+                        }
+                    }
+                }
+
+                section_header(ui, "RECENT NODES");
+
+                let recents = app.recent_nodes();
+                let mut jump: Option<(String, String)> = None;
+                for rn in &recents {
+                    let short = if rn.summary.len() > 30 {
+                        format!("{}…", &rn.summary[..28])
+                    } else {
+                        rn.summary.clone()
+                    };
+                    let ago = crate::time_ago(&rn.timestamp);
+
+                    let (row, resp) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 30.0),
+                        egui::Sense::click(),
+                    );
+                    if resp.hovered() {
+                        ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(5));
+                    }
+                    ui.painter().text(
+                        egui::pos2(row.min.x + 10.0, row.center().y - 4.0),
+                        egui::Align2::LEFT_CENTER,
+                        &short,
+                        FontId::proportional(11.0),
+                        Color32::from_gray(190),
+                    );
+                    ui.painter().text(
+                        egui::pos2(row.min.x + 10.0, row.center().y + 7.0),
+                        egui::Align2::LEFT_CENTER,
+                        format!("{} · {}", rn.agent, ago),
+                        FontId::monospace(9.0),
+                        Color32::from_gray(85),
+                    );
+                    if resp.clicked() {
+                        jump = Some((rn.project_graph.clone(), rn.node_id.clone()));
+                    }
+                }
+
+                if let Some((gp, nid)) = jump {
+                    if let Some(idx) = app.projects.iter().position(|p| p.graph == gp) {
+                        if idx != app.selected_project { app.switch_project(idx); }
+                    }
+                    app.selected = Some(nid);
+                }
+            });
+    });
+
+    ui.add(egui::Separator::default().spacing(0.0));
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut app.search_query)
+                .hint_text("Search…")
+                .desired_width(196.0)
+                .font(FontId::proportional(11.0)),
+        );
+    });
+
+    if !app.search_query.is_empty() {
+        let query  = app.search_query.to_lowercase();
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+
+        let mut results: Vec<(usize, String, String, String)> = vec![];
+        for (gp, g) in &app.project_graphs {
+            for node in g.nodes.values() {
+                if node.id.starts_with("root_") { continue; }
+                let hay = format!(
+                    "{} {} {}",
+                    node.summary.to_lowercase(),
+                    node.detail.to_lowercase(),
+                    node.tags.join(" ").to_lowercase(),
+                );
+                let score = tokens.iter().filter(|&&t| hay.contains(t)).count();
+                if score > 0 {
+                    results.push((score, gp.clone(), node.id.clone(), node.summary.clone()));
+                }
+            }
+        }
+        results.sort_by(|a, b| b.0.cmp(&a.0));
+        results.truncate(5);
+
+        let mut jump: Option<(String, String)> = None;
+        for (_sc, gp, nid, summary) in &results {
+            let short = if summary.len() > 26 { format!("{}…", &summary[..24]) } else { summary.clone() };
+            let (row, resp) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), 22.0),
+                egui::Sense::click(),
+            );
+            if resp.hovered() {
+                ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(8));
+            }
+            ui.painter().text(
+                egui::pos2(row.min.x + 8.0, row.center().y),
+                egui::Align2::LEFT_CENTER,
+                &short,
+                FontId::proportional(10.0),
+                Color32::from_gray(180),
+            );
+            if resp.clicked() {
+                jump = Some((gp.clone(), nid.clone()));
+                app.search_query.clear();
+            }
+        }
+
+        if let Some((gp, nid)) = jump {
+            if let Some(idx) = app.projects.iter().position(|p| p.graph == gp) {
+                if idx != app.selected_project { app.switch_project(idx); }
+            }
+            app.selected = Some(nid);
+        }
+    }
+}
+
+fn section_header(ui: &mut Ui, label: &str) {
+    ui.add_space(10.0);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 14.0), egui::Sense::hover(),
+    );
+    ui.painter().text(
+        egui::pos2(rect.min.x + 10.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::monospace(8.5),
+        Color32::from_gray(90),
+    );
+    ui.add_space(2.0);
+}
+
+fn dot(ui: &mut Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.5_f32, color);
+}
+
 // ── Filter bar (top header) ────────────────────────────────────────────────
 
 pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
@@ -149,37 +409,54 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
 
 // ── Detail panel ───────────────────────────────────────────────────────────
 
-pub fn detail_panel(ui: &mut Ui, app: &SynapseApp) {
-    let Some(node_id) = app.selected.as_ref() else { return; };
-    let Some(graph)   = app.graph.as_ref() else { return; };
-    let Some(node)    = graph.nodes.get(node_id) else { return; };
+pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
+    let Some(node_id) = app.selected.clone() else { return; };
+    let color  = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .map(|n| graph::node_color(n, &app.graph.as_ref().unwrap().meta.claudes))
+        .unwrap_or(Color32::from_gray(100));
+    let radius = app.graph.as_ref()
+        .map(|g| graph::node_radius(&node_id, g, &app.back_links))
+        .unwrap_or(8.0);
+    let op = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .map(graph::node_opacity)
+        .unwrap_or(1.0);
 
-    let bl     = &app.back_links;
-    let color  = graph::node_color(node, &graph.meta.claudes);
-    let radius = graph::node_radius(node_id, graph, bl);
-    let op     = graph::node_opacity(node);
+    let type_str = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .map(|n| format!("{:?}", n.node_type).to_lowercase())
+        .unwrap_or_default();
+    let created_by = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .map(|n| n.created_by.clone())
+        .unwrap_or_default();
+    let tags_str = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .map(|n| n.tags.join(", "))
+        .unwrap_or_default();
+    let status_str = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .map(|n| format!("{:?}", n.status).to_lowercase().replace('_', "-"))
+        .unwrap_or_default();
 
-    // Header strip with node colour
+    // ── Header ────────────────────────────────────────────────────────────
     egui::Frame::none()
         .fill(color.gamma_multiply(0.15))
         .inner_margin(egui::Margin::symmetric(16.0, 10.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                // Colour dot
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(10.0, 10.0), egui::Sense::hover(),
-                );
-                ui.painter().circle_filled(rect.center(), 5.0, color.gamma_multiply(op));
-                // Type + id
-                let type_str = format!("{:?}", node.node_type).to_lowercase();
+                let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot_rect.center(), 5.0, color.gamma_multiply(op));
                 ui.label(RichText::new(&type_str).monospace().size(9.0)
                     .color(color.gamma_multiply(0.9)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Copy ID button
                     if ui.add(egui::Button::new(
-                        RichText::new("✕").size(10.0).color(Color32::from_gray(120))
-                    ).frame(false)).clicked() {
-                        // Can't mutate app here (immutable ref). ESC or click-away handles deselect.
+                        RichText::new("⎘").size(10.0).color(Color32::from_gray(120))
+                    ).frame(false)).on_hover_text("Copy ID").clicked() {
+                        ui.output_mut(|o| o.copied_text = node_id.clone());
                     }
                     ui.label(RichText::new(&node_id[..node_id.len().min(8)])
                         .monospace().size(9.0).color(Color32::from_gray(100)));
@@ -187,18 +464,33 @@ pub fn detail_panel(ui: &mut Ui, app: &SynapseApp) {
             });
         });
 
+    // ── Scroll content ────────────────────────────────────────────────────
+    let mut summary_edit: Option<String> = None;
+    let mut detail_edit:  Option<String> = None;
+    let mut select_node:  Option<String> = None;
+    let mut delete_node   = false;
+
     egui::ScrollArea::vertical()
         .id_source("detail_scroll")
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-
             let pad = egui::Margin::symmetric(16.0, 8.0);
 
-            // Summary
+            // Editable summary
             egui::Frame::none().inner_margin(pad).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(RichText::new(&node.summary).size(13.0).strong()
-                    .color(Color32::from_gray(220)));
+                if let Some(node) = app.graph.as_mut().and_then(|g| g.nodes.get_mut(&node_id)) {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut node.summary)
+                            .font(FontId::proportional(13.0))
+                            .text_color(Color32::from_gray(220))
+                            .frame(false)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if r.changed() {
+                        summary_edit = Some(node.summary.clone());
+                    }
+                }
             });
 
             ui.add(egui::Separator::default().spacing(0.0));
@@ -207,32 +499,44 @@ pub fn detail_panel(ui: &mut Ui, app: &SynapseApp) {
             egui::Frame::none().inner_margin(pad).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    kv(ui, "by",     &node.created_by);
+                    kv(ui, "by",     &created_by);
                     kv(ui, "size",   &format!("{radius:.0}px"));
-                    kv(ui, "status", &format!("{:?}", node.status).to_lowercase().replace('_', "-"));
-                    if !node.tags.is_empty() {
-                        kv(ui, "tags", &node.tags.join(", "));
-                    }
+                    kv(ui, "status", &status_str);
+                    if !tags_str.is_empty() { kv(ui, "tags", &tags_str); }
                 });
             });
 
             ui.add(egui::Separator::default().spacing(0.0));
 
-            // Detail text
-            if !node.detail.is_empty() {
-                egui::Frame::none().inner_margin(pad).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(RichText::new(&node.detail).monospace().size(10.0)
-                        .color(Color32::from_gray(170)));
-                });
-                ui.add(egui::Separator::default().spacing(0.0));
-            }
+            // Editable detail
+            egui::Frame::none().inner_margin(pad).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if let Some(node) = app.graph.as_mut().and_then(|g| g.nodes.get_mut(&node_id)) {
+                    let r = ui.add(
+                        egui::TextEdit::multiline(&mut node.detail)
+                            .font(FontId::monospace(10.0))
+                            .text_color(Color32::from_gray(170))
+                            .frame(false)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(4),
+                    );
+                    if r.changed() {
+                        detail_edit = Some(node.detail.clone());
+                    }
+                }
+            });
+
+            ui.add(egui::Separator::default().spacing(0.0));
 
             // Connections
-            let out_links: Vec<&String> = node.connects.iter()
-                .filter(|id| graph.nodes.contains_key(*id)).collect();
-            let in_links: Vec<&String> = bl.get(node_id.as_str())
-                .map(|v| v.iter().collect()).unwrap_or_default();
+            let out_links: Vec<String> = app.graph.as_ref()
+                .and_then(|g| g.nodes.get(&node_id))
+                .map(|n| n.connects.iter()
+                    .filter(|id| app.graph.as_ref().map(|g| g.nodes.contains_key(*id)).unwrap_or(false))
+                    .cloned().collect())
+                .unwrap_or_default();
+            let in_links: Vec<String> = app.back_links.get(node_id.as_str())
+                .cloned().unwrap_or_default();
 
             if !out_links.is_empty() || !in_links.is_empty() {
                 egui::Frame::none().inner_margin(pad).show(ui, |ui| {
@@ -241,7 +545,9 @@ pub fn detail_panel(ui: &mut Ui, app: &SynapseApp) {
                         ui.label(RichText::new("CONNECTS TO").monospace().size(8.0)
                             .color(Color32::from_gray(80)));
                         for id in &out_links {
-                            link_row(ui, id, graph);
+                            if let Some(nid) = link_row_clickable(ui, id, app.graph.as_ref().unwrap()) {
+                                select_node = Some(nid);
+                            }
                         }
                         ui.add_space(4.0);
                     }
@@ -249,12 +555,76 @@ pub fn detail_panel(ui: &mut Ui, app: &SynapseApp) {
                         ui.label(RichText::new("REFERENCED BY").monospace().size(8.0)
                             .color(Color32::from_gray(80)));
                         for id in &in_links {
-                            link_row(ui, id, graph);
+                            if let Some(nid) = link_row_clickable(ui, id, app.graph.as_ref().unwrap()) {
+                                select_node = Some(nid);
+                            }
                         }
                     }
                 });
+                ui.add(egui::Separator::default().spacing(0.0));
             }
+
+            // Delete button
+            egui::Frame::none().inner_margin(pad).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                // Use a persistent bool for confirm state
+                let confirm_id = ui.id().with("del_confirm");
+                let confirming: bool = ui.data(|d| d.get_temp(confirm_id).unwrap_or(false));
+                if confirming {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Delete this node?").size(11.0)
+                            .color(Color32::from_rgb(220, 80, 80)));
+                        if ui.button(RichText::new("Yes, delete").size(10.0)
+                            .color(Color32::from_rgb(220, 80, 80))).clicked()
+                        {
+                            delete_node = true;
+                            ui.data_mut(|d| d.remove::<bool>(confirm_id));
+                        }
+                        if ui.button(RichText::new("Cancel").size(10.0)
+                            .color(Color32::from_gray(130))).clicked()
+                        {
+                            ui.data_mut(|d| d.remove::<bool>(confirm_id));
+                        }
+                    });
+                } else if ui.add(egui::Button::new(
+                    RichText::new("Delete node").size(10.0).color(Color32::from_gray(100))
+                ).frame(false)).clicked() {
+                    ui.data_mut(|d| d.insert_temp(confirm_id, true));
+                }
+            });
         });
+
+    // Apply edits after scroll area releases borrows
+    if summary_edit.is_some() || detail_edit.is_some() {
+        // Auto-save to graph file
+        if let Some(ref graph) = app.graph {
+            if let Err(e) = graph::save(&app.graph_path, graph) {
+                eprintln!("[synapse-app] detail save: {e}");
+            }
+        }
+    }
+    if let Some(nid) = select_node {
+        app.selected = Some(nid);
+    }
+    if delete_node {
+        if let Some(ref mut graph) = app.graph {
+            graph.nodes.remove(&node_id);
+            // Remove from all connects lists
+            for n in graph.nodes.values_mut() {
+                n.connects.retain(|id| id != &node_id);
+            }
+            if let Err(e) = graph::save(&app.graph_path, graph) {
+                eprintln!("[synapse-app] delete save: {e}");
+            }
+        }
+        app.selected = None;
+        // Remove from sim
+        app.sim.nodes.retain(|n| n.id != node_id);
+        // Rebuild back_links
+        if let Some(ref graph) = app.graph {
+            app.back_links = graph::back_links(graph);
+        }
+    }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -265,15 +635,21 @@ fn kv(ui: &mut Ui, key: &str, val: &str) {
     ui.add_space(8.0);
 }
 
-fn link_row(ui: &mut Ui, id: &str, graph: &graph::Graph) {
+fn link_row_clickable(ui: &mut Ui, id: &str, graph: &graph::Graph) -> Option<String> {
     let short_id = &id[..id.len().min(8)];
     if let Some(n) = graph.nodes.get(id) {
         let c = graph::node_color(n, &graph.meta.claudes);
-        ui.horizontal(|ui| {
+        let resp = ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
             ui.painter().circle_filled(r.center(), 3.0, c);
-            ui.label(RichText::new(format!("{short_id}  {}", &n.summary))
-                .monospace().size(9.0).color(Color32::from_gray(150)));
+            ui.add(egui::Label::new(
+                RichText::new(format!("{short_id}  {}", &n.summary))
+                    .monospace().size(9.0).color(Color32::from_gray(150))
+            ).sense(egui::Sense::click()))
         });
+        if resp.inner.clicked() {
+            return Some(id.to_string());
+        }
     }
+    None
 }

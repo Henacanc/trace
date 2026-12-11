@@ -5,6 +5,7 @@ Cargo.lock
 # Synapse runtime data
 graph.json
 graph.tmp
+.synapse/
 
 # Docs folder (local planning files, not for public repo)
 docs/

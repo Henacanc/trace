@@ -54,8 +54,41 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     let drag_going  = response.dragged();
     let drag_done   = response.drag_stopped();
 
+    // Minimap rect (160×120, bottom-right corner)
+    let mm_rect = Rect::from_min_size(
+        egui::pos2(rect.max.x - 170.0, rect.max.y - 130.0),
+        Vec2::new(160.0, 120.0),
+    );
+
+    // Compute world bounds once (used for minimap click and rendering)
+    let world_bounds: Option<(f32, f32, f32, f32)> = if app.sim.nodes.is_empty() {
+        None
+    } else {
+        let wx_min = app.sim.nodes.iter().map(|n| n.pos.x).fold(f32::INFINITY, f32::min) - 60.0;
+        let wx_max = app.sim.nodes.iter().map(|n| n.pos.x).fold(f32::NEG_INFINITY, f32::max) + 60.0;
+        let wy_min = app.sim.nodes.iter().map(|n| n.pos.y).fold(f32::INFINITY, f32::min) - 60.0;
+        let wy_max = app.sim.nodes.iter().map(|n| n.pos.y).fold(f32::NEG_INFINITY, f32::max) + 60.0;
+        Some((wx_min, wx_max, wy_min, wy_max))
+    };
+
+    // Minimap click/drag → pan canvas (handle before hit tests so it doesn't select nodes)
+    let pointer_in_mm = hover_pos.map(|p| mm_rect.contains(p)).unwrap_or(false);
+    if pointer_in_mm {
+        if let Some((wx_min, wx_max, wy_min, wy_max)) = world_bounds {
+            let w_rx = (wx_max - wx_min).max(1.0);
+            let w_ry = (wy_max - wy_min).max(1.0);
+            let mm_pos = drag_cur.filter(|_| response.dragged())
+                .or_else(|| click_pos.filter(|_| response.clicked()));
+            if let Some(pos) = mm_pos {
+                let wx = wx_min + (pos.x - mm_rect.min.x) / 160.0 * w_rx;
+                let wy = wy_min + (pos.y - mm_rect.min.y) / 120.0 * w_ry;
+                app.pan = Vec2::new(-wx * app.zoom, -wy * app.zoom);
+            }
+        }
+    }
+
     // Pan: canvas drag (not on a node)
-    if drag_going && app.drag_node.is_none() {
+    if drag_going && app.drag_node.is_none() && !pointer_in_mm {
         app.pan += drag_delta;
     }
 
@@ -219,22 +252,74 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
 
     // Hover tooltip
     if let Some(hid) = hover {
-        if let Some(node) = graph.nodes.get(hid) {
-            let summary = node.summary.clone();
-            let tip_id = egui::Id::new("node_tip");
-            egui::show_tooltip_at_pointer(
-                ui.ctx(),
-                egui::LayerId::new(egui::Order::Tooltip, tip_id),
-                tip_id,
-                |ui: &mut egui::Ui| {
-                    ui.label(
-                        egui::RichText::new(&summary)
-                            .monospace()
-                            .size(11.0)
-                            .color(Color32::from_rgb(0xcc, 0xcc, 0xcc)),
-                    );
-                },
-            );
+        if !pointer_in_mm {
+            if let Some(node) = graph.nodes.get(hid) {
+                let summary = node.summary.clone();
+                let tip_id = egui::Id::new("node_tip");
+                egui::show_tooltip_at_pointer(
+                    ui.ctx(),
+                    egui::LayerId::new(egui::Order::Tooltip, tip_id),
+                    tip_id,
+                    |ui: &mut egui::Ui| {
+                        ui.label(
+                            egui::RichText::new(&summary)
+                                .monospace()
+                                .size(11.0)
+                                .color(Color32::from_rgb(0xcc, 0xcc, 0xcc)),
+                        );
+                    },
+                );
+            }
         }
+    }
+
+    // ── Minimap overlay ───────────────────────────────────────────────────────
+    if let Some((wx_min, wx_max, wy_min, wy_max)) = world_bounds {
+        let w_rx = (wx_max - wx_min).max(1.0);
+        let w_ry = (wy_max - wy_min).max(1.0);
+
+        let w2mm = |wx: f32, wy: f32| -> Pos2 {
+            egui::pos2(
+                mm_rect.min.x + (wx - wx_min) / w_rx * 160.0,
+                mm_rect.min.y + (wy - wy_min) / w_ry * 120.0,
+            )
+        };
+
+        // Background + border
+        painter.rect_filled(mm_rect, 4.0_f32, Color32::from_black_alpha(165));
+        painter.rect_stroke(mm_rect, 4.0_f32,
+            Stroke::new(1.0_f32, Color32::from_white_alpha(22)));
+
+        // Node dots (clipped to mm_rect)
+        for sn in &app.sim.nodes {
+            let dot = w2mm(sn.pos.x, sn.pos.y);
+            if !mm_rect.contains(dot) { continue; }
+            let color = graph.nodes.get(&sn.id)
+                .map(|n| graph::node_color(n, claudes).gamma_multiply(0.75))
+                .unwrap_or(Color32::from_gray(80));
+            let r = if sn.id.starts_with("root_") { 3.0_f32 } else { 2.0_f32 };
+            painter.circle_filled(dot, r, color);
+        }
+
+        // Viewport rect (white outline)
+        let vp_wmin = screen_to_world(rect.min, pan, zoom, rect);
+        let vp_wmax = screen_to_world(rect.max, pan, zoom, rect);
+        let vp_mm = Rect::from_min_max(
+            w2mm(vp_wmin.x, vp_wmin.y),
+            w2mm(vp_wmax.x, vp_wmax.y),
+        ).intersect(mm_rect);
+        if vp_mm.is_positive() {
+            painter.rect_stroke(vp_mm, 0.0_f32,
+                Stroke::new(1.0_f32, Color32::from_white_alpha(90)));
+        }
+
+        // "MAP" label
+        painter.text(
+            mm_rect.min + Vec2::new(4.0, 2.0),
+            egui::Align2::LEFT_TOP,
+            "MAP",
+            egui::FontId::monospace(7.0),
+            Color32::from_white_alpha(38),
+        );
     }
 }

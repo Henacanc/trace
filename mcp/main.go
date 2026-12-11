@@ -12,20 +12,72 @@ import (
 	"strings"
 )
 
-const serverVersion = "0.1.0"
+const serverVersion = "0.2.0"
 
 var (
 	synapseBin   = getenv("SYNAPSE_BIN", "synapse")
 	synapseGraph string
+	activeFile   string
 )
 
 func init() {
-	raw := getenv("SYNAPSE_GRAPH", "./graph.json")
-	abs, err := filepath.Abs(raw)
-	if err != nil {
-		abs = raw
+	if explicit := os.Getenv("SYNAPSE_GRAPH"); explicit != "" {
+		abs, err := filepath.Abs(explicit)
+		if err != nil {
+			abs = explicit
+		}
+		synapseGraph = abs
+	} else {
+		cwd, err := os.Getwd()
+		if err != nil {
+			cwd = "."
+		}
+		synapseGraph = findOrInitGraph(cwd)
 	}
-	synapseGraph = abs
+	activeFile = filepath.Join(filepath.Dir(synapseGraph), "active")
+}
+
+// findOrInitGraph walks up from cwd looking for .synapse/graph.json (or legacy
+// graph.json). If nothing is found it auto-initialises at cwd/.synapse/graph.json.
+func findOrInitGraph(cwd string) string {
+	dir := cwd
+	for {
+		candidate := filepath.Join(dir, ".synapse", "graph.json")
+		if _, err := os.Stat(candidate); err == nil {
+			abs, _ := filepath.Abs(candidate)
+			return abs
+		}
+		legacy := filepath.Join(dir, "graph.json")
+		if _, err := os.Stat(legacy); err == nil {
+			abs, _ := filepath.Abs(legacy)
+			return abs
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	// Not found: auto-init
+	projectName := filepath.Base(cwd)
+	graphPath, _ := filepath.Abs(filepath.Join(cwd, ".synapse", "graph.json"))
+	cmd := exec.Command(synapseBin, "init", "--project", projectName)
+	cmd.Dir = cwd
+	if out, err := cmd.CombinedOutput(); err != nil {
+		log.Printf("auto-init failed: %v — %s", err, out)
+	} else {
+		log.Printf("auto-initialized project '%s' at %s", projectName, graphPath)
+	}
+	return graphPath
+}
+
+// projectDir returns the project root containing the graph.
+func projectDir() string {
+	dir := filepath.Dir(synapseGraph)
+	if filepath.Base(dir) == ".synapse" {
+		return filepath.Dir(dir)
+	}
+	return dir
 }
 
 func getenv(key, def string) string {
@@ -189,11 +241,22 @@ var toolsJSON = json.RawMessage(`[
 
 var enc = json.NewEncoder(os.Stdout)
 
+func writeActiveFile() {
+	if err := os.WriteFile(activeFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0644); err != nil {
+		log.Printf("could not write active file: %v", err)
+	}
+}
+
 func main() {
 	log.SetOutput(os.Stderr)
 	log.SetPrefix("[synapse-mcp] ")
 	log.SetFlags(log.LstdFlags)
 	log.Printf("started (bin=%s graph=%s)", synapseBin, synapseGraph)
+	defer func() {
+		if err := os.Remove(activeFile); err != nil && !os.IsNotExist(err) {
+			log.Printf("remove active file: %v", err)
+		}
+	}()
 
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 1<<20), 1<<20)
@@ -238,6 +301,7 @@ func dispatch(line string) {
 }
 
 func handleInitialize(req rpcRequest) {
+	writeActiveFile()
 	writeResult(req.ID, map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities": map[string]any{
@@ -341,7 +405,7 @@ func handlePush(args callArgs) (string, error) {
 
 func runSynapse(stdin []byte, args ...string) (string, error) {
 	cmd := exec.Command(synapseBin, args...)
-	cmd.Dir = filepath.Dir(synapseGraph)
+	cmd.Dir = projectDir()
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

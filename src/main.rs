@@ -3,12 +3,80 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
+
+// ── Registry types ────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProjectEntry {
+    name: String,
+    path: String,
+    graph: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<String>,
+    last_active: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Default)]
+struct Registry {
+    projects: Vec<ProjectEntry>,
+}
+
+fn registry_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".synapse").join("projects.json")
+}
+
+fn read_registry() -> Registry {
+    let path = registry_path();
+    if !path.exists() {
+        return Registry::default();
+    }
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn write_registry(reg: &Registry) {
+    let path = registry_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(reg) {
+        let tmp = path.with_extension("tmp");
+        if fs::write(&tmp, json).is_ok() {
+            let _ = fs::rename(&tmp, &path);
+        }
+    }
+}
+
+fn register_project(name: &str, proj_path: &str, graph: &str) {
+    let mut reg = read_registry();
+    if let Some(entry) = reg.projects.iter_mut().find(|e| e.path == proj_path) {
+        entry.last_active = now_iso();
+    } else {
+        reg.projects.push(ProjectEntry {
+            name: name.to_string(),
+            path: proj_path.to_string(),
+            graph: graph.to_string(),
+            parent: None,
+            last_active: now_iso(),
+        });
+    }
+    write_registry(&reg);
+}
+
+fn update_last_active(graph: &str) {
+    let mut reg = read_registry();
+    if let Some(entry) = reg.projects.iter_mut().find(|e| e.graph == graph) {
+        entry.last_active = now_iso();
+        write_registry(&reg);
+    }
+}
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -182,10 +250,12 @@ enum Commands {
         #[arg(long, default_value = "markdown")]
         format: String,
     },
-    /// Start the UI visualizer server
+    /// Start the Synapse HTTP API server (5 protocol endpoints)
     Serve {
-        #[arg(long, default_value = "8765")]
+        #[arg(long, default_value = "7384")]
         port: u16,
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
     },
     /// Score nodes against a task (keyword overlap + recency + connectivity)
     Score {
@@ -204,15 +274,35 @@ enum Commands {
 
 // ── File I/O ─────────────────────────────────────────────────────────────────
 
-fn graph_path() -> PathBuf {
-    PathBuf::from("graph.json")
+/// Walk up from CWD looking for `.synapse/graph.json`.
+/// Falls back to legacy `graph.json` in the same directory.
+/// Returns `CWD/.synapse/graph.json` if nothing is found.
+fn find_graph_path() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut dir: &Path = &cwd;
+    loop {
+        let new_path = dir.join(".synapse").join("graph.json");
+        if new_path.exists() {
+            return new_path;
+        }
+        let legacy = dir.join("graph.json");
+        if legacy.exists() {
+            return legacy;
+        }
+        match dir.parent() {
+            Some(p) => dir = p,
+            None => break,
+        }
+    }
+    cwd.join(".synapse").join("graph.json")
 }
 
 fn load_graph(path: &Path) -> Result<Graph> {
     if !path.exists() {
         bail!(
-            "No graph.json found.\n\
-             Run: synapse init --project <name>"
+            "No graph found at {}.\n\
+             Run: synapse init --project <name>",
+            path.display()
         );
     }
     let content = fs::read_to_string(path)
@@ -263,8 +353,12 @@ fn node_id(counter: u64) -> String {
 // ── Commands ──────────────────────────────────────────────────────────────────
 
 fn cmd_init(project: &str, path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+    }
     if path.exists() {
-        bail!("graph.json already exists. Delete it first to reinitialize.");
+        bail!("{} already exists. Delete it first to reinitialize.", path.display());
     }
     let graph = Graph {
         meta: GraphMeta {
@@ -277,13 +371,14 @@ fn cmd_init(project: &str, path: &Path) -> Result<()> {
         nodes: HashMap::new(),
     };
     save_graph(&graph, path)?;
+    let abs_graph = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let abs_proj  = abs_graph.parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| ".".to_string());
+    register_project(project, &abs_proj, &abs_graph.to_string_lossy());
     println!("Initialized Synapse graph: {}", project);
-    println!(
-        "Graph: {}",
-        path.canonicalize()
-            .unwrap_or_else(|_| path.to_path_buf())
-            .display()
-    );
+    println!("Graph: {}", abs_graph.display());
     Ok(())
 }
 
@@ -331,6 +426,7 @@ fn cmd_push(
 
     graph.nodes.insert(id.clone(), n);
     save_graph(&graph, path)?;
+    update_last_active(&path.to_string_lossy());
     println!("{}", id);
     Ok(())
 }
@@ -676,30 +772,315 @@ fn cmd_context(task: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn cmd_serve(port: u16) -> Result<()> {
-    let url = format!("http://localhost:{}/ui/", port);
-    println!("Synapse UI: {}", url);
+// ── HTTP API helpers ──────────────────────────────────────────────────────────
 
-    let open = if cfg!(target_os = "macos") {
-        Command::new("open").arg(&url).spawn()
-    } else if cfg!(target_os = "windows") {
-        Command::new("cmd").args(["/c", "start", &url]).spawn()
-    } else {
-        Command::new("xdg-open").arg(&url).spawn()
+fn strip_query(url: &str) -> &str {
+    url.splitn(2, '?').next().unwrap_or(url)
+}
+
+fn parse_query(url: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let qs = match url.splitn(2, '?').nth(1) {
+        Some(s) => s,
+        None => return map,
     };
+    for pair in qs.split('&') {
+        let mut kv = pair.splitn(2, '=');
+        if let (Some(k), Some(v)) = (kv.next(), kv.next()) {
+            map.insert(url_decode(k), url_decode(v));
+        }
+    }
+    map
+}
 
-    if let Err(e) = open {
-        eprintln!("Could not open browser ({}). Visit manually: {}", e, url);
+fn url_decode(s: &str) -> String {
+    let s = s.replace('+', " ");
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            let h1 = chars.next().and_then(|c| c.to_digit(16));
+            let h2 = chars.next().and_then(|c| c.to_digit(16));
+            match (h1, h2) {
+                (Some(a), Some(b)) => {
+                    if let Some(decoded) = char::from_u32(a * 16 + b) {
+                        out.push(decoded);
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            out.push('%');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn http_response(status: u16, body: String) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    let len = body.len();
+    let ct: tiny_http::Header = "Content-Type: application/json".parse().unwrap();
+    let cors: tiny_http::Header = "Access-Control-Allow-Origin: *".parse().unwrap();
+    tiny_http::Response::new(
+        tiny_http::StatusCode(status),
+        vec![ct, cors],
+        std::io::Cursor::new(body.into_bytes()),
+        Some(len),
+        None,
+    )
+}
+
+// ── HTTP route handlers ───────────────────────────────────────────────────────
+
+fn route_push(request: &mut tiny_http::Request, path: &Path) -> Result<String> {
+    #[derive(Deserialize)]
+    struct PushReq {
+        #[serde(rename = "type")]
+        node_type: NodeType,
+        summary: String,
+        #[serde(default)]
+        detail: String,
+        #[serde(default)]
+        by: String,
+        #[serde(default)]
+        connects: Vec<String>,
+        #[serde(default)]
+        tags: Vec<String>,
     }
 
-    println!("Starting http.server on port {}  (Ctrl+C to stop)", port);
-    let status = Command::new("python3")
-        .args(["-m", "http.server", &port.to_string()])
-        .status()
-        .context("Failed to start python3 — is Python 3 installed?")?;
+    let mut body = String::new();
+    request.as_reader().read_to_string(&mut body)?;
+    let req: PushReq = serde_json::from_str(&body).context("Invalid JSON body")?;
 
-    if !status.success() {
-        bail!("Server exited with a non-zero status");
+    let created_by = if req.by.is_empty() {
+        std::env::var("SYNAPSE_CLAUDE_ID").unwrap_or_else(|_| "unknown".to_string())
+    } else {
+        req.by
+    };
+
+    let mut graph = load_graph(path)?;
+    for conn in &req.connects {
+        if !graph.nodes.contains_key(conn) {
+            bail!("Node '{}' not found", conn);
+        }
+    }
+    graph.meta.node_counter += 1;
+    let id = node_id(graph.meta.node_counter);
+    if !created_by.is_empty() && !graph.meta.claudes.contains(&created_by) {
+        graph.meta.claudes.push(created_by.clone());
+    }
+    graph.nodes.insert(id.clone(), Node {
+        id: id.clone(),
+        node_type: req.node_type,
+        summary: req.summary,
+        detail: req.detail,
+        created_by,
+        timestamp: now_iso(),
+        updated_at: None,
+        connects: req.connects,
+        status: NodeStatus::default(),
+        tags: req.tags,
+    });
+    save_graph(&graph, path)?;
+    Ok(format!(r#"{{"id":"{}"}}"#, id))
+}
+
+fn route_context(url: &str, path: &Path) -> Result<String> {
+    let params = parse_query(url);
+    let task = params.get("task").cloned().unwrap_or_default();
+    let graph = load_graph(path)?;
+
+    let mut by_time: Vec<&Node> = graph.nodes.values().collect();
+    by_time.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    let hot: Vec<&Node> = by_time.into_iter().take(5).collect();
+    let hot_ids: std::collections::HashSet<&str> = hot.iter().map(|n| n.id.as_str()).collect();
+
+    let lowered = task.to_lowercase();
+    let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
+        .filter(|n| !hot_ids.contains(n.id.as_str()))
+        .map(|n| (score_for_task(n, &tokens, &graph), n))
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    let warm: Vec<&Node> = scored.into_iter().take(5).map(|(_, n)| n).collect();
+
+    fn to_ctx(n: &Node) -> ContextNode {
+        ContextNode {
+            id: n.id.clone(),
+            node_type: n.node_type.to_string(),
+            summary: n.summary.clone(),
+            connects: n.connects.clone(),
+            status: n.status.to_string(),
+        }
+    }
+
+    let hot_ctx: Vec<ContextNode> = hot.iter().map(|n| to_ctx(n)).collect();
+    let warm_ctx: Vec<ContextNode> = warm.iter().map(|n| to_ctx(n)).collect();
+    let total = graph.nodes.len();
+    let agents = graph.meta.claudes.clone();
+
+    Ok(serde_json::to_string_pretty(&serde_json::json!({
+        "hot": hot_ctx,
+        "warm": warm_ctx,
+        "stats": { "total": total, "agents": agents }
+    }))?)
+}
+
+fn route_node(endpoint: &str, path: &Path) -> Result<String> {
+    let id = endpoint.trim_start_matches("/api/node/");
+    if id.is_empty() {
+        bail!("Missing node ID");
+    }
+    let graph = load_graph(path)?;
+    let node = graph.nodes.get(id)
+        .with_context(|| format!("Node '{}' not found", id))?;
+    Ok(serde_json::to_string_pretty(node)?)
+}
+
+fn route_search(url: &str, path: &Path) -> Result<String> {
+    let params = parse_query(url);
+    let query = params.get("q").cloned().unwrap_or_default();
+    let top_n: usize = params.get("top").and_then(|s| s.parse().ok()).unwrap_or(5);
+
+    let graph = load_graph(path)?;
+    let lowered = query.to_lowercase();
+    let tokens: Vec<&str> = lowered.split_whitespace().collect();
+
+    let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
+        .map(|n| (score_for_task(n, &tokens, &graph), n))
+        .filter(|(s, _)| *s > 0 || tokens.is_empty())
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    scored.truncate(top_n);
+
+    let results: Vec<_> = scored.iter().map(|(score, n)| {
+        serde_json::json!({ "id": n.id, "summary": n.summary, "score": score })
+    }).collect();
+
+    Ok(serde_json::to_string_pretty(&serde_json::json!({ "results": results }))?)
+}
+
+fn route_handoff(request: &mut tiny_http::Request, path: &Path) -> Result<String> {
+    #[derive(Deserialize)]
+    struct HandoffReq {
+        from: String,
+        to: String,
+        #[serde(default)]
+        summary: String,
+    }
+
+    let mut body = String::new();
+    request.as_reader().read_to_string(&mut body)?;
+    let req: HandoffReq = serde_json::from_str(&body).context("Invalid JSON body")?;
+
+    let mut graph = load_graph(path)?;
+    let now = now_iso();
+
+    let mut transferred: Vec<String> = vec![];
+    for node in graph.nodes.values_mut() {
+        if node.created_by == req.from && matches!(node.status, NodeStatus::InProgress) {
+            node.status = NodeStatus::Transferred;
+            node.updated_at = Some(now.clone());
+            transferred.push(node.id.clone());
+        }
+    }
+    transferred.sort();
+
+    if !graph.meta.claudes.contains(&req.to) {
+        graph.meta.claudes.push(req.to.clone());
+    }
+    graph.meta.node_counter += 1;
+    let id = node_id(graph.meta.node_counter);
+
+    let summary = if req.summary.is_empty() {
+        format!("Handoff {} → {}", req.from, req.to)
+    } else {
+        req.summary
+    };
+    let detail = if transferred.is_empty() {
+        format!("Handoff from {} to {}. No in-progress nodes.", req.from, req.to)
+    } else {
+        format!("Handoff from {} to {}. Transferred: {}", req.from, req.to, transferred.join(", "))
+    };
+
+    graph.nodes.insert(id.clone(), Node {
+        id: id.clone(),
+        node_type: NodeType::Handoff,
+        summary,
+        detail,
+        created_by: req.from.clone(),
+        timestamp: now,
+        updated_at: None,
+        connects: transferred,
+        status: NodeStatus::Done,
+        tags: vec![],
+    });
+    save_graph(&graph, path)?;
+    Ok(format!(r#"{{"id":"{}","type":"handoff"}}"#, id))
+}
+
+// ── serve command ─────────────────────────────────────────────────────────────
+
+fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
+    let addr = format!("{}:{}", host, port);
+    let server = tiny_http::Server::http(&addr)
+        .map_err(|e| anyhow::anyhow!("Failed to bind {} — {}", addr, e))?;
+
+    println!("Synapse API listening on http://{}", addr);
+    println!("  POST /api/push       — record what you did");
+    println!("  GET  /api/context    — get task-relevant memory  ?task=");
+    println!("  GET  /api/node/:id   — full node detail");
+    println!("  GET  /api/search     — keyword search            ?q=&top=");
+    println!("  POST /api/handoff    — transfer between agents");
+    println!("Press Ctrl+C to stop.");
+
+    for mut request in server.incoming_requests() {
+        let url = request.url().to_string();
+        let method = request.method().as_str().to_uppercase();
+        let endpoint = strip_query(&url).to_string();
+
+        let (status, body) = match (method.as_str(), endpoint.as_str()) {
+            ("POST", "/api/push") => {
+                match route_push(&mut request, graph_path) {
+                    Ok(j) => (200u16, j),
+                    Err(e) => (400, format!(r#"{{"error":"{}"}}"#, e)),
+                }
+            }
+            ("GET", "/api/context") => {
+                match route_context(&url, graph_path) {
+                    Ok(j) => (200, j),
+                    Err(e) => (500, format!(r#"{{"error":"{}"}}"#, e)),
+                }
+            }
+            ("GET", p) if p.starts_with("/api/node/") => {
+                match route_node(&endpoint, graph_path) {
+                    Ok(j) => (200, j),
+                    Err(e) => (404, format!(r#"{{"error":"{}"}}"#, e)),
+                }
+            }
+            ("GET", "/api/search") => {
+                match route_search(&url, graph_path) {
+                    Ok(j) => (200, j),
+                    Err(e) => (500, format!(r#"{{"error":"{}"}}"#, e)),
+                }
+            }
+            ("POST", "/api/handoff") => {
+                match route_handoff(&mut request, graph_path) {
+                    Ok(j) => (200, j),
+                    Err(e) => (400, format!(r#"{{"error":"{}"}}"#, e)),
+                }
+            }
+            ("OPTIONS", _) => {
+                (200, r#"{}"#.to_string())
+            }
+            ("GET", "/" ) | ("GET", "/api") => {
+                (200, r#"{"name":"synapse","version":"0.2.0","endpoints":["/api/push","/api/context","/api/node/:id","/api/search","/api/handoff"]}"#.to_string())
+            }
+            _ => (404, r#"{"error":"Not Found"}"#.to_string()),
+        };
+
+        let _ = request.respond(http_response(status, body));
     }
 
     Ok(())
@@ -709,7 +1090,7 @@ fn cmd_serve(port: u16) -> Result<()> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let path = graph_path();
+    let path = find_graph_path();
 
     match cli.command {
         Commands::Init { project } => cmd_init(&project, &path),
@@ -731,7 +1112,7 @@ fn main() -> Result<()> {
         Commands::List => cmd_list(&path),
         Commands::Handoff { from, to } => cmd_handoff(&from, &to, &path),
         Commands::Export { format } => cmd_export(&format, &path),
-        Commands::Serve { port } => cmd_serve(port),
+        Commands::Serve { port, host } => cmd_serve(port, &host, &path),
         Commands::Score { task, top } => cmd_score(&task, top, &path),
         Commands::Context { task } => cmd_context(&task, &path),
     }

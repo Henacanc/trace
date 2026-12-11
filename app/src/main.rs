@@ -8,52 +8,122 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::Color32;
+use serde::{Deserialize, Serialize};
 
 pub const BG_PANEL: Color32  = Color32::from_rgb(0x0d, 0x0d, 0x1a);
 pub const BG_CANVAS: Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0f);
 pub const BG_BORDER: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x30);
 
+// ── Project registry ────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ProjectEntry {
+    pub name: String,
+    pub path: String,
+    pub graph: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    pub last_active: String,
+}
+
+fn registry_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".synapse").join("projects.json")
+}
+
+fn load_registry() -> Vec<ProjectEntry> {
+    let path = registry_path();
+    if !path.exists() { return vec![]; }
+    let s = match std::fs::read_to_string(&path) { Ok(s) => s, Err(_) => return vec![] };
+    let v: serde_json::Value = match serde_json::from_str(&s) { Ok(v) => v, Err(_) => return vec![] };
+    serde_json::from_value(v.get("projects").cloned().unwrap_or_default()).unwrap_or_default()
+}
+
+pub fn time_ago(ts: &str) -> String {
+    let secs = time_ago_secs(ts);
+    if secs < 60   { return "just now".to_string(); }
+    let m = secs / 60;
+    if m < 60      { return format!("{m}m ago"); }
+    let h = m / 60;
+    if h < 24      { return format!("{h}h ago"); }
+    format!("{}d ago", h / 24)
+}
+
+pub fn time_ago_hours(ts: &str) -> i64 {
+    time_ago_secs(ts) / 3600
+}
+
+fn time_ago_secs(ts: &str) -> i64 {
+    use chrono::{DateTime, Utc};
+    let now = Utc::now();
+    DateTime::parse_from_rfc3339(ts)
+        .map(|d| (now - d.with_timezone(&Utc)).num_seconds().max(0))
+        .unwrap_or(i64::MAX)
+}
+
+// ── Recent node helper ──────────────────────────────────────────────────────
+
+#[derive(Clone)]
+pub struct RecentNode {
+    pub project_graph: String,
+    pub project_name:  String,
+    pub node_id:       String,
+    pub summary:       String,
+    pub agent:         String,
+    pub timestamp:     String,
+}
+
 // ── App state ──────────────────────────────────────────────────────────────
 
 pub struct SynapseApp {
-    pub graph: Option<graph::Graph>,
-    pub back_links: HashMap<String, Vec<String>>,
-    pub graph_path: PathBuf,
-    pub last_mtime: Option<SystemTime>,
-    pub next_check: Instant,
+    // Canvas state (selected project)
+    pub graph:       Option<graph::Graph>,
+    pub back_links:  HashMap<String, Vec<String>>,
+    pub graph_path:  PathBuf,
+    pub last_mtime:  Option<SystemTime>,
+    pub next_check:  Instant,
     pub last_reload: Instant,
     pub sim: sim::ForceSimulation,
     // View
-    pub pan: egui::Vec2,
+    pub pan:  egui::Vec2,
     pub zoom: f32,
-    // Filters (empty set = show all)
+    // Filters
     pub active_types:    HashSet<graph::NodeType>,
     pub active_claudes:  HashSet<String>,
     pub active_statuses: HashSet<graph::NodeStatus>,
     // Interaction
-    pub selected:   Option<String>,
-    pub hover:      Option<String>,
-    pub drag_node:  Option<String>,
-    pub collapsed:  HashSet<String>, // node ids that are collapsed (children hidden)
-    // Panel animation [0,1]: 0=hidden, 1=visible
-    pub panel_t:      f32, // detail panel (right side)
-    pub filter_bar_t: f32, // filter bar: 0=collapsed (4px strip), 1=expanded (48px)
-    // Last known cursor position (updated every frame)
-    pub cursor_pos: Option<egui::Pos2>,
-    // Tray (feature-gated; libayatana-appindicator3-dev required on Linux)
+    pub selected:  Option<String>,
+    pub hover:     Option<String>,
+    pub drag_node: Option<String>,
+    pub collapsed: HashSet<String>,
+    // Panel animations
+    pub panel_t:      f32,
+    pub filter_bar_t: f32,
+    pub cursor_pos:   Option<egui::Pos2>,
+    // Multi-project
+    pub projects:          Vec<ProjectEntry>,
+    pub selected_project:  usize,
+    pub project_graphs:    HashMap<String, graph::Graph>,
+    pub project_mtimes:    HashMap<String, SystemTime>,
+    pub active_projects:   HashSet<String>,
+    pub search_query:      String,
+    pub registry_check:    Instant,
+    pub registry_mtime:    Option<SystemTime>,
+    // Tray (feature-gated)
     #[cfg(feature = "tray")]
-    tray:     Option<tray_icon::TrayIcon>,
+    tray:        Option<tray_icon::TrayIcon>,
     #[cfg(feature = "tray")]
-    open_id:  Option<tray_icon::menu::MenuId>,
+    open_id:     Option<tray_icon::menu::MenuId>,
     #[cfg(feature = "tray")]
-    quit_id:  Option<tray_icon::menu::MenuId>,
+    quit_id:     Option<tray_icon::menu::MenuId>,
     #[cfg(feature = "tray")]
     should_quit: bool,
 }
 
 impl SynapseApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let raw = std::env::var("SYNAPSE_GRAPH").unwrap_or_else(|_| "./graph.json".to_string());
+        let raw = std::env::var("SYNAPSE_GRAPH")
+            .unwrap_or_else(|_| "./.synapse/graph.json".to_string());
         let graph_path = std::fs::canonicalize(&raw).unwrap_or_else(|_| PathBuf::from(&raw));
 
         let mut visuals = egui::Visuals::dark();
@@ -66,23 +136,31 @@ impl SynapseApp {
         let mut app = Self {
             graph: None,
             back_links: HashMap::new(),
-            graph_path,
+            graph_path: graph_path.clone(),
             last_mtime: None,
             next_check: Instant::now(),
             last_reload: Instant::now(),
             sim: sim::ForceSimulation::new(&[], &[]),
-            pan: egui::Vec2::ZERO,
+            pan:  egui::Vec2::ZERO,
             zoom: 1.0,
-            active_types: HashSet::new(),
-            active_claudes: HashSet::new(),
+            active_types:    HashSet::new(),
+            active_claudes:  HashSet::new(),
             active_statuses: HashSet::new(),
-            selected: None,
-            hover: None,
+            selected:  None,
+            hover:     None,
             drag_node: None,
             collapsed: HashSet::new(),
             panel_t:      0.0,
             filter_bar_t: 0.0,
-            cursor_pos: None,
+            cursor_pos:   None,
+            projects:         vec![],
+            selected_project: 0,
+            project_graphs:   HashMap::new(),
+            project_mtimes:   HashMap::new(),
+            active_projects:  HashSet::new(),
+            search_query:     String::new(),
+            registry_check:   Instant::now(),
+            registry_mtime:   None,
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -92,34 +170,39 @@ impl SynapseApp {
             #[cfg(feature = "tray")]
             should_quit: false,
         };
+
         app.reload_graph();
-        // Snapshot mtime so first 2s poll doesn't re-reload
         if let Ok(meta) = std::fs::metadata(&app.graph_path) {
             if let Ok(mtime) = meta.modified() {
                 app.last_mtime = Some(mtime);
             }
         }
+
+        // Load multi-project state
+        let projects = load_registry();
+        let gp_str = graph_path.to_string_lossy().to_string();
+        app.selected_project = projects.iter().position(|p| p.graph == gp_str).unwrap_or(0);
+        app.projects = projects;
+        app.reload_all_projects();
+        app.refresh_active_files();
+
         app
     }
 
     pub fn reload_graph(&mut self) {
         let mut new_graph = match graph::load(&self.graph_path) {
             Err(e) => { eprintln!("[synapse-app] load error: {e}"); return; }
-            Ok(g) => g,
+            Ok(g)  => g,
         };
-
-        // Auto-create root nodes for each claude and wire edges
         if graph::ensure_root_nodes(&mut new_graph) {
             if let Err(e) = graph::save(&self.graph_path, &new_graph) {
                 eprintln!("[synapse-app] save error: {e}");
             }
         }
-
         let bl = graph::back_links(&new_graph);
         let edge_pairs: Vec<(String, String)> = new_graph.nodes.values()
             .flat_map(|n| n.connects.iter().map(|t| (n.id.clone(), t.clone())))
             .collect();
-
         let is_initial = self.graph.is_none();
         if is_initial {
             let all_ids: Vec<String> = new_graph.nodes.keys().cloned().collect();
@@ -145,11 +228,8 @@ impl SynapseApp {
     fn update_radii(&mut self) {
         if let Some(ref graph) = self.graph {
             for sn in &mut self.sim.nodes {
-                sn.radius = if sn.id.starts_with("root_") {
-                    20.0
-                } else {
-                    graph::node_radius(&sn.id, graph, &self.back_links)
-                };
+                sn.radius = if sn.id.starts_with("root_") { 20.0 }
+                            else { graph::node_radius(&sn.id, graph, &self.back_links) };
             }
         }
     }
@@ -159,16 +239,103 @@ impl SynapseApp {
         && (self.active_claudes.is_empty()  || self.active_claudes.contains(&node.created_by))
         && (self.active_statuses.is_empty() || self.active_statuses.contains(&node.status))
     }
+
+    /// Reload graphs for all registered projects (mtime-gated).
+    pub fn reload_all_projects(&mut self) {
+        for p in &self.projects {
+            let path = PathBuf::from(&p.graph);
+            if let Ok(meta) = std::fs::metadata(&path) {
+                if let Ok(mtime) = meta.modified() {
+                    let changed = self.project_mtimes.get(&p.graph)
+                        .map(|&m| m != mtime).unwrap_or(true);
+                    if changed {
+                        if let Ok(g) = graph::load(&path) {
+                            self.project_graphs.insert(p.graph.clone(), g);
+                            self.project_mtimes.insert(p.graph.clone(), mtime);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Check which projects have an active session (.synapse/active file).
+    pub fn refresh_active_files(&mut self) {
+        self.active_projects.clear();
+        for p in &self.projects {
+            let dir = PathBuf::from(&p.graph).parent()
+                .map(|d| d.to_path_buf()).unwrap_or_default();
+            if dir.join("active").exists() {
+                self.active_projects.insert(p.graph.clone());
+            }
+        }
+    }
+
+    /// Switch the canvas to a different project by index.
+    pub fn switch_project(&mut self, idx: usize) {
+        if idx >= self.projects.len() { return; }
+        self.selected_project = idx;
+        self.graph_path = PathBuf::from(&self.projects[idx].graph);
+        self.graph    = None;
+        self.selected = None;
+        self.hover    = None;
+        self.drag_node = None;
+        self.pan  = egui::Vec2::ZERO;
+        self.zoom = 1.0;
+        self.active_types.clear();
+        self.active_claudes.clear();
+        self.reload_graph();
+        if let Ok(meta) = std::fs::metadata(&self.graph_path) {
+            if let Ok(mtime) = meta.modified() { self.last_mtime = Some(mtime); }
+        }
+    }
+
+    /// Recent nodes across all loaded projects, sorted by timestamp desc, up to 8.
+    pub fn recent_nodes(&self) -> Vec<RecentNode> {
+        let mut all: Vec<RecentNode> = self.project_graphs.iter()
+            .flat_map(|(gp, g)| {
+                let proj_name = self.projects.iter()
+                    .find(|p| &p.graph == gp)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
+                g.nodes.values()
+                    .filter(|n| !n.id.starts_with("root_"))
+                    .map(move |n| RecentNode {
+                        project_graph: gp.clone(),
+                        project_name:  proj_name.clone(),
+                        node_id:   n.id.clone(),
+                        summary:   n.summary.clone(),
+                        agent:     n.created_by.clone(),
+                        timestamp: n.timestamp.clone(),
+                    })
+            })
+            .collect();
+        all.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        all.truncate(8);
+        all
+    }
 }
 
 // ── eframe impl ────────────────────────────────────────────────────────────
 
 impl eframe::App for SynapseApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // File-watch: poll every 2 s
         let now = Instant::now();
-        if now >= self.next_check {
-            self.next_check = now + Duration::from_secs(2);
+
+        // Every 2s: poll registry, all project graphs, active files, and selected project mtime
+        if now >= self.registry_check {
+            self.registry_check = now + Duration::from_secs(2);
+
+            let reg_path = registry_path();
+            let new_rm = std::fs::metadata(&reg_path).ok().and_then(|m| m.modified().ok());
+            if new_rm != self.registry_mtime {
+                self.registry_mtime = new_rm;
+                self.projects = load_registry();
+            }
+
+            self.reload_all_projects();
+            self.refresh_active_files();
+
             if let Ok(meta) = std::fs::metadata(&self.graph_path) {
                 if let Ok(mtime) = meta.modified() {
                     if Some(mtime) != self.last_mtime {
@@ -178,16 +345,14 @@ impl eframe::App for SynapseApp {
                 }
             }
         }
-        // Advance simulation every frame; repaint every 50 ms minimum so it never freezes
+
         for _ in 0..5 { self.sim.step(); }
         ctx.request_repaint_after(Duration::from_millis(50));
 
-        // Escape: deselect
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.selected = None;
         }
 
-        // Tray events + hide-on-close
         #[cfg(feature = "tray")]
         {
             use tray_icon::menu::MenuEvent;
@@ -201,27 +366,19 @@ impl eframe::App for SynapseApp {
                 }
             }
             if ctx.input(|i| i.viewport().close_requested()) {
-                if self.should_quit {
-                    // let the close proceed
-                } else {
+                if !self.should_quit {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 }
             }
         }
 
-        // ── Cursor tracking ──────────────────────────────────────────────────
         self.cursor_pos = ctx.input(|i| i.pointer.hover_pos());
 
-        // ── Panel animation ──────────────────────────────────────────────────
-        // Lerp factor ~0.12/frame → reaches ~0.9 in ~18 frames ≈ 150ms at 60fps
         const LERP: f32 = 0.12;
-
-        // Detail panel: open when something is selected
         let detail_target = if self.selected.is_some() { 1.0_f32 } else { 0.0_f32 };
         self.panel_t += (detail_target - self.panel_t) * LERP;
 
-        // Filter bar: step-based animation (0.08/frame ≈ 13 frames to open/close)
         let near_top = self.cursor_pos.map(|p| p.y < 52.0).unwrap_or(false);
         if near_top { self.filter_bar_t = (self.filter_bar_t + 0.08).min(1.0); }
         else        { self.filter_bar_t = (self.filter_bar_t - 0.08).max(0.0); }
@@ -232,16 +389,24 @@ impl eframe::App for SynapseApp {
             ctx.request_repaint();
         }
 
-        // ── Panels ───────────────────────────────────────────────────────────
+        // ── Sidebar ──────────────────────────────────────────────────────────
+        egui::SidePanel::left("sidebar")
+            .exact_width(220.0)
+            .resizable(false)
+            .frame(egui::Frame::none()
+                .fill(BG_PANEL)
+                .stroke(egui::Stroke::new(1.0_f32, BG_BORDER)))
+            .show(ctx, |ui| {
+                panel::sidebar(ui, self);
+            });
 
-        // Filter bar: animates 4px (collapsed strip) → 48px (expanded)
+        // ── Filter bar ───────────────────────────────────────────────────────
         let bar_h = 4.0_f32 + 44.0 * self.filter_bar_t;
         egui::TopBottomPanel::top("header")
             .exact_height(bar_h)
             .frame(egui::Frame::none())
             .show(ctx, |ui| {
                 if self.filter_bar_t < 0.05 {
-                    // Collapsed: draw thin accent strip only
                     ui.painter().rect_filled(
                         ui.max_rect(), 0.0_f32,
                         Color32::from_white_alpha(20),
@@ -251,7 +416,7 @@ impl eframe::App for SynapseApp {
                 }
             });
 
-        // Detail panel: slides in from right
+        // ── Detail panel ─────────────────────────────────────────────────────
         let has_sel = self.selected.is_some();
         egui::SidePanel::right("detail")
             .exact_width(320.0)
@@ -262,6 +427,7 @@ impl eframe::App for SynapseApp {
                 panel::detail_panel(ui, self);
             });
 
+        // ── Canvas ───────────────────────────────────────────────────────────
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG_CANVAS))
             .show(ctx, |ui| {
@@ -283,7 +449,6 @@ fn set_radial_positions(sim_nodes: &mut [sim::SimNode], graph: &graph::Graph) {
         let root_id = format!("root_{name}");
         if !graph.nodes.contains_key(&root_id) { continue; }
 
-        // Even horizontal spread: [-300, +300] for two claudes
         let root_x = if n == 1 { 0.0_f32 }
                      else { (ci as f32 / (n - 1) as f32 - 0.5) * 600.0 };
 
@@ -292,7 +457,6 @@ fn set_radial_positions(sim_nodes: &mut [sim::SimNode], graph: &graph::Graph) {
         }
         placed.insert(root_id.clone());
 
-        // BFS: same-claude nodes only, to keep clusters separate
         let mut current_level = vec![root_id.clone()];
         let mut depth = 1u32;
         loop {
@@ -301,10 +465,9 @@ fn set_radial_positions(sim_nodes: &mut [sim::SimNode], graph: &graph::Graph) {
                 if let Some(node) = graph.nodes.get(parent_id) {
                     for child_id in &node.connects {
                         if placed.contains(child_id) || !graph.nodes.contains_key(child_id) { continue; }
-                        let same_claude = graph.nodes.get(child_id)
-                            .map(|n| &n.created_by == name)
-                            .unwrap_or(false);
-                        if same_claude && !child_id.starts_with("root_") {
+                        let same = graph.nodes.get(child_id)
+                            .map(|n| &n.created_by == name).unwrap_or(false);
+                        if same && !child_id.starts_with("root_") {
                             next_level.push(child_id.clone());
                             placed.insert(child_id.clone());
                         }
@@ -314,7 +477,7 @@ fn set_radial_positions(sim_nodes: &mut [sim::SimNode], graph: &graph::Graph) {
             if next_level.is_empty() { break; }
 
             let radius = 120.0_f32 + (depth - 1) as f32 * 100.0;
-            let count = next_level.len();
+            let count  = next_level.len();
             for (i, node_id) in next_level.iter().enumerate() {
                 let angle = if count == 1 { -std::f32::consts::FRAC_PI_2 }
                             else {
@@ -330,7 +493,6 @@ fn set_radial_positions(sim_nodes: &mut [sim::SimNode], graph: &graph::Graph) {
         }
     }
 
-    // Unplaced nodes → loose cluster at bottom
     let mut idx = 0usize;
     for sn in sim_nodes.iter_mut() {
         if !placed.contains(&sn.id) {
@@ -352,29 +514,24 @@ fn build_tray() -> (
 ) {
     use tray_icon::{TrayIconBuilder, menu::{Menu, MenuItem}};
 
-    // 32×32 RGBA circle in the brand accent colour
     let mut px = vec![0u8; 32 * 32 * 4];
     for y in 0i32..32 {
         for x in 0i32..32 {
             let i = (y * 32 + x) as usize * 4;
             if (x - 16) * (x - 16) + (y - 16) * (y - 16) < 100 {
-                px[i]     = 0x4f; // R
-                px[i + 1] = 0xc3; // G
-                px[i + 2] = 0xf7; // B
-                px[i + 3] = 0xff; // A
+                px[i] = 0x4f; px[i+1] = 0xc3; px[i+2] = 0xf7; px[i+3] = 0xff;
             }
         }
     }
     let icon = match tray_icon::Icon::from_rgba(px, 32, 32) {
-        Ok(i) => i,
-        Err(e) => { eprintln!("[synapse-app] tray icon error: {e}"); return (None, None, None); }
+        Ok(i)  => i,
+        Err(e) => { eprintln!("[synapse-app] tray icon: {e}"); return (None, None, None); }
     };
 
     let open_item = MenuItem::new("Open Window", true, None);
     let quit_item = MenuItem::new("Quit", true, None);
     let open_id   = open_item.id().clone();
     let quit_id   = quit_item.id().clone();
-
     let menu = Menu::new();
     let _ = menu.append(&open_item);
     let _ = menu.append(&quit_item);
@@ -385,8 +542,8 @@ fn build_tray() -> (
         .with_tooltip("Synapse")
         .build()
     {
-        Ok(t) => (Some(t), Some(open_id), Some(quit_id)),
-        Err(e) => { eprintln!("[synapse-app] tray build error: {e}"); (None, None, None) }
+        Ok(t)  => (Some(t), Some(open_id), Some(quit_id)),
+        Err(e) => { eprintln!("[synapse-app] tray: {e}"); (None, None, None) }
     }
 }
 
