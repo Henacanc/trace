@@ -66,7 +66,15 @@ synapse list                            # all nodes, sorted by ID
 3. **Never read graph.json directly** — always use synapse commands
 4. At context/token limit: push a handoff node, then stop
 5. When picking up a handoff: `synapse list` → `synapse pull <handoff_id>` → `synapse context`
-6. `--by` can be omitted if `SYNAPSE_CLAUDE_ID` is set in environment
+6. Set `SYNAPSE_CLAUDE_ID` to your **role** in the project — not a random name. This makes the graph self-documenting: anyone reading it instantly knows who did what.
+   ```
+   SYNAPSE_CLAUDE_ID="backend"   # Rust CLI, graph schema, REST API
+   SYNAPSE_CLAUDE_ID="frontend"  # egui app, home screen, render, sim
+   SYNAPSE_CLAUDE_ID="mcp"       # Go MCP server, stdio transport
+   SYNAPSE_CLAUDE_ID="reviewer"  # code review, audit
+   SYNAPSE_CLAUDE_ID="devops"    # CI, releases, infrastructure
+   ```
+   `--by` can be omitted once `SYNAPSE_CLAUDE_ID` is set in environment.
 7. Prefer `synapse context` over `synapse request` at session start — it's token-efficient
 
 ## Handoff protocol (at context limit)

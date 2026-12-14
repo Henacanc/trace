@@ -18,7 +18,7 @@ cp target/release/synapse /usr/local/bin/synapse
 
 ```bash
 synapse init --project "my-project"
-export SYNAPSE_CLAUDE_ID=aria   # your name, a persona, a project role — any string
+export SYNAPSE_CLAUDE_ID="backend"   # set to your ROLE, not a random name
 
 synapse push --type plan --summary "Start the auth module" \
   --detail "Build JWT auth with refresh tokens, RS256 signing"
@@ -49,7 +49,8 @@ synapse serve   # opens http://localhost:8765/ui/ in your browser
 --summary     One-line description, max 15 words
 --detail      Full text (use - to read from stdin for long content)
 --connects    Node ID this node follows from (repeatable)
---by          Any name: "aria", "zeus", "rene", a project role (or set $SYNAPSE_CLAUDE_ID)
+--by          Your role in the project: "backend", "frontend", "mcp", "reviewer", "devops"
+              (or set $SYNAPSE_CLAUDE_ID — role names make the graph self-documenting)
 --tags        Keywords (repeatable)
 ```
 
