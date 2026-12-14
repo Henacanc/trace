@@ -360,8 +360,10 @@ fn paint_minimap(
         return;
     };
 
-    let non_root: Vec<&graph::Node> = g.nodes.values()
+    let mut non_root: Vec<&graph::Node> = g.nodes.values()
         .filter(|n| !n.id.starts_with("root_")).collect();
+    // Sort by ID so the golden-angle spiral is frame-stable (HashMap order is not)
+    non_root.sort_by_key(|n| n.id.as_str());
     if non_root.is_empty() { return; }
 
     // Layout: organic scatter using golden-angle spiral placement

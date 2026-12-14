@@ -229,7 +229,10 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                     }
 
                     let mut sg_jump: Option<(String, String)> = None;
-                    for (agent, entries) in &by_agent {
+                    let mut by_agent_sorted: Vec<(&String, &Vec<(String, String, String)>)> =
+                        by_agent.iter().collect();
+                    by_agent_sorted.sort_by_key(|(k, _)| k.as_str());
+                    for (agent, entries) in by_agent_sorted {
                         let last_summary = entries.last().map(|(_, _, s)| s.as_str()).unwrap_or("");
                         let short = if last_summary.len() > 24 {
                             format!("{}…", &last_summary[..22])
