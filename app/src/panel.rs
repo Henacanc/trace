@@ -186,11 +186,18 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                 // Only shown if any safeguards exist across all loaded graphs
                 let all_safeguards: Vec<(String, String, String, String)> = {
                     let mut sg = vec![];
-                    for (gp, g) in &app.project_graphs {
-                        for node in g.nodes.values() {
-                            if node.node_type == graph::NodeType::Safeguard {
-                                sg.push((gp.clone(), node.id.clone(), node.created_by.clone(), node.summary.clone()));
-                            }
+                    // Sort project paths for deterministic order
+                    let mut proj_keys: Vec<&String> = app.project_graphs.keys().collect();
+                    proj_keys.sort();
+                    for gp in proj_keys {
+                        let g = &app.project_graphs[gp];
+                        // Sort nodes by ID for deterministic order
+                        let mut nodes: Vec<&graph::Node> = g.nodes.values()
+                            .filter(|n| n.node_type == graph::NodeType::Safeguard)
+                            .collect();
+                        nodes.sort_by_key(|n| n.id.as_str());
+                        for node in nodes {
+                            sg.push((gp.clone(), node.id.clone(), node.created_by.clone(), node.summary.clone()));
                         }
                     }
                     sg

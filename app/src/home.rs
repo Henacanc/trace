@@ -430,9 +430,9 @@ fn paint_type_bar(painter: &egui::Painter, g: &graph::Graph, rect: Rect) {
         let key = format!("{}", n.node_type);
         *counts.entry(key).or_default() += 1;
     }
-    // Sort for determinism
+    // Sort by count desc, then by name asc as tiebreaker — must be stable across frames
     let mut entries: Vec<(String, usize)> = counts.into_iter().collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1));
+    entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 
     let mut x = rect.min.x;
     for (type_name, count) in &entries {
