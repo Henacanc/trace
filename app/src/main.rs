@@ -23,6 +23,38 @@ pub enum AppView {
     Project,
 }
 
+#[derive(Serialize, Deserialize)]
+struct CanvasViewState {
+    pan_x: f32,
+    pan_y: f32,
+    zoom:  f32,
+}
+
+fn view_state_path(graph_path: &str) -> PathBuf {
+    // Hash the graph path to get a stable short key
+    let hash = graph_path.bytes().fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join(".synapse").join(format!("{hash:016x}")).join("view.json")
+}
+
+fn save_view_state(graph_path: &str, pan: egui::Vec2, zoom: f32) {
+    let path = view_state_path(graph_path);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let state = CanvasViewState { pan_x: pan.x, pan_y: pan.y, zoom };
+    if let Ok(json) = serde_json::to_string(&state) {
+        let _ = std::fs::write(&path, json);
+    }
+}
+
+fn load_view_state(graph_path: &str) -> Option<(egui::Vec2, f32)> {
+    let path = view_state_path(graph_path);
+    let json = std::fs::read_to_string(&path).ok()?;
+    let state: CanvasViewState = serde_json::from_str(&json).ok()?;
+    Some((egui::Vec2::new(state.pan_x, state.pan_y), state.zoom))
+}
+
 impl Default for AppView {
     fn default() -> Self { Self::Home }
 }
@@ -311,14 +343,24 @@ impl SynapseApp {
     /// Switch the canvas to a different project by index.
     pub fn switch_project(&mut self, idx: usize) {
         if idx >= self.projects.len() { return; }
+        // Save current view state before switching
+        if !self.graph_path.as_os_str().is_empty() {
+            save_view_state(&self.graph_path.to_string_lossy(), self.pan, self.zoom);
+        }
         self.selected_project = idx;
         self.graph_path = PathBuf::from(&self.projects[idx].graph);
         self.graph    = None;
         self.selected = None;
         self.hover    = None;
         self.drag_node = None;
-        self.pan  = egui::Vec2::ZERO;
-        self.zoom = 1.0;
+        // Restore saved view state, or use defaults
+        if let Some((pan, zoom)) = load_view_state(&self.projects[idx].graph) {
+            self.pan  = pan;
+            self.zoom = zoom;
+        } else {
+            self.pan  = egui::Vec2::ZERO;
+            self.zoom = 1.0;
+        }
         self.active_types.clear();
         self.active_claudes.clear();
         self.reload_graph();

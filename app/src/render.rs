@@ -96,15 +96,43 @@ fn paint_node_shape(
         }
     }
 
-    // Collapse badge
+    // Collapse badge — shows type-colored dots for hidden children
     if collapsed.contains(&node.id) {
-        let child_count = node.connects.iter()
-            .filter(|c| graph.nodes.contains_key(c.as_str())).count();
-        if child_count > 0 {
+        let children: Vec<&graph::Node> = node.connects.iter()
+            .filter_map(|c| graph.nodes.get(c.as_str()))
+            .collect();
+        if !children.is_empty() {
             let badge_pos = sp + Vec2::new(r + 2.0_f32, -(r + 2.0_f32));
-            painter.circle_filled(badge_pos, 7.0_f32, Color32::from_rgb(0x2a, 0x2a, 0x40));
-            painter.text(badge_pos, egui::Align2::CENTER_CENTER,
-                &format!("{child_count}"), egui::FontId::monospace(8.0), base);
+            let badge_r = 8.0_f32;
+            // Background pill
+            painter.circle_filled(badge_pos, badge_r, Color32::from_rgb(0x1a, 0x1a, 0x2e));
+            painter.circle_stroke(badge_pos, badge_r,
+                egui::Stroke::new(1.0, Color32::from_white_alpha(40)));
+
+            // Up to 5 type-colored dots inside the badge
+            let dots: Vec<Color32> = children.iter().take(5)
+                .map(|n| graph::type_color(&n.node_type))
+                .collect();
+            let n_dots = dots.len();
+            let dot_r = 2.0_f32;
+            let spacing = (badge_r * 2.0 - dot_r * 2.0) / (n_dots.max(1) as f32);
+            let start_x = badge_pos.x - (badge_r - dot_r - 1.0);
+            for (i, color) in dots.iter().enumerate() {
+                let dx = start_x + i as f32 * spacing + dot_r;
+                painter.circle_filled(egui::pos2(dx, badge_pos.y), dot_r, *color);
+            }
+
+            // If more than 5, show overflow count at top-right
+            if children.len() > 5 {
+                let overflow = children.len() - 5;
+                painter.text(
+                    badge_pos + egui::vec2(badge_r - 1.0, -(badge_r - 1.0)),
+                    egui::Align2::RIGHT_TOP,
+                    &format!("+{overflow}"),
+                    egui::FontId::monospace(6.0),
+                    Color32::from_white_alpha(160),
+                );
+            }
         }
     }
     let _ = zoom;
@@ -398,16 +426,18 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
             let name = sim_node.id.trim_start_matches("root_").to_string();
             labels.push((egui::pos2(sp.x, sp.y + r + 6.0), name));
         }
-        // Sort top-to-bottom so we push downward in a stable direction
-        labels.sort_by(|a, b| a.0.y.partial_cmp(&b.0.y).unwrap());
-        // Nudge overlapping labels downward
+        // Sort by name (stable across frames) so overlap correction never flips
+        labels.sort_by(|a, b| a.1.cmp(&b.1));
+        // Nudge overlapping labels downward — check all pairs, not just neighbors
         let min_gap = 14.0_f32;
-        for i in 1..labels.len() {
-            let prev_y = labels[i - 1].0.y;
-            if (labels[i].0.x - labels[i - 1].0.x).abs() < 60.0
-                && labels[i].0.y - prev_y < min_gap
-            {
-                labels[i].0.y = prev_y + min_gap;
+        for i in 0..labels.len() {
+            for j in (0..i).rev() {
+                if (labels[i].0.x - labels[j].0.x).abs() < 70.0 {
+                    let gap = labels[i].0.y - labels[j].0.y;
+                    if gap < min_gap {
+                        labels[i].0.y = labels[j].0.y + min_gap;
+                    }
+                }
             }
         }
         for (pos, name) in &labels {
