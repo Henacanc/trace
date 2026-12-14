@@ -456,20 +456,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
     }
 }
 
-fn section_header(ui: &mut Ui, label: &str) {
-    ui.add_space(10.0);
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 14.0), egui::Sense::hover(),
-    );
-    ui.painter().text(
-        egui::pos2(rect.min.x + 10.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::monospace(8.5),
-        Color32::from_gray(90),
-    );
-    ui.add_space(2.0);
-}
+
 
 fn collapsible_section(ui: &mut Ui, app: &mut SynapseApp, label: &'static str) -> bool {
     ui.add_space(10.0);

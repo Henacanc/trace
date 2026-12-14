@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, FontId, Pos2, Rect, Stroke, Vec2};
+use egui::{Color32, FontId, Rect, Stroke, Vec2};
 
 use crate::{graph, ProjectEntry};
 
@@ -181,7 +181,7 @@ fn paint_topbar(painter: &egui::Painter, rect: Rect, project_count: usize, _t: f
     painter.line_segment(
         [egui::pos2(rect.min.x + 24.0, rect.max.y - 1.0),
          egui::pos2(rect.max.x - 24.0, rect.max.y - 1.0)],
-        Stroke::new(1.0, Color32::from_white_alpha(8)),
+        Stroke::new(1.0_f32, Color32::from_white_alpha(8)),
     );
 
     let left_x = rect.min.x + 24.0;
@@ -214,8 +214,8 @@ fn paint_plus_button(painter: &egui::Painter, rect: Rect, hovered: bool) {
     let c = rect.center();
     let arm = 7.0_f32;
     let col = Color32::from_white_alpha(if hovered { 220 } else { 100 });
-    painter.line_segment([egui::pos2(c.x - arm, c.y), egui::pos2(c.x + arm, c.y)], Stroke::new(1.5, col));
-    painter.line_segment([egui::pos2(c.x, c.y - arm), egui::pos2(c.x, c.y + arm)], Stroke::new(1.5, col));
+    painter.line_segment([egui::pos2(c.x - arm, c.y), egui::pos2(c.x + arm, c.y)], Stroke::new(1.5_f32, col));
+    painter.line_segment([egui::pos2(c.x, c.y - arm), egui::pos2(c.x, c.y + arm)], Stroke::new(1.5_f32, col));
 }
 
 // ── Card painter ───────────────────────────────────────────────────────────
@@ -244,7 +244,7 @@ fn paint_card(
         } else {
             Color32::from_rgba_premultiplied(100, 100, 160, glow_alpha)
         };
-        painter.rect_stroke(rect, CARD_RADIUS, Stroke::new(1.0, glow_color));
+        painter.rect_stroke(rect, CARD_RADIUS, Stroke::new(1.0_f32, glow_color));
     }
 
     // Minimap area: top 60%
@@ -461,6 +461,7 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 pub enum HomeAction {
     None,
     OpenProject(String),
+    #[allow(dead_code)]
     OpenProjectNode(String, String),
     AddProject,
 }

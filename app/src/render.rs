@@ -107,7 +107,7 @@ fn paint_node_shape(
             // Background pill
             painter.circle_filled(badge_pos, badge_r, Color32::from_rgb(0x1a, 0x1a, 0x2e));
             painter.circle_stroke(badge_pos, badge_r,
-                egui::Stroke::new(1.0, Color32::from_white_alpha(40)));
+                egui::Stroke::new(1.0_f32, Color32::from_white_alpha(40)));
 
             // Up to 5 type-colored dots inside the badge
             let dots: Vec<Color32> = children.iter().take(5)
@@ -368,7 +368,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
                             if !ep_node.id.starts_with("root_") {
                                 let r = graph::node_radius(ep_id, graph, bl) * zoom;
                                 painter.circle_stroke(ep_sp, r + 2.0,
-                                    Stroke::new(1.5, Color32::from_white_alpha(120)));
+                                    Stroke::new(1.5_f32, Color32::from_white_alpha(120)));
                             }
                         }
                     }
