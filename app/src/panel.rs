@@ -72,27 +72,27 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                             ui.horizontal_top(|ui| {
                                 ui.add_space(26.0);
                                 ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.add_space(4.0);
-                                    let name_col = if is_sel { Color32::from_gray(230) } else { Color32::from_gray(170) };
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.add_space(6.0);
+                                    let name_col = if is_sel { Color32::from_gray(236) } else { Color32::from_gray(180) };
                                     ui.add(Label::new(RichText::new(&display_name)
                                         .font(FontId::proportional(12.0))
                                         .color(fade(name_col, t)))
                                         .wrap_mode(TextWrapMode::Wrap));
-                                    ui.add(Label::new(RichText::new(format!("{node_count} nodes · {ago}"))
-                                        .font(FontId::monospace(9.0))
-                                        .color(fade(Color32::from_gray(85), t)))
+                                    ui.add(Label::new(RichText::new(format!("{node_count} nodes  ·  {ago}"))
+                                        .font(FontId::proportional(10.0))
+                                        .color(fade(Color32::from_gray(90), t)))
                                         .wrap_mode(TextWrapMode::Wrap));
-                                    ui.add_space(4.0);
+                                    ui.add_space(6.0);
                                 });
                             });
                         });
                         let row_rect = inner.response.rect;
                         let resp = ui.interact(row_rect, ui.id().with(("proj", idx)), egui::Sense::click());
                         if is_sel {
-                            ui.painter().rect_filled(row_rect, 0.0_f32, Color32::from_white_alpha(10));
+                            ui.painter().rect_filled(row_rect, 2.0_f32, Color32::from_white_alpha(14));
                         } else if resp.hovered() {
-                            ui.painter().rect_filled(row_rect, 0.0_f32, Color32::from_white_alpha(5));
+                            ui.painter().rect_filled(row_rect, 2.0_f32, Color32::from_white_alpha(6));
                         }
                         ui.painter().circle_filled(
                             egui::pos2(row_rect.min.x + 14.0, row_rect.center().y),
@@ -219,17 +219,17 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                 }
 
                 if !all_safeguards.is_empty() {
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     // Red section header
                     let (hdr_rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 14.0), egui::Sense::hover(),
+                        egui::vec2(ui.available_width(), 20.0), egui::Sense::hover(),
                     );
                     ui.painter().text(
                         egui::pos2(hdr_rect.min.x + 10.0, hdr_rect.center().y),
                         egui::Align2::LEFT_CENTER,
-                        format!("SAFEGUARDS  {} ⚠", all_safeguards.len()),
-                        FontId::monospace(8.5),
-                        Color32::from_rgb(0xff, 0x55, 0x55),
+                        format!("▼  SAFEGUARDS  {}", all_safeguards.len()),
+                        FontId::proportional(10.0),
+                        Color32::from_rgb(0xdd, 0x44, 0x44),
                     );
                     ui.add_space(2.0);
 
@@ -261,7 +261,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                                         .color(fade(Color32::from_rgb(0xff, 0xaa, 0xaa), t)))
                                         .wrap_mode(TextWrapMode::Wrap));
                                     ui.add(Label::new(RichText::new(&short)
-                                        .font(FontId::monospace(9.0))
+                                        .font(FontId::proportional(10.0))
                                         .color(fade(Color32::from_gray(100), t)))
                                         .wrap_mode(TextWrapMode::Wrap));
                                     ui.add_space(3.0);
@@ -339,15 +339,15 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
 
                         if group != last_group {
                             last_group = group;
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
                             let (gr, _) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), 12.0), egui::Sense::hover());
+                                egui::vec2(ui.available_width(), 14.0), egui::Sense::hover());
                             ui.painter().text(
                                 egui::pos2(gr.min.x + 10.0, gr.center().y),
                                 egui::Align2::LEFT_CENTER,
                                 group.to_uppercase(),
-                                FontId::monospace(7.5),
-                                Color32::from_gray(60),
+                                FontId::proportional(9.5),
+                                Color32::from_gray(55),
                             );
                         }
 
@@ -373,7 +373,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                                         .color(fade(text_col, t)))
                                         .wrap_mode(TextWrapMode::Wrap));
                                     ui.add(Label::new(RichText::new(format!("{} · {ago}", rn.agent))
-                                        .font(FontId::monospace(9.0))
+                                        .font(FontId::proportional(9.5))
                                         .color(fade(Color32::from_gray(85), t)))
                                         .wrap_mode(TextWrapMode::Wrap));
                                     ui.add_space(3.0);
@@ -470,21 +470,21 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
 
 
 fn collapsible_section(ui: &mut Ui, app: &mut SynapseApp, label: &'static str) -> bool {
-    ui.add_space(10.0);
+    ui.add_space(12.0);
     let is_collapsed = app.sidebar_collapsed.contains(label);
     let chevron = if is_collapsed { "▶" } else { "▼" };
     let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 14.0), egui::Sense::click(),
+        egui::vec2(ui.available_width(), 20.0), egui::Sense::click(),
     );
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0_f32, Color32::from_white_alpha(5));
+        ui.painter().rect_filled(rect, 0.0_f32, Color32::from_white_alpha(4));
     }
     ui.painter().text(
         egui::pos2(rect.min.x + 10.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        format!("{chevron} {label}"),
-        FontId::monospace(8.5),
-        Color32::from_gray(90),
+        format!("{chevron}  {label}"),
+        FontId::proportional(10.0),
+        Color32::from_gray(75),
     );
     if resp.clicked() {
         if is_collapsed { app.sidebar_collapsed.remove(label); }
@@ -507,7 +507,7 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
     let Some(graph) = app.graph.as_ref() else {
         ui.horizontal_centered(|ui| {
             let a = (opacity * 0xee as f32) as u8;
-            ui.label(RichText::new("SYNAPSE").monospace().size(12.0).strong()
+            ui.label(RichText::new("SYNAPSE").size(13.0).strong()
                 .color(Color32::from_rgba_unmultiplied(a, a, a, a)));
         });
         return;
@@ -523,9 +523,9 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
         // Title — fades with opacity
         let title_a = (opacity * 0xee as f32) as u8;
         let dim_a   = (opacity * 100.0)       as u8;
-        ui.label(RichText::new("SYNAPSE").monospace().size(12.0).strong()
+        ui.label(RichText::new("SYNAPSE").size(13.0).strong()
             .color(Color32::from_rgba_unmultiplied(title_a, title_a, title_a, title_a)));
-        ui.label(RichText::new(&project).monospace().size(10.0)
+        ui.label(RichText::new(&project).size(10.5)
             .color(Color32::from_rgba_unmultiplied(dim_a, dim_a, dim_a, dim_a)));
         ui.separator();
 
@@ -617,9 +617,9 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
 
         if !app.active_types.is_empty() {
             ui.separator();
-            let clear_a = (opacity * 100.0) as u8;
+            let clear_a = (opacity * 110.0) as u8;
             if ui.add(egui::Button::new(
-                RichText::new("clear").monospace().size(9.0)
+                RichText::new("clear").size(9.5)
                     .color(Color32::from_rgba_unmultiplied(clear_a, clear_a, clear_a, clear_a))
             ).small().frame(false)).clicked() {
                 app.active_types.clear();
@@ -697,13 +697,13 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
 
     // ── Header ────────────────────────────────────────────────────────────
     let header_fill = if is_safeguard {
-        Color32::from_rgb(0x28, 0x08, 0x08)
+        Color32::from_rgb(0x2a, 0x08, 0x08)
     } else {
-        color.gamma_multiply(0.15)
+        color.gamma_multiply(0.18)
     };
     egui::Frame::none()
         .fill(header_fill)
-        .inner_margin(egui::Margin::symmetric(16.0, 10.0))
+        .inner_margin(egui::Margin::symmetric(16.0, 12.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             if is_safeguard {
@@ -717,17 +717,17 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                             ui.output_mut(|o| o.copied_text = node_id.clone());
                         }
                         ui.label(RichText::new(&node_id[..node_id.len().min(8)])
-                            .monospace().size(9.0).color(Color32::from_gray(100)));
+                            .monospace().size(9.5).color(Color32::from_gray(110)));
                     });
                 });
-                ui.label(RichText::new("This node is always visible and cannot be filtered.")
-                    .size(9.0).color(Color32::from_rgb(0xaa, 0x44, 0x44)));
+                ui.label(RichText::new("Always visible · cannot be filtered")
+                    .size(9.5).color(Color32::from_rgb(0xaa, 0x44, 0x44)));
             } else {
                 ui.horizontal(|ui| {
                     let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot_rect.center(), 5.0, color.gamma_multiply(op));
-                    ui.label(RichText::new(&type_str).monospace().size(9.0)
-                        .color(color.gamma_multiply(0.9)));
+                    ui.painter().circle_filled(dot_rect.center(), 4.5, color.gamma_multiply(op));
+                    ui.label(RichText::new(&type_str).size(10.0)
+                        .color(color.gamma_multiply(0.95)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add(egui::Button::new(
                             RichText::new("⎘").size(10.0).color(Color32::from_gray(120))
@@ -735,7 +735,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                             ui.output_mut(|o| o.copied_text = node_id.clone());
                         }
                         ui.label(RichText::new(&node_id[..node_id.len().min(8)])
-                            .monospace().size(9.0).color(Color32::from_gray(100)));
+                            .monospace().size(9.5).color(Color32::from_gray(110)));
                     });
                 });
             }
@@ -816,7 +816,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                         if let Some(node) = app.graph.as_ref().and_then(|g| g.nodes.get(&node_id)) {
                             if let serde_json::Value::Object(ref m) = node.detail {
                                 if let Some(text) = m.get("text").and_then(|v| v.as_str()) {
-                                    ui.label(RichText::new("Detail").monospace().size(8.0).color(Color32::from_gray(80)));
+                                    ui.label(RichText::new("Detail").size(9.5).color(Color32::from_gray(70)));
                                     ui.add(egui::Label::new(
                                         RichText::new(text).size(10.0).color(Color32::from_rgb(0xff, 0xaa, 0xaa))
                                     ).wrap_mode(egui::TextWrapMode::Wrap));
@@ -878,7 +878,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                     .map(|n| graph::node_detail_text(n))
                     .unwrap_or_default();
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("DETAIL").monospace().size(8.0).color(Color32::from_gray(80)));
+                    ui.label(RichText::new("DETAIL").size(9.5).color(Color32::from_gray(70)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.add(egui::Button::new(
                             RichText::new("⎘").size(10.0).color(Color32::from_gray(100))
@@ -925,8 +925,8 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                 egui::Frame::none().inner_margin(pad).show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     if !out_links.is_empty() {
-                        ui.label(RichText::new("CONNECTS TO").monospace().size(8.0)
-                            .color(Color32::from_gray(80)));
+                        ui.label(RichText::new("CONNECTS TO").size(9.5)
+                            .color(Color32::from_gray(70)));
                         for id in &out_links {
                             if let Some(nid) = link_row_clickable(ui, id, app.graph.as_ref().unwrap()) {
                                 select_node = Some(nid);
@@ -935,8 +935,8 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                         ui.add_space(4.0);
                     }
                     if !in_links.is_empty() {
-                        ui.label(RichText::new("REFERENCED BY").monospace().size(8.0)
-                            .color(Color32::from_gray(80)));
+                        ui.label(RichText::new("REFERENCED BY").size(9.5)
+                            .color(Color32::from_gray(70)));
                         for id in &in_links {
                             if let Some(nid) = link_row_clickable(ui, id, app.graph.as_ref().unwrap()) {
                                 select_node = Some(nid);
@@ -1013,9 +1013,9 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 fn kv(ui: &mut Ui, key: &str, val: &str) {
-    ui.label(RichText::new(key).monospace().size(9.0).color(Color32::from_gray(80)));
-    ui.label(RichText::new(val).monospace().size(9.0).color(Color32::from_gray(170)));
-    ui.add_space(8.0);
+    ui.label(RichText::new(key).size(9.5).color(Color32::from_gray(70)));
+    ui.label(RichText::new(val).monospace().size(9.5).color(Color32::from_gray(175)));
+    ui.add_space(10.0);
 }
 
 fn link_row_clickable(ui: &mut Ui, id: &str, graph: &graph::Graph) -> Option<String> {
@@ -1023,11 +1023,11 @@ fn link_row_clickable(ui: &mut Ui, id: &str, graph: &graph::Graph) -> Option<Str
     if let Some(n) = graph.nodes.get(id) {
         let c = graph::node_color(n, &graph.meta.claudes);
         let resp = ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+            let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
             ui.painter().circle_filled(r.center(), 3.0, c);
             ui.add(egui::Label::new(
                 RichText::new(format!("{short_id}  {}", &n.summary))
-                    .monospace().size(9.0).color(Color32::from_gray(150))
+                    .size(10.0).color(Color32::from_gray(155))
             ).sense(egui::Sense::click()))
         });
         if resp.inner.clicked() {

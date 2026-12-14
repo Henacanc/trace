@@ -8,17 +8,17 @@ use crate::{graph, ProjectEntry};
 
 // ── Palette ────────────────────────────────────────────────────────────────
 
-const CANVAS_BG:   Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0f);
-const CARD_BG:     Color32 = Color32::from_rgb(0x10, 0x10, 0x18);
-const CARD_BG_HOV: Color32 = Color32::from_rgb(0x16, 0x16, 0x22);
-const TEXT_BRIGHT: Color32 = Color32::from_rgb(0xf0, 0xf0, 0xf4);
-const TEXT_DIM:    Color32 = Color32::from_rgb(0x60, 0x60, 0x70);
-const TEXT_MUTED:  Color32 = Color32::from_rgb(0x38, 0x38, 0x48);
-const TOPBAR_H:    f32     = 48.0;
-const CARD_W:      f32     = 300.0;
-const CARD_H:      f32     = 220.0;
-const CARD_GAP:    f32     = 24.0;
-const CARD_RADIUS: f32     = 12.0;
+const CANVAS_BG:    Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0f);
+const CARD_BG:      Color32 = Color32::from_rgb(0x10, 0x10, 0x1a);
+const CARD_BG_HOV:  Color32 = Color32::from_rgb(0x17, 0x17, 0x27);
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xea, 0xea, 0xf2);
+const TEXT_SECOND:  Color32 = Color32::from_rgb(0x78, 0x78, 0x96);
+const TEXT_MUTED:   Color32 = Color32::from_rgb(0x3a, 0x3a, 0x54);
+const TOPBAR_H:     f32     = 52.0;
+const CARD_W:       f32     = 300.0;
+const CARD_H:       f32     = 240.0;
+const CARD_GAP:     f32     = 24.0;
+const CARD_RADIUS:  f32     = 10.0;
 
 // ── Card minimap snapshot ──────────────────────────────────────────────────
 
@@ -110,11 +110,11 @@ pub fn paint_home(
         let center = egui::pos2(available.center().x, available.center().y + 20.0);
         let p = ui.painter();
         p.text(egui::pos2(center.x, center.y - 48.0), egui::Align2::CENTER_CENTER,
-            "⬡", FontId::proportional(56.0), Color32::from_rgb(0x28, 0x28, 0x38));
+            "⬡", FontId::proportional(56.0), Color32::from_rgb(0x22, 0x22, 0x36));
         p.text(egui::pos2(center.x, center.y), egui::Align2::CENTER_CENTER,
-            "No projects yet", FontId::proportional(18.0), Color32::from_rgb(0x50, 0x50, 0x60));
-        p.text(egui::pos2(center.x, center.y + 28.0), egui::Align2::CENTER_CENTER,
-            "Click + to add a project folder", FontId::proportional(12.0), TEXT_MUTED);
+            "No projects yet", FontId::proportional(16.0), TEXT_SECOND);
+        p.text(egui::pos2(center.x, center.y + 26.0), egui::Align2::CENTER_CENTER,
+            "Run synapse init in a project folder to get started", FontId::proportional(11.0), TEXT_MUTED);
         return action;
     }
 
@@ -177,33 +177,43 @@ pub fn paint_home(
 // ── Top bar ────────────────────────────────────────────────────────────────
 
 fn paint_topbar(painter: &egui::Painter, rect: Rect, project_count: usize, _t: f32) {
-    // Subtle separator at bottom
+    // Full-width separator at bottom
     painter.line_segment(
-        [egui::pos2(rect.min.x + 24.0, rect.max.y - 1.0),
-         egui::pos2(rect.max.x - 24.0, rect.max.y - 1.0)],
-        Stroke::new(1.0_f32, Color32::from_white_alpha(8)),
+        [egui::pos2(rect.min.x, rect.max.y - 1.0),
+         egui::pos2(rect.max.x, rect.max.y - 1.0)],
+        Stroke::new(1.0_f32, Color32::from_white_alpha(12)),
     );
 
     let left_x = rect.min.x + 24.0;
     let mid_y  = rect.center().y;
 
-    // "SYNAPSE" wordmark
+    // Wordmark — proportional, sharper hierarchy
     painter.text(
         egui::pos2(left_x, mid_y),
         egui::Align2::LEFT_CENTER,
         "SYNAPSE",
-        FontId::monospace(13.0),
-        TEXT_BRIGHT,
+        FontId::proportional(14.0),
+        TEXT_PRIMARY,
     );
 
-    // project count
+    // project count badge
     if project_count > 0 {
+        let badge_x = left_x + 76.0;
+        // Badge pill background
+        let badge_text = format!("{project_count}");
+        let bw = badge_text.len() as f32 * 7.0 + 12.0;
+        let bh = 16.0_f32;
+        let br = Rect::from_center_size(
+            egui::pos2(badge_x + bw / 2.0 - 6.0, mid_y),
+            Vec2::new(bw, bh),
+        );
+        painter.rect_filled(br, 4.0_f32, Color32::from_white_alpha(10));
         painter.text(
-            egui::pos2(left_x + 84.0, mid_y),
+            egui::pos2(badge_x, mid_y),
             egui::Align2::LEFT_CENTER,
-            format!("{project_count}"),
-            FontId::proportional(11.0),
-            TEXT_MUTED,
+            &badge_text,
+            FontId::proportional(10.5),
+            TEXT_SECOND,
         );
     }
 }
@@ -234,21 +244,19 @@ fn paint_card(
     let bg = lerp_color(CARD_BG, CARD_BG_HOV, hover_t);
     painter.rect_filled(rect, CARD_RADIUS, bg);
 
-    // Very subtle glow on hover — single ring, no hard border at rest
-    if hover_t > 0.02 {
-        let glow_alpha = (hover_t * 28.0) as u8;
-        let glow_color = if has_safeguards {
-            Color32::from_rgba_premultiplied(200, 40, 40, glow_alpha)
-        } else if is_active {
-            Color32::from_rgba_premultiplied(40, 180, 90, glow_alpha)
-        } else {
-            Color32::from_rgba_premultiplied(100, 100, 160, glow_alpha)
-        };
-        painter.rect_stroke(rect, CARD_RADIUS, Stroke::new(1.0_f32, glow_color));
-    }
+    // Always-on subtle border — 1px white at low alpha, brightens on hover
+    let border_alpha = 8u8 + (hover_t * 18.0) as u8;
+    let border_color = if has_safeguards {
+        Color32::from_rgba_premultiplied(180, 40, 40, border_alpha.saturating_add(8))
+    } else if is_active {
+        Color32::from_rgba_premultiplied(40, 180, 90, border_alpha.saturating_add(4))
+    } else {
+        Color32::from_white_alpha(border_alpha)
+    };
+    painter.rect_stroke(rect, CARD_RADIUS, Stroke::new(1.0_f32, border_color));
 
-    // Minimap area: top 60%
-    let mm_h    = rect.height() * 0.60;
+    // Minimap area: top 55% — leaves more room for 3-line info
+    let mm_h    = rect.height() * 0.55;
     let mm_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), mm_h));
     // Clip minimap to card top corners
     paint_minimap(painter, snap, mm_rect, hover_t, anim_time, rect);
@@ -268,9 +276,9 @@ fn paint_card(
     );
     let painter = painter.with_clip_rect(info_rect);
     let info_x = rect.min.x + 16.0;
-    let info_y = mm_rect.max.y + 14.0;
+    let info_y = mm_rect.max.y + 16.0;
 
-    // Project name
+    // Line 1 — project name (primary, largest)
     let icon = proj.icon.as_deref().unwrap_or("");
     let display_name = if icon.is_empty() {
         proj.name.clone()
@@ -281,11 +289,10 @@ fn paint_card(
         egui::pos2(info_x, info_y),
         egui::Align2::LEFT_TOP,
         &display_name,
-        FontId::proportional(15.0),
-        TEXT_BRIGHT,
+        FontId::proportional(13.0),
+        TEXT_PRIMARY,
     );
 
-    // Stats line
     let node_count = snap.and_then(|s| s.graph.as_ref())
         .map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count())
         .unwrap_or(0);
@@ -293,20 +300,30 @@ fn paint_card(
         .map(|g| g.meta.claudes.len()).unwrap_or(0);
     let ago = crate::time_ago(&proj.last_active);
 
-    let stats = if agent_count > 0 {
-        let a_word = if agent_count == 1 { "agent" } else { "agents" };
+    // Line 2 — node + agent counts (secondary)
+    let stats_line = if agent_count > 0 {
         let n_word = if node_count == 1 { "node" } else { "nodes" };
-        format!("{node_count} {n_word}  ·  {agent_count} {a_word}  ·  {ago}")
+        let a_word = if agent_count == 1 { "agent" } else { "agents" };
+        format!("{node_count} {n_word}  ·  {agent_count} {a_word}")
     } else {
         let n_word = if node_count == 1 { "node" } else { "nodes" };
-        format!("{node_count} {n_word}  ·  {ago}")
+        format!("{node_count} {n_word}")
     };
     painter.text(
         egui::pos2(info_x, info_y + 20.0),
         egui::Align2::LEFT_TOP,
-        &stats,
-        FontId::proportional(10.5),
-        TEXT_DIM,
+        &stats_line,
+        FontId::proportional(11.0),
+        TEXT_SECOND,
+    );
+
+    // Line 3 — time ago (muted, smallest)
+    painter.text(
+        egui::pos2(info_x, info_y + 36.0),
+        egui::Align2::LEFT_TOP,
+        &ago,
+        FontId::proportional(10.0),
+        TEXT_MUTED,
     );
 
     // Safeguard indicator (top-right of info section)

@@ -597,17 +597,28 @@ impl eframe::App for SynapseApp {
                     } else {
                         // Breadcrumb back-to-home button
                         let (bc_rect, bc_resp) = ui.allocate_exact_size(
-                            egui::vec2(260.0, 32.0), egui::Sense::click(),
+                            egui::vec2(260.0, 40.0), egui::Sense::click(),
                         );
                         if bc_resp.hovered() {
-                            ui.painter().rect_filled(bc_rect, 0.0_f32, Color32::from_white_alpha(8));
+                            ui.painter().rect_filled(bc_rect, 0.0_f32, Color32::from_white_alpha(6));
                         }
+                        // Accent dot
+                        ui.painter().circle_filled(
+                            egui::pos2(bc_rect.min.x + 14.0, bc_rect.center().y),
+                            2.5_f32, Color32::from_gray(if bc_resp.hovered() { 140 } else { 80 }),
+                        );
                         ui.painter().text(
-                            egui::pos2(bc_rect.min.x + 10.0, bc_rect.center().y),
+                            egui::pos2(bc_rect.min.x + 26.0, bc_rect.center().y),
                             egui::Align2::LEFT_CENTER,
-                            "← All Projects",
-                            egui::FontId::proportional(11.0),
-                            Color32::from_gray(130),
+                            "All Projects",
+                            egui::FontId::proportional(12.0),
+                            Color32::from_gray(if bc_resp.hovered() { 180 } else { 120 }),
+                        );
+                        // Bottom separator line
+                        ui.painter().line_segment(
+                            [egui::pos2(bc_rect.min.x, bc_rect.max.y - 1.0),
+                             egui::pos2(bc_rect.max.x, bc_rect.max.y - 1.0)],
+                            egui::Stroke::new(1.0_f32, Color32::from_white_alpha(8)),
                         );
                         if bc_resp.clicked() { self.view = AppView::Home; }
 
