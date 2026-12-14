@@ -1,6 +1,11 @@
-use egui::{Color32, FontId, RichText, Ui};
+use egui::{Color32, FontId, Label, RichText, TextWrapMode, Ui};
 
 use crate::{graph, SynapseApp};
+
+fn fade(c: Color32, t: f32) -> Color32 {
+    let [r, g, b, a] = c.to_array();
+    Color32::from_rgba_unmultiplied(r, g, b, (a as f32 * t.clamp(0.0, 1.0)) as u8)
+}
 
 // ── Sidebar (left panel) ───────────────────────────────────────────────────
 
@@ -8,7 +13,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
     let available_h = ui.available_height();
     let search_h    = 52.0_f32;
 
-    ui.allocate_ui(egui::vec2(220.0, (available_h - search_h).max(0.0)), |ui| {
+    ui.allocate_ui(egui::vec2(260.0, (available_h - search_h).max(0.0)), |ui| {
         egui::ScrollArea::vertical()
             .id_source("sidebar_scroll")
             .auto_shrink([false; 2])
@@ -57,36 +62,41 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                             .map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count())
                             .unwrap_or(0);
 
-                        let (row_rect, resp) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 28.0),
-                            egui::Sense::click(),
-                        );
-                        let bg = if is_sel { Color32::from_white_alpha(10) }
-                                 else if resp.hovered() { Color32::from_white_alpha(5) }
-                                 else { Color32::TRANSPARENT };
-                        ui.painter().rect_filled(row_rect, 0.0_f32, bg);
-
-                        ui.painter().circle_filled(
-                            egui::pos2(row_rect.min.x + 14.0, row_rect.center().y),
-                            3.5_f32, dot_color,
-                        );
                         let name_prefix = if proj.parent.is_some() { "  └ " } else { "" };
                         let icon = proj.icon.as_deref().unwrap_or("");
                         let display_name = format!("{name_prefix}{icon}{}{}", if icon.is_empty() { "" } else { " " }, proj.name);
-                        ui.painter().text(
-                            egui::pos2(row_rect.min.x + 26.0, row_rect.center().y - 3.0),
-                            egui::Align2::LEFT_CENTER,
-                            &display_name,
-                            FontId::proportional(12.0),
-                            if is_sel { Color32::from_gray(230) } else { Color32::from_gray(170) },
-                        );
                         let ago = crate::time_ago(&proj.last_active);
-                        ui.painter().text(
-                            egui::pos2(row_rect.min.x + 26.0, row_rect.center().y + 8.0),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{node_count} nodes · {ago}"),
-                            FontId::monospace(9.0),
-                            Color32::from_gray(85),
+                        let t = app.sidebar_t;
+
+                        let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
+                            ui.horizontal_top(|ui| {
+                                ui.add_space(26.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.add_space(4.0);
+                                    let name_col = if is_sel { Color32::from_gray(230) } else { Color32::from_gray(170) };
+                                    ui.add(Label::new(RichText::new(&display_name)
+                                        .font(FontId::proportional(12.0))
+                                        .color(fade(name_col, t)))
+                                        .wrap_mode(TextWrapMode::Wrap));
+                                    ui.add(Label::new(RichText::new(format!("{node_count} nodes · {ago}"))
+                                        .font(FontId::monospace(9.0))
+                                        .color(fade(Color32::from_gray(85), t)))
+                                        .wrap_mode(TextWrapMode::Wrap));
+                                    ui.add_space(4.0);
+                                });
+                            });
+                        });
+                        let row_rect = inner.response.rect;
+                        let resp = ui.interact(row_rect, ui.id().with(("proj", idx)), egui::Sense::click());
+                        if is_sel {
+                            ui.painter().rect_filled(row_rect, 0.0_f32, Color32::from_white_alpha(10));
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(row_rect, 0.0_f32, Color32::from_white_alpha(5));
+                        }
+                        ui.painter().circle_filled(
+                            egui::pos2(row_rect.min.x + 14.0, row_rect.center().y),
+                            3.5_f32, dot_color,
                         );
 
                         if resp.clicked() { switch_to = Some(idx); }
@@ -120,60 +130,54 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                                     } else { None }
                                 });
 
-                            let row_h = if ctx_info.is_some() { 36.0_f32 } else { 22.0_f32 };
-                            let (row, resp) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), row_h),
-                                egui::Sense::click(),
-                            );
+                            let t = app.sidebar_t;
+                            let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
+                                ui.horizontal_top(|ui| {
+                                    ui.add_space(26.0);
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.add_space(5.0);
+                                        let text_col = if is_on { Color32::from_gray(220) } else { Color32::from_gray(150) };
+                                        ui.add(Label::new(RichText::new(format!("{name} · {count}n"))
+                                            .font(FontId::proportional(11.0))
+                                            .color(fade(text_col, t)))
+                                            .wrap_mode(TextWrapMode::Wrap));
+                                        if let Some((ctx_used, ctx_max)) = ctx_info {
+                                            let pct = (ctx_used as f32 / ctx_max.max(1) as f32).clamp(0.0, 1.0);
+                                            let (bar_rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(ui.available_width() - 10.0, 4.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().rect_filled(bar_rect, 2.0_f32, Color32::from_gray(30));
+                                            let fill_color = if pct >= 0.95 { Color32::from_rgb(0xff, 0x33, 0x33) }
+                                                else if pct >= 0.80 { Color32::from_rgb(0xff, 0xaa, 0x00) }
+                                                else { Color32::from_rgb(0x40, 0xc0, 0x60) };
+                                            ui.painter().rect_filled(
+                                                egui::Rect::from_min_size(bar_rect.min, egui::vec2(bar_rect.width() * pct, 4.0)),
+                                                2.0_f32, fill_color,
+                                            );
+                                            ui.add(Label::new(RichText::new(format!("{:.0}%", pct * 100.0))
+                                                .font(FontId::monospace(8.0))
+                                                .color(fade(Color32::from_gray(80), t)))
+                                                .wrap_mode(TextWrapMode::Wrap));
+                                        }
+                                        ui.add_space(5.0);
+                                    });
+                                });
+                            });
+                            let row = inner.response.rect;
+                            let resp = ui.interact(row, ui.id().with(("agent", name.as_str())), egui::Sense::click());
                             if resp.hovered() || is_on {
                                 ui.painter().rect_filled(row, 0.0_f32,
                                     Color32::from_white_alpha(if is_on { 12 } else { 5 }));
                             }
                             ui.painter().rect_filled(
                                 egui::Rect::from_center_size(
-                                    egui::pos2(row.min.x + 14.0, row.min.y + 11.0),
+                                    egui::pos2(row.min.x + 14.0, row.min.y + 10.0),
                                     egui::vec2(8.0, 8.0),
                                 ),
                                 2.0_f32, color,
                             );
-                            ui.painter().text(
-                                egui::pos2(row.min.x + 26.0, row.min.y + 11.0),
-                                egui::Align2::LEFT_CENTER,
-                                format!("{name} · {count}n"),
-                                FontId::proportional(11.0),
-                                if is_on { Color32::from_gray(220) } else { Color32::from_gray(150) },
-                            );
-                            // Context bar (Part 4b)
-                            if let Some((ctx_used, ctx_max)) = ctx_info {
-                                let pct = (ctx_used as f32 / ctx_max.max(1) as f32).clamp(0.0, 1.0);
-                                let bar_rect = egui::Rect::from_min_size(
-                                    egui::pos2(row.min.x + 26.0, row.min.y + 24.0),
-                                    egui::vec2(row.width() - 36.0, 4.0),
-                                );
-                                // Background
-                                ui.painter().rect_filled(bar_rect, 2.0_f32, Color32::from_gray(30));
-                                // Fill
-                                let fill_w = bar_rect.width() * pct;
-                                let fill_color = if pct >= 0.95 {
-                                    Color32::from_rgb(0xff, 0x33, 0x33)
-                                } else if pct >= 0.80 {
-                                    Color32::from_rgb(0xff, 0xaa, 0x00)
-                                } else {
-                                    Color32::from_rgb(0x40, 0xc0, 0x60)
-                                };
-                                let fill_rect = egui::Rect::from_min_size(
-                                    bar_rect.min,
-                                    egui::vec2(fill_w, 4.0),
-                                );
-                                ui.painter().rect_filled(fill_rect, 2.0_f32, fill_color);
-                                ui.painter().text(
-                                    egui::pos2(bar_rect.max.x + 4.0, row.min.y + 26.0),
-                                    egui::Align2::LEFT_CENTER,
-                                    format!("{:.0}%", pct * 100.0),
-                                    FontId::monospace(8.0),
-                                    Color32::from_gray(80),
-                                );
-                            }
                             if resp.clicked() {
                                 if is_on { app.active_claudes.remove(name); }
                                 else      { app.active_claudes.insert(name.clone()); }
@@ -245,30 +249,33 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                             format!("{}…", &last_summary[..22])
                         } else { last_summary.to_string() };
 
-                        let (row, resp) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 30.0), egui::Sense::click(),
-                        );
+                        let t = app.sidebar_t;
+                        let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
+                            ui.horizontal_top(|ui| {
+                                ui.add_space(26.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.add_space(3.0);
+                                    ui.add(Label::new(RichText::new(format!("{agent}  ·  {}", entries.len()))
+                                        .font(FontId::proportional(11.0))
+                                        .color(fade(Color32::from_rgb(0xff, 0xaa, 0xaa), t)))
+                                        .wrap_mode(TextWrapMode::Wrap));
+                                    ui.add(Label::new(RichText::new(&short)
+                                        .font(FontId::monospace(9.0))
+                                        .color(fade(Color32::from_gray(100), t)))
+                                        .wrap_mode(TextWrapMode::Wrap));
+                                    ui.add_space(3.0);
+                                });
+                            });
+                        });
+                        let row = inner.response.rect;
+                        let resp = ui.interact(row, ui.id().with(("sg", agent.as_str())), egui::Sense::click());
                         if resp.hovered() {
                             ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(5));
                         }
-                        // Red dot
                         ui.painter().circle_filled(
                             egui::pos2(row.min.x + 14.0, row.center().y),
                             4.0_f32, Color32::from_rgb(0xff, 0x33, 0x33),
-                        );
-                        ui.painter().text(
-                            egui::pos2(row.min.x + 26.0, row.center().y - 4.0),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{agent}  ·  {}", entries.len()),
-                            FontId::proportional(11.0),
-                            Color32::from_rgb(0xff, 0xaa, 0xaa),
-                        );
-                        ui.painter().text(
-                            egui::pos2(row.min.x + 26.0, row.center().y + 7.0),
-                            egui::Align2::LEFT_CENTER,
-                            &short,
-                            FontId::monospace(9.0),
-                            Color32::from_gray(100),
                         );
                         if resp.clicked() {
                             if let Some((gp, nid, _)) = entries.last() {
@@ -352,28 +359,32 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         let display_text = format!("{prefix}{}", rn.summary);
                         let ago = crate::time_ago(&rn.timestamp);
 
-                        let (row, resp) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 30.0), egui::Sense::click(),
-                        );
+                        let t = app.sidebar_t;
+                        let text_col = if is_sg { Color32::from_rgb(0xff, 0xaa, 0xaa) } else { Color32::from_gray(190) };
+                        let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
+                            ui.horizontal_top(|ui| {
+                                ui.add_space(10.0);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.add_space(3.0);
+                                    // Up to 3 lines via word wrap
+                                    ui.add(Label::new(RichText::new(&display_text)
+                                        .font(FontId::proportional(11.0))
+                                        .color(fade(text_col, t)))
+                                        .wrap_mode(TextWrapMode::Wrap));
+                                    ui.add(Label::new(RichText::new(format!("{} · {ago}", rn.agent))
+                                        .font(FontId::monospace(9.0))
+                                        .color(fade(Color32::from_gray(85), t)))
+                                        .wrap_mode(TextWrapMode::Wrap));
+                                    ui.add_space(3.0);
+                                });
+                            });
+                        });
+                        let row = inner.response.rect;
+                        let resp = ui.interact(row, ui.id().with(("rn", rn.node_id.as_str())), egui::Sense::click());
                         if resp.hovered() {
                             ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(5));
                         }
-                        // Clip painter to row so text never escapes sidebar bounds
-                        let clipped = ui.painter().with_clip_rect(row);
-                        clipped.text(
-                            egui::pos2(row.min.x + 10.0, row.center().y - 4.0),
-                            egui::Align2::LEFT_CENTER,
-                            &display_text,
-                            FontId::proportional(11.0),
-                            if is_sg { Color32::from_rgb(0xff, 0xaa, 0xaa) } else { Color32::from_gray(190) },
-                        );
-                        clipped.text(
-                            egui::pos2(row.min.x + 10.0, row.center().y + 7.0),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{} · {ago}", rn.agent),
-                            FontId::monospace(9.0),
-                            Color32::from_gray(85),
-                        );
                         if resp.clicked() {
                             jump = Some((rn.project_graph.clone(), rn.node_id.clone()));
                         }
@@ -396,7 +407,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
         ui.add(
             egui::TextEdit::singleline(&mut app.search_query)
                 .hint_text("Search…")
-                .desired_width(196.0)
+                .desired_width(236.0)
                 .font(FontId::proportional(11.0)),
         );
     });

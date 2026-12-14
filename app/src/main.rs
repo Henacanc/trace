@@ -150,6 +150,7 @@ pub struct SynapseApp {
     // Panel animations
     pub panel_t:      f32,
     pub filter_bar_t: f32,
+    pub sidebar_t:    f32,
     pub cursor_pos:   Option<egui::Pos2>,
     // Tooltip hover timing: node_id → Instant when hover started
     pub hover_since:  HashMap<String, Instant>,
@@ -214,6 +215,7 @@ impl SynapseApp {
             collapsed: HashSet::new(),
             panel_t:      0.0,
             filter_bar_t: 0.0,
+            sidebar_t:    0.0,
             cursor_pos:   None,
             hover_since:  HashMap::new(),
             zoom_to_node: None,
@@ -519,12 +521,16 @@ impl eframe::App for SynapseApp {
         let detail_target = if self.selected.is_some() { 1.0_f32 } else { 0.0_f32 };
         self.panel_t += (detail_target - self.panel_t) * LERP;
 
-        let near_top = self.cursor_pos.map(|p| p.y < 52.0).unwrap_or(false);
-        if near_top { self.filter_bar_t = (self.filter_bar_t + 0.08).min(1.0); }
-        else        { self.filter_bar_t = (self.filter_bar_t - 0.08).max(0.0); }
+        let near_top  = self.cursor_pos.map(|p| p.y < 52.0).unwrap_or(false);
+        let near_left = self.cursor_pos.map(|p| p.x < 280.0).unwrap_or(false);
+        if near_top  { self.filter_bar_t = (self.filter_bar_t + 0.08).min(1.0); }
+        else         { self.filter_bar_t = (self.filter_bar_t - 0.08).max(0.0); }
+        if near_left { self.sidebar_t    = (self.sidebar_t    + 0.08).min(1.0); }
+        else         { self.sidebar_t    = (self.sidebar_t    - 0.08).max(0.0); }
 
         if (self.panel_t - detail_target).abs() > 0.001
             || (self.filter_bar_t > 0.0 && self.filter_bar_t < 1.0)
+            || (self.sidebar_t    > 0.0 && self.sidebar_t    < 1.0)
         {
             ctx.request_repaint();
         }
@@ -572,31 +578,41 @@ impl eframe::App for SynapseApp {
         } else {
             // ── PROJECT VIEW ──────────────────────────────────────────────────
 
-            // Sidebar
+            // Sidebar — slides in from left based on cursor proximity
+            let sidebar_w = 4.0_f32 + 256.0 * self.sidebar_t;
+            let sidebar_fill = if self.sidebar_t < 0.05 { Color32::TRANSPARENT } else { BG_PANEL };
             egui::SidePanel::left("sidebar")
-                .exact_width(220.0)
+                .exact_width(sidebar_w)
                 .resizable(false)
                 .frame(egui::Frame::none()
-                    .fill(BG_PANEL)
+                    .fill(sidebar_fill)
                     .stroke(egui::Stroke::new(1.0_f32, BG_BORDER)))
                 .show(ctx, |ui| {
-                    // Breadcrumb back-to-home button
-                    let (bc_rect, bc_resp) = ui.allocate_exact_size(
-                        egui::vec2(220.0, 32.0), egui::Sense::click(),
-                    );
-                    if bc_resp.hovered() {
-                        ui.painter().rect_filled(bc_rect, 0.0_f32, Color32::from_white_alpha(8));
-                    }
-                    ui.painter().text(
-                        egui::pos2(bc_rect.min.x + 10.0, bc_rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        "← All Projects",
-                        egui::FontId::proportional(11.0),
-                        Color32::from_gray(130),
-                    );
-                    if bc_resp.clicked() { self.view = AppView::Home; }
+                    if self.sidebar_t < 0.05 {
+                        // Collapsed: show a slim white strip as a hover hint
+                        ui.painter().rect_filled(
+                            ui.max_rect(), 0.0_f32,
+                            Color32::from_white_alpha(20),
+                        );
+                    } else {
+                        // Breadcrumb back-to-home button
+                        let (bc_rect, bc_resp) = ui.allocate_exact_size(
+                            egui::vec2(260.0, 32.0), egui::Sense::click(),
+                        );
+                        if bc_resp.hovered() {
+                            ui.painter().rect_filled(bc_rect, 0.0_f32, Color32::from_white_alpha(8));
+                        }
+                        ui.painter().text(
+                            egui::pos2(bc_rect.min.x + 10.0, bc_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "← All Projects",
+                            egui::FontId::proportional(11.0),
+                            Color32::from_gray(130),
+                        );
+                        if bc_resp.clicked() { self.view = AppView::Home; }
 
-                    panel::sidebar(ui, self);
+                        panel::sidebar(ui, self);
+                    }
                 });
 
             // Filter bar
