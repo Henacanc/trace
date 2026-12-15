@@ -153,7 +153,9 @@ pub struct SynapseApp {
     pub sidebar_t:    f32,
     pub cursor_pos:   Option<egui::Pos2>,
     // Tooltip hover timing: node_id → Instant when hover started
-    pub hover_since:  HashMap<String, Instant>,
+    pub hover_since:   HashMap<String, Instant>,
+    // Per-node hover animation (0.0=idle, 1.0=fully hovered)
+    pub node_hover_t:  HashMap<String, f32>,
     // Double-click target for zoom-to-node
     pub zoom_to_node: Option<String>,
     // Multi-project
@@ -217,8 +219,9 @@ impl SynapseApp {
             filter_bar_t: 0.0,
             sidebar_t:    0.0,
             cursor_pos:   None,
-            hover_since:  HashMap::new(),
-            zoom_to_node: None,
+            hover_since:   HashMap::new(),
+            node_hover_t:  HashMap::new(),
+            zoom_to_node:  None,
             projects:         vec![],
             selected_project: 0,
             project_graphs:   HashMap::new(),

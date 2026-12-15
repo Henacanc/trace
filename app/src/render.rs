@@ -128,7 +128,7 @@ fn bezier_bundle(
             points: [src, f_cp1, f_cp2, tgt],
             closed: false,
             fill: Color32::TRANSPARENT,
-            stroke: PathStroke::new(0.55, Color32::from_white_alpha(f_a)),
+            stroke: PathStroke::new(0.55_f32, Color32::from_white_alpha(f_a)),
         }));
     }
 }
@@ -140,59 +140,89 @@ fn paint_node_shape(
     node: &graph::Node,
     sp: Pos2,
     r: f32,
-    base: Color32,
-    opacity: f32,
+    _base: Color32,
+    visible: bool,
+    hover_t: f32,  // 0.0 = idle, 1.0 = fully hovered
     is_sel: bool,
     collapsed: &std::collections::HashSet<String>,
     graph: &graph::Graph,
-    zoom: f32,
 ) {
     use graph::NodeType;
-    let border_alpha = if is_sel { 1.0_f32 } else { 0.60_f32 };
-    let border_w     = if is_sel { 2.0_f32  } else { 1.0_f32  };
-    let fill = base.gamma_multiply(opacity);
 
-    // Nodes render as small square markers with a colored fill dot.
-    // The edge lines are the visual hero — nodes stay subtle.
-    let sq = r * 0.9;
-    let sq_rect = egui::Rect::from_center_size(sp, Vec2::splat(sq * 2.0));
+    // All nodes are white circles. Size encodes type weight.
+    // Stroke is the main visible element — fill is very faint.
+    let dim = !visible;
 
-    match node.node_type {
-        NodeType::Plan => {
-            // Hollow square (plan = structured)
-            painter.rect_filled(sq_rect, 1.0_f32, fill.gamma_multiply(0.5));
-            painter.rect_stroke(sq_rect, 1.0_f32, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
-            if let Some(v) = node.plan_version {
+    // Slight scale-up on hover
+    let r = r * (1.0_f32 + hover_t * 0.08_f32);
+
+    // Stroke alpha by type
+    let (stroke_w, stroke_a, fill_a) = match node.node_type {
+        NodeType::Plan | NodeType::Decision              => (1.2_f32, 190u8, 14u8),
+        NodeType::Safeguard                              => (1.5_f32, 200u8, 20u8),
+        NodeType::Code | NodeType::Research | NodeType::Human => (1.0_f32, 160u8, 10u8),
+        NodeType::Handoff                                => (1.0_f32, 150u8, 10u8),
+        NodeType::Error                                  => (1.2_f32, 180u8, 20u8),
+        _                                                => (0.9_f32, 130u8, 8u8),
+    };
+
+    let (stroke_color, fill_color) = if node.node_type == NodeType::Safeguard
+        || node.node_type == NodeType::Error {
+        // Red accent for error/safeguard
+        let red = Color32::from_rgb(0xf8, 0x71, 0x71);
+        (red.gamma_multiply(if dim { 0.15 } else { 1.0 }),
+         Color32::from_rgba_premultiplied(0xf8, 0x44, 0x44, fill_a / 2))
+    } else {
+        let a = if dim { (stroke_a as f32 * 0.15) as u8 } else { stroke_a };
+        let fa = if dim { (fill_a as f32 * 0.15) as u8 } else { fill_a };
+        (Color32::from_white_alpha(a), Color32::from_white_alpha(fa))
+    };
+
+    // Outer glow rings (expand/fade with hover_t) — drawn BEFORE the node
+    if hover_t > 0.005 {
+        let t = hover_t;
+        let ring_color = Color32::from_white_alpha((t * 42.0) as u8);
+        painter.circle_stroke(sp, r + 3.0_f32 * t, Stroke::new(0.75_f32, ring_color));
+        let ring2 = Color32::from_white_alpha((t * 22.0) as u8);
+        painter.circle_stroke(sp, r + 7.0_f32 * t, Stroke::new(0.5_f32, ring2));
+        let ring3 = Color32::from_white_alpha((t * 11.0) as u8);
+        painter.circle_stroke(sp, r + 12.0_f32 * t, Stroke::new(0.4_f32, ring3));
+    }
+
+    // Node fill + stroke
+    painter.circle_filled(sp, r, fill_color);
+    painter.circle_stroke(sp, r, Stroke::new(stroke_w, stroke_color));
+
+    // Safeguard: tiny ⚠ inside
+    if node.node_type == NodeType::Safeguard {
+        painter.text(sp, egui::Align2::CENTER_CENTER, "⚠",
+            egui::FontId::proportional((r * 0.75).max(7.0)),
+            Color32::from_rgb(0xf8, 0x71, 0x71).gamma_multiply(if dim { 0.15 } else { 0.9 }));
+    }
+
+    // Plan version badge on hover
+    if node.node_type == NodeType::Plan {
+        if let Some(v) = node.plan_version {
+            if hover_t > 0.1 {
+                let a = (hover_t * 200.0) as u8;
                 painter.text(
-                    egui::pos2(sp.x + sq + 2.0, sp.y - sq),
+                    egui::pos2(sp.x + r + 3.0, sp.y - r),
                     egui::Align2::LEFT_CENTER,
                     format!("v{v}"),
                     egui::FontId::monospace(7.0),
-                    Color32::from_rgb(0x22, 0xd3, 0xee),
+                    Color32::from_rgb(0x22, 0xd3, 0xee).gamma_multiply(hover_t).linear_multiply(a as f32 / 255.0),
                 );
-            }
-        }
-        NodeType::Human => {
-            paint_diamond(painter, sp, r * 0.85, fill, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
-        }
-        NodeType::PlanChange => {
-            painter.circle_filled(sp, r * 0.7, fill);
-            painter.circle_stroke(sp, r * 0.7, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
-        }
-        _ => {
-            // Standard: small filled circle + subtle ring
-            painter.circle_filled(sp, r * 0.7, fill);
-            if is_sel {
-                // Selected: larger white ring
-                painter.circle_stroke(sp, r + 2.0,
-                    Stroke::new(1.5_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
-            } else {
-                painter.circle_stroke(sp, r * 0.7, Stroke::new(0.75_f32, base.gamma_multiply(border_alpha * 0.6)));
             }
         }
     }
 
-    // Collapse badge — shows type-colored dots for hidden children
+    // Selected: cyan ring
+    if is_sel {
+        painter.circle_stroke(sp, r + 3.5_f32,
+            Stroke::new(1.5_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
+    }
+
+    // Collapse badge — type-colored dots for hidden children
     if collapsed.contains(&node.id) {
         let children: Vec<&graph::Node> = node.connects.iter()
             .filter_map(|c| graph.nodes.get(c.as_str()))
@@ -200,12 +230,9 @@ fn paint_node_shape(
         if !children.is_empty() {
             let badge_pos = sp + Vec2::new(r + 2.0_f32, -(r + 2.0_f32));
             let badge_r = 8.0_f32;
-            // Background pill
-            painter.circle_filled(badge_pos, badge_r, Color32::from_rgb(0x1a, 0x1a, 0x2e));
+            painter.circle_filled(badge_pos, badge_r, Color32::from_rgb(0x0c, 0x0c, 0x10));
             painter.circle_stroke(badge_pos, badge_r,
-                egui::Stroke::new(1.0_f32, Color32::from_white_alpha(40)));
-
-            // Up to 5 type-colored dots inside the badge
+                Stroke::new(1.0_f32, Color32::from_white_alpha(35)));
             let dots: Vec<Color32> = children.iter().take(5)
                 .map(|n| graph::type_color(&n.node_type))
                 .collect();
@@ -217,8 +244,6 @@ fn paint_node_shape(
                 let dx = start_x + i as f32 * spacing + dot_r;
                 painter.circle_filled(egui::pos2(dx, badge_pos.y), dot_r, *color);
             }
-
-            // If more than 5, show overflow count at top-right
             if children.len() > 5 {
                 let overflow = children.len() - 5;
                 painter.text(
@@ -226,53 +251,13 @@ fn paint_node_shape(
                     egui::Align2::RIGHT_TOP,
                     &format!("+{overflow}"),
                     egui::FontId::monospace(6.0),
-                    Color32::from_white_alpha(160),
+                    Color32::from_white_alpha(140),
                 );
             }
         }
     }
-    let _ = zoom;
 }
 
-fn paint_hexagon(painter: &egui::Painter, center: Pos2, r: f32, fill: Color32, stroke: Stroke) {
-    use std::f32::consts::PI;
-    let pts: Vec<Pos2> = (0..6).map(|i| {
-        let a = PI / 6.0 + i as f32 * PI / 3.0;
-        egui::pos2(center.x + r * a.cos(), center.y + r * a.sin())
-    }).collect();
-    painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
-}
-
-fn paint_diamond(painter: &egui::Painter, center: Pos2, r: f32, fill: Color32, stroke: Stroke) {
-    let pts = vec![
-        egui::pos2(center.x,       center.y - r),
-        egui::pos2(center.x + r,   center.y    ),
-        egui::pos2(center.x,       center.y + r),
-        egui::pos2(center.x - r,   center.y    ),
-    ];
-    painter.add(egui::Shape::convex_polygon(pts, fill, stroke));
-}
-
-fn paint_shield(painter: &egui::Painter, center: Pos2, r: f32, is_sel: bool) {
-    let red = Color32::from_rgb(0xff, 0x33, 0x33);
-    // Shield: pentagon-like top + pointed bottom
-    let pts = vec![
-        egui::pos2(center.x - r,       center.y - r * 0.6),
-        egui::pos2(center.x,           center.y - r),
-        egui::pos2(center.x + r,       center.y - r * 0.6),
-        egui::pos2(center.x + r,       center.y + r * 0.1),
-        egui::pos2(center.x,           center.y + r),
-        egui::pos2(center.x - r,       center.y + r * 0.1),
-    ];
-    let border_w = if is_sel { 2.5_f32 } else { 1.5_f32 };
-    painter.add(egui::Shape::convex_polygon(
-        pts, red.gamma_multiply(0.9),
-        Stroke::new(border_w, Color32::from_rgb(0xff, 0x66, 0x66)),
-    ));
-    // ⚠ glyph inside
-    painter.text(center, egui::Align2::CENTER_CENTER, "⚠",
-        egui::FontId::proportional(r * 0.85), Color32::WHITE);
-}
 
 // ── Main canvas ────────────────────────────────────────────────────────────
 
@@ -460,7 +445,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
                             if !ep_node.id.starts_with("root_") {
                                 let r = graph::node_radius(ep_id, graph, bl) * zoom;
                                 // Cyan glow ring on hover
-                                painter.circle_stroke(ep_sp, r + 3.0,
+                                painter.circle_stroke(ep_sp, r + 3.0_f32,
                                     Stroke::new(1.0_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
                             }
                         }
@@ -470,56 +455,89 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         }
     }
 
-    // Nodes — regular pass (excludes safeguards which are drawn last)
+    // Per-node hover animation update (smooth lerp, drives glow + labels)
+    {
+        let visible_ids: Vec<String> = pos_map.keys().map(|s| s.to_string()).collect();
+        let mut any_mid = false;
+        for id in visible_ids {
+            let is_hov = hover == Some(id.as_str());
+            let prev   = app.node_hover_t.get(&id).copied().unwrap_or(0.0_f32);
+            let speed  = if is_hov { 0.15_f32 } else { 0.08_f32 };
+            let target = if is_hov { 1.0_f32  } else { 0.0_f32  };
+            let next   = (prev + (target - prev) * speed).clamp(0.0_f32, 1.0_f32);
+            if next > 0.001 { app.node_hover_t.insert(id, next); }
+            else            { app.node_hover_t.remove(&id); }
+            if (next - target).abs() > 0.005 { any_mid = true; }
+        }
+        if any_mid { ui.ctx().request_repaint(); }
+    }
+
+    // Nodes — regular pass (safeguards last for z-order)
     for sim_node in &app.sim.nodes {
         if hidden.contains(sim_node.id.as_str()) { continue; }
         let Some(node) = graph.nodes.get(&sim_node.id) else { continue };
-        if graph::is_safeguard(node) { continue; } // drawn in safeguard pass
+        if graph::is_safeguard(node) { continue; }
         let Some(&sp) = pos_map.get(sim_node.id.as_str()) else { continue };
 
-        let is_root = sim_node.id.starts_with("root_");
-        let is_sel  = sel == Some(sim_node.id.as_str());
-        let base    = graph::node_color(node, claudes);
+        let is_root   = sim_node.id.starts_with("root_");
+        let is_sel    = sel == Some(sim_node.id.as_str());
+        let hover_t   = app.node_hover_t.get(sim_node.id.as_str()).copied().unwrap_or(0.0_f32);
 
         if is_root {
-            let r = 20.0_f32 * zoom;
-            let sq = egui::Rect::from_center_size(sp, Vec2::splat(r * 2.0));
-            painter.rect_filled(sq, 6.0_f32 * zoom, base);
-            let ring_a = if is_sel { 230u8 } else { 102u8 };
-            painter.rect_stroke(sq, 6.0_f32 * zoom,
-                Stroke::new(2.0_f32, Color32::from_white_alpha(ring_a)));
-            // Label is drawn in the deferred agent-label pass below (overlap-safe)
+            // Agent soma: large white circle with nucleus dot
+            let r = 14.0_f32 * zoom * (1.0_f32 + hover_t * 0.08_f32);
+            // Hover glow rings
+            if hover_t > 0.005 {
+                let t = hover_t;
+                painter.circle_stroke(sp, r + 4.0_f32 * t,
+                    Stroke::new(0.75_f32, Color32::from_white_alpha((t * 40.0) as u8)));
+                painter.circle_stroke(sp, r + 9.0_f32 * t,
+                    Stroke::new(0.5_f32,  Color32::from_white_alpha((t * 20.0) as u8)));
+            }
+            // Fill + main ring
+            painter.circle_filled(sp, r, Color32::from_white_alpha(10));
+            painter.circle_stroke(sp, r,
+                Stroke::new(1.5_f32, Color32::from_white_alpha(if is_sel { 240 } else { 200 })));
+            // Nucleus dot
+            painter.circle_filled(sp, r * 0.28_f32, Color32::from_white_alpha(55));
+            // Selected cyan ring
+            if is_sel {
+                painter.circle_stroke(sp, r + 4.0_f32,
+                    Stroke::new(1.5_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
+            }
         } else {
             let r       = graph::node_radius(&sim_node.id, graph, bl) * zoom;
             let visible = is_vis(node);
-            let opacity = if visible { graph::node_opacity(node) } else { 0.05 };
-            paint_node_shape(&painter, node, sp, r, base, opacity, is_sel, collapsed, graph, zoom);
+            let base    = graph::node_color(node, claudes);
+            paint_node_shape(&painter, node, sp, r, base, visible, hover_t, is_sel, collapsed, graph);
         }
     }
 
-    // Safeguard pass — always on top (z-order last)
+    // Safeguard pass — always on top (z-order)
     for sim_node in &app.sim.nodes {
         if hidden.contains(sim_node.id.as_str()) { continue; }
         let Some(node) = graph.nodes.get(&sim_node.id) else { continue };
         if !graph::is_safeguard(node) { continue; }
         let Some(&sp) = pos_map.get(sim_node.id.as_str()) else { continue };
-        let is_sel = sel == Some(sim_node.id.as_str());
-        let r = graph::node_radius(&sim_node.id, graph, bl) * zoom;
-        paint_shield(&painter, sp, r, is_sel);
+        let is_sel  = sel == Some(sim_node.id.as_str());
+        let hover_t = app.node_hover_t.get(sim_node.id.as_str()).copied().unwrap_or(0.0_f32);
+        let r       = graph::node_radius(&sim_node.id, graph, bl) * zoom;
+        let visible = is_vis(node);
+        let base    = graph::node_color(node, claudes);
+        paint_node_shape(&painter, node, sp, r, base, visible, hover_t, is_sel, collapsed, graph);
     }
 
-    // Agent label pass — cyan chip labels, deferred for overlap correction
+    // Agent label pass — cyan chip labels, fade in on hover only
     {
-        let mut labels: Vec<(Pos2, Color32, String)> = vec![];
+        let mut labels: Vec<(Pos2, f32, String)> = vec![]; // pos, hover_t, name
         for sim_node in &app.sim.nodes {
             if !sim_node.id.starts_with("root_") { continue; }
             let Some(&sp) = pos_map.get(sim_node.id.as_str()) else { continue };
-            let r = 20.0_f32 * zoom;
+            let t = app.node_hover_t.get(sim_node.id.as_str()).copied().unwrap_or(0.0_f32);
+            if t < 0.01 { continue; } // skip fully idle agents
+            let r = 14.0_f32 * zoom;
             let name = sim_node.id.trim_start_matches("root_").to_string();
-            let color = graph.nodes.get(&sim_node.id)
-                .map(|n| graph::node_color(n, claudes))
-                .unwrap_or(Color32::from_gray(100));
-            labels.push((egui::pos2(sp.x, sp.y + r + 8.0), color, name));
+            labels.push((egui::pos2(sp.x, sp.y + r + 8.0), t, name));
         }
         labels.sort_by(|a, b| a.2.cmp(&b.2));
         let min_gap = 20.0_f32;
@@ -531,26 +549,24 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
                 }
             }
         }
-        // Cyan chip: filled rect + name text
-        let chip_bg = Color32::from_rgb(0x06, 0x2b, 0x33); // very dark cyan tint
-        let chip_border = Color32::from_rgb(0x22, 0xd3, 0xee); // cyan-400
-        let chip_text   = Color32::from_rgb(0x22, 0xd3, 0xee);
-        for (pos, _color, name) in &labels {
+        for (pos, t, name) in &labels {
+            // Chip rises 4px into place as it fades in
+            let slide_y = (1.0_f32 - t) * 4.0;
+            let draw_pos = *pos + egui::vec2(0.0, -slide_y);
             let chip_w = name.len() as f32 * 6.5 + 14.0;
             let chip_h = 16.0_f32;
             let chip_rect = egui::Rect::from_center_size(
-                *pos + egui::vec2(0.0, chip_h / 2.0),
+                draw_pos + egui::vec2(0.0, chip_h / 2.0),
                 egui::vec2(chip_w, chip_h),
             );
-            painter.rect_filled(chip_rect, 2.0_f32, chip_bg);
-            painter.rect_stroke(chip_rect, 2.0_f32, Stroke::new(0.75, chip_border));
-            painter.text(
-                chip_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                name.as_str(),
-                egui::FontId::proportional(9.5),
-                chip_text,
-            );
+            let alpha = *t;
+            let chip_bg = Color32::from_rgba_premultiplied(6, 43, 51, (alpha * 230.0) as u8);
+            let chip_border = Color32::from_rgba_premultiplied(0x22, 0xd3, 0xee, (alpha * 200.0) as u8);
+            let chip_text   = Color32::from_rgba_premultiplied(0x22, 0xd3, 0xee, (alpha * 240.0) as u8);
+            painter.rect_filled(chip_rect, 3.0_f32, chip_bg);
+            painter.rect_stroke(chip_rect, 3.0_f32, Stroke::new(0.75_f32, chip_border));
+            painter.text(chip_rect.center(), egui::Align2::CENTER_CENTER,
+                name.as_str(), egui::FontId::proportional(9.5), chip_text);
         }
     }
 
@@ -575,7 +591,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
                     );
                     painter.rect_filled(chip_rect, 3.0_f32, Color32::from_rgb(0x06, 0x2b, 0x33));
                     painter.rect_stroke(chip_rect, 3.0_f32,
-                        Stroke::new(1.0, Color32::from_rgb(0x22, 0xd3, 0xee)));
+                        Stroke::new(1.0_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
                     painter.text(chip_rect.center(), egui::Align2::CENTER_CENTER,
                         &label, egui::FontId::proportional(9.5),
                         Color32::from_rgb(0x22, 0xd3, 0xee));
@@ -584,42 +600,65 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         }
     }
 
-    // Hover tooltip — 400ms delay
+    // Hover tooltip — 500ms delay, rich card style
     {
         use std::time::Instant;
         let now = Instant::now();
         if let Some(hid) = hover {
             if !pointer_in_mm {
-                // Update hover_since: start timer if first frame on this node
-                let since = app.hover_since.entry(hid.to_string())
-                    .or_insert_with(|| now);
-                if since.elapsed().as_millis() >= 400 {
+                let since = app.hover_since.entry(hid.to_string()).or_insert_with(|| now);
+                if since.elapsed().as_millis() >= 500 {
                     if let Some(node) = graph.nodes.get(hid) {
-                        let type_name = format!("[{:?}]", node.node_type).to_lowercase();
-                        let type_name = type_name.trim_matches(|c: char| !c.is_alphabetic() && c != '_').to_string();
-                        let label = format!("{type_name}  {}", node.summary);
                         let tip_id = egui::Id::new("node_tip");
                         egui::show_tooltip_at_pointer(
                             ui.ctx(),
                             egui::LayerId::new(egui::Order::Tooltip, tip_id),
                             tip_id,
                             |ui: &mut egui::Ui| {
-                                ui.set_max_width(240.0);
-                                ui.add(egui::Label::new(
-                                    egui::RichText::new(&label)
+                                ui.set_max_width(260.0);
+                                ui.set_min_width(140.0);
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                // Type badge row
+                                let type_str = format!("{:?}", node.node_type).to_lowercase();
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(&type_str)
+                                        .size(10.0)
                                         .monospace()
-                                        .size(11.0)
-                                        .color(Color32::from_rgb(0xcc, 0xcc, 0xcc)),
-                                ).wrap_mode(egui::TextWrapMode::Wrap));
+                                        .color(Color32::from_rgb(0x22, 0xd3, 0xee)));
+                                    if !hid.starts_with("root_") {
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.label(egui::RichText::new(&node.id)
+                                                    .size(9.0)
+                                                    .monospace()
+                                                    .color(Color32::from_gray(85)));
+                                            }
+                                        );
+                                    }
+                                });
+                                // Summary
+                                if !node.summary.is_empty() {
+                                    ui.add(egui::Label::new(
+                                        egui::RichText::new(&node.summary)
+                                            .size(11.5)
+                                            .color(Color32::from_gray(210)),
+                                    ).wrap_mode(egui::TextWrapMode::Wrap));
+                                }
+                                // Agent / created_by
+                                if !node.created_by.is_empty() && node.created_by != "unknown" {
+                                    ui.label(egui::RichText::new(format!("by {}", node.created_by))
+                                        .size(9.5)
+                                        .color(Color32::from_gray(100)));
+                                }
                             },
                         );
                     }
                 } else {
-                    ui.ctx().request_repaint(); // keep checking until delay passes
+                    ui.ctx().request_repaint();
                 }
             }
         } else {
-            // Clear hover_since when not hovering
             app.hover_since.retain(|_, _| false);
         }
     }
