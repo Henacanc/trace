@@ -281,8 +281,9 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                     by_agent_sorted.sort_by_key(|(k, _)| k.as_str());
                     for (agent, entries) in by_agent_sorted {
                         let last_summary = entries.last().map(|(_, _, s)| s.as_str()).unwrap_or("");
-                        let short = if last_summary.len() > 24 {
-                            format!("{}…", &last_summary[..22])
+                        let short = if last_summary.chars().count() > 24 {
+                            let cut: String = last_summary.chars().take(22).collect();
+                            format!("{cut}…")
                         } else { last_summary.to_string() };
 
                         let sg_max_x = ui.available_rect_before_wrap().max.x;
@@ -493,7 +494,10 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
 
         let mut jump: Option<(String, String)> = None;
         for (_sc, gp, nid, summary) in &results {
-            let short = if summary.len() > 26 { format!("{}…", &summary[..24]) } else { summary.clone() };
+            let short = if summary.chars().count() > 26 {
+                let cut: String = summary.chars().take(24).collect();
+                format!("{cut}…")
+            } else { summary.clone() };
             let (row, resp) = ui.allocate_exact_size(
                 egui::vec2(ui.available_width(), 22.0),
                 egui::Sense::click(),

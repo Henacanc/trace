@@ -569,8 +569,13 @@ pub fn paint_home(
                         let ts  = node.node_type.to_string();
                         let tc  = graph::type_color(&node.node_type).gamma_multiply(1.6);
                         crate::icons::icon_node_type(p, egui::pos2(panel_x + pad + 8.0, y + 10.0), 11.0, tc, &ts);
-                        let short = if node.summary.len() > 50 { format!("{}…", &node.summary[..48]) }
-                                    else { node.summary.clone() };
+                        let short = {
+                            let s = &node.summary;
+                            if s.chars().count() > 50 {
+                                let cut: String = s.chars().take(48).collect();
+                                format!("{cut}…")
+                            } else { s.clone() }
+                        };
                         p.text(egui::pos2(panel_x + pad + 24.0, y + 4.0), egui::Align2::LEFT_TOP, &short, FontId::proportional(11.5), T1);
                         p.text(egui::pos2(panel_x + pad + 24.0, y + 18.0), egui::Align2::LEFT_TOP,
                             format!("{}  ·  {}", node.created_by, crate::time_ago(&node.timestamp)),
