@@ -596,8 +596,8 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
             if let Some(node) = graph.nodes.get(sel_id) {
                 if !sel_id.starts_with("root_") {
                     let type_name = format!("{:?}", node.node_type).to_lowercase();
-                    let summary_short = if node.summary.len() > 28 {
-                        format!("{}…", &node.summary[..26])
+                    let summary_short = if node.summary.chars().count() > 28 {
+                        format!("{}…", node.summary.chars().take(26).collect::<String>())
                     } else {
                         node.summary.clone()
                     };

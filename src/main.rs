@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
@@ -97,8 +97,14 @@ fn scan_subprojects(dir: &str) {
             if graph_path.exists() {
                 let sub_name = sub_path.file_name()
                     .and_then(|n| n.to_str()).unwrap_or("project").to_string();
-                let graph_str = graph_path.to_string_lossy().to_string();
-                let sub_str   = sub_path.to_string_lossy().to_string();
+                let graph_str = match graph_path.to_str() {
+                    Some(s) => s.to_string(),
+                    None => { continue; }
+                };
+                let sub_str = match sub_path.to_str() {
+                    Some(s) => s.to_string(),
+                    None => { continue; }
+                };
                 register_project_with_parent(
                     &sub_name, &sub_str, &graph_str,
                     Some(parent_path.to_string()),
@@ -372,12 +378,14 @@ fn load_graph(path: &Path) -> Result<Graph> {
 }
 
 fn save_graph(graph: &Graph, path: &Path) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    if tmp.exists() {
-        eprintln!("Warning: graph.tmp already exists — another write may be in flight");
-    }
     let content = serde_json::to_string_pretty(graph)?;
-    fs::write(&tmp, content)
+    let pid = std::process::id();
+    let tmp = path.with_file_name(format!(".graph.{}.tmp", pid));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(content.as_bytes()))
         .with_context(|| format!("Failed to write {}", tmp.display()))?;
     fs::rename(&tmp, path)
         .with_context(|| format!("Failed to rename {} → {}", tmp.display(), path.display()))
@@ -597,19 +605,25 @@ fn recency_score(timestamp: &str) -> u64 {
 }
 
 // 0–10 points: total degree (in + out edges), capped at 10
-fn degree_score(node_id: &str, graph: &Graph) -> u64 {
-    let out = graph.nodes[node_id].connects.len() as u64;
-    let inn = graph.nodes.values()
-        .filter(|n| n.connects.iter().any(|c| c == node_id))
-        .count() as u64;
-    (out + inn).min(10)
+fn degree_score(out: usize, in_degree: usize) -> u64 {
+    (out as u64 + in_degree as u64).min(10)
+}
+
+fn precompute_in_degree(graph: &Graph) -> HashMap<String, usize> {
+    let mut map: HashMap<String, usize> = HashMap::new();
+    for node in graph.nodes.values() {
+        for c in &node.connects {
+            *map.entry(c.clone()).or_insert(0) += 1;
+        }
+    }
+    map
 }
 
 // Composite: keyword hits × 100 + recency × 10 + degree
-fn score_for_task(node: &Node, tokens: &[&str], graph: &Graph) -> u64 {
+fn score_for_task(node: &Node, tokens: &[&str], in_degree: &HashMap<String, usize>) -> u64 {
     score_node(node, tokens) as u64 * 100
         + recency_score(&node.timestamp) * 10
-        + degree_score(&node.id, graph)
+        + degree_score(node.connects.len(), *in_degree.get(&node.id).unwrap_or(&0))
 }
 
 fn cmd_request(query: &str, top_n: usize, full: bool, path: &Path) -> Result<()> {
@@ -816,9 +830,10 @@ fn cmd_score(task: &str, top_n: usize, path: &Path) -> Result<()> {
     }
     let lowered = task.to_lowercase();
     let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let in_degree = precompute_in_degree(&graph);
 
     let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
-        .map(|n| (score_for_task(n, &tokens, &graph), n))
+        .map(|n| (score_for_task(n, &tokens, &in_degree), n))
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
     scored.truncate(top_n);
@@ -841,9 +856,10 @@ fn cmd_context(task: &str, path: &Path) -> Result<()> {
     // Warm layer: top 5 by task score, excluding hot nodes
     let lowered = task.to_lowercase();
     let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let in_degree = precompute_in_degree(&graph);
     let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
         .filter(|n| !hot_ids.contains(n.id.as_str()))
-        .map(|n| (score_for_task(n, &tokens, &graph), n))
+        .map(|n| (score_for_task(n, &tokens, &in_degree), n))
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
     let warm: Vec<&Node> = scored.into_iter().take(5).map(|(_, n)| n).collect();
@@ -944,8 +960,9 @@ fn route_push(request: &mut tiny_http::Request, path: &Path) -> Result<String> {
         tags: Vec<String>,
     }
 
+    const MAX_BODY: u64 = 1 << 20; // 1 MiB
     let mut body = String::new();
-    request.as_reader().read_to_string(&mut body)?;
+    request.as_reader().take(MAX_BODY).read_to_string(&mut body)?;
     let req: PushReq = serde_json::from_str(&body).context("Invalid JSON body")?;
 
     let created_by = if req.by.is_empty() {
@@ -993,9 +1010,10 @@ fn route_context(url: &str, path: &Path) -> Result<String> {
 
     let lowered = task.to_lowercase();
     let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let in_degree = precompute_in_degree(&graph);
     let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
         .filter(|n| !hot_ids.contains(n.id.as_str()))
-        .map(|n| (score_for_task(n, &tokens, &graph), n))
+        .map(|n| (score_for_task(n, &tokens, &in_degree), n))
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
     let warm: Vec<&Node> = scored.into_iter().take(5).map(|(_, n)| n).collect();
@@ -1041,9 +1059,10 @@ fn route_search(url: &str, path: &Path) -> Result<String> {
     let graph = load_graph(path)?;
     let lowered = query.to_lowercase();
     let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let in_degree = precompute_in_degree(&graph);
 
     let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
-        .map(|n| (score_for_task(n, &tokens, &graph), n))
+        .map(|n| (score_for_task(n, &tokens, &in_degree), n))
         .filter(|(s, _)| *s > 0 || tokens.is_empty())
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
@@ -1065,8 +1084,9 @@ fn route_handoff(request: &mut tiny_http::Request, path: &Path) -> Result<String
         summary: String,
     }
 
+    const MAX_BODY: u64 = 1 << 20; // 1 MiB
     let mut body = String::new();
-    request.as_reader().read_to_string(&mut body)?;
+    request.as_reader().take(MAX_BODY).read_to_string(&mut body)?;
     let req: HandoffReq = serde_json::from_str(&body).context("Invalid JSON body")?;
 
     let mut graph = load_graph(path)?;
@@ -1082,7 +1102,7 @@ fn route_handoff(request: &mut tiny_http::Request, path: &Path) -> Result<String
     }
     transferred.sort();
 
-    if !graph.meta.claudes.contains(&req.to) {
+    if !graph.meta.claudes.contains(&req.to) && graph.meta.claudes.len() < 100 {
         graph.meta.claudes.push(req.to.clone());
     }
     graph.meta.node_counter += 1;
@@ -1220,7 +1240,9 @@ fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
             _ => (404, r#"{"error":"Not Found"}"#.to_string()),
         };
 
-        let _ = request.respond(http_response(status, body));
+        if let Err(e) = request.respond(http_response(status, body)) {
+            eprintln!("respond failed: {e}");
+        }
     }
 
     Ok(())

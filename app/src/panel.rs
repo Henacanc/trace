@@ -779,7 +779,8 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                     ).frame(false)).on_hover_text("Copy ID").clicked() {
                         ui.output_mut(|o| o.copied_text = node_id.clone());
                     }
-                    ui.label(RichText::new(&node_id[..node_id.len().min(8)])
+                    let short_id: String = node_id.chars().take(8).collect();
+                    ui.label(RichText::new(&short_id)
                         .monospace().size(9.5).color(Color32::from_white_alpha(55)));
                 });
             });
@@ -1068,7 +1069,7 @@ fn kv(ui: &mut Ui, key: &str, val: &str) {
 }
 
 fn link_row_clickable(ui: &mut Ui, id: &str, graph: &graph::Graph) -> Option<String> {
-    let short_id = &id[..id.len().min(8)];
+    let short_id: String = id.chars().take(8).collect();
     if let Some(n) = graph.nodes.get(id) {
         let resp = ui.horizontal(|ui| {
             // White dot, no type colors

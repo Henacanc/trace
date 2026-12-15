@@ -2,10 +2,17 @@
 members = [".", "app"]
 resolver = "2"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 [package]
 name = "synapse"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.74.0"
+
+[lints]
+workspace = true
 
 [[bin]]
 name = "synapse"
