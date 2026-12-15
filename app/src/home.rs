@@ -72,6 +72,8 @@ pub struct HomeState {
     pub hover_t:      HashMap<String, f32>,
     pub search_query: String,
     pub menu_proj:    Option<(String, egui::Pos2)>, // (graph path, screen pos) for the open context menu
+    pub menu_open_t:  f32,    // 0 → 1 open animation
+    pub menu_skip_close: bool, // true on the frame the menu first opens (prevents same-frame close)
 }
 
 impl Default for HomeState {
@@ -81,6 +83,8 @@ impl Default for HomeState {
             hover_t:      HashMap::new(),
             search_query: String::new(),
             menu_proj:    None,
+            menu_open_t:  0.0,
+            menu_skip_close: false,
         }
     }
 }
@@ -186,6 +190,8 @@ pub fn paint_home(
                 if resp.clicked() {
                     let click_pos = ui.ctx().input(|i| i.pointer.interact_pos().unwrap_or(card_rect.center()));
                     state.menu_proj = Some((proj.graph.clone(), click_pos));
+                    state.menu_open_t = 0.0;
+                    state.menu_skip_close = true; // skip close check this frame
                 }
             }
 
@@ -195,18 +201,39 @@ pub fn paint_home(
             ui.allocate_space(Vec2::new(available.width(), (content_h - already_used).max(0.0)));
         });
 
-    // ── Context menu (floating) ───────────────────────────────────────────────
+    // ── Context menu (floating, animated) ────────────────────────────────────
     if let Some((menu_graph, menu_pos)) = state.menu_proj.clone() {
-        let menu_w = 164.0_f32;
-        let item_h = 32.0_f32;
-        let n_items = 3usize; // Enter, Settings (noop), Delete
-        let menu_h  = n_items as f32 * item_h + 8.0;
-        let raw_pos = egui::pos2(menu_pos.x, menu_pos.y);
+        let menu_w = 172.0_f32;
+        let item_h = 34.0_f32;
+        let menu_h  = item_h * 3.0 + 10.0;
+
+        // Advance animation — ease-out cubic (snappy open, smooth settle)
+        state.menu_open_t = (state.menu_open_t + (1.0 - state.menu_open_t) * 0.26).min(1.0);
+        let t = state.menu_open_t;
+        if t < 0.999 { ui.ctx().request_repaint(); }
+
+        // ease-out cubic: fast start, smooth settle
+        let et = 1.0 - (1.0 - t).powi(3);
+
         // Keep menu on screen
         let vp = ui.ctx().screen_rect();
-        let mx = (raw_pos.x).min(vp.max.x - menu_w - 4.0);
-        let my = (raw_pos.y).min(vp.max.y - menu_h - 4.0);
-        let menu_rect = egui::Rect::from_min_size(egui::pos2(mx, my), egui::vec2(menu_w, menu_h));
+        let mx = menu_pos.x.min(vp.max.x - menu_w - 6.0);
+        let my = menu_pos.y.min(vp.max.y - menu_h - 6.0);
+
+        // Animated visual rect: starts small (shrink + Y shift up), grows to full
+        let shrink   = (1.0 - et) * 10.0;
+        let y_offset = (1.0 - et) * -8.0;
+        let _full_rect    = egui::Rect::from_min_size(egui::pos2(mx, my), egui::vec2(menu_w, menu_h));
+        let visual_rect  = egui::Rect::from_min_size(
+            egui::pos2(mx + shrink * 0.5, my + shrink * 0.5 + y_offset),
+            egui::vec2((menu_w - shrink).max(4.0), (menu_h - shrink).max(4.0)),
+        );
+
+        // Alpha scales with easing
+        let alpha = |base: u8| -> u8 { ((base as f32) * et.sqrt()) as u8 };
+        let col = |r: u8, g: u8, b: u8, a: u8| -> Color32 {
+            Color32::from_rgba_unmultiplied(r, g, b, alpha(a))
+        };
 
         let menu_resp = egui::Area::new(egui::Id::new("proj_ctx_menu"))
             .order(egui::Order::Foreground)
@@ -214,66 +241,111 @@ pub fn paint_home(
             .show(ui.ctx(), |ui| {
                 ui.set_min_size(egui::vec2(menu_w, menu_h));
 
-                // Allocate all interactive rects first (mutable borrow of ui)
-                let item_y0 = my + 4.0;
-                let enter_rect    = egui::Rect::from_min_size(egui::pos2(mx, item_y0),              egui::vec2(menu_w, item_h));
-                let settings_rect = egui::Rect::from_min_size(egui::pos2(mx, item_y0 + item_h),     egui::vec2(menu_w, item_h));
-                let del_rect      = egui::Rect::from_min_size(egui::pos2(mx, item_y0 + item_h * 2.0), egui::vec2(menu_w, item_h));
+                // Allocate interaction rects at full size (always interactive)
+                let iy = my + 5.0;
+                let enter_rect    = egui::Rect::from_min_size(egui::pos2(mx, iy),              egui::vec2(menu_w, item_h));
+                let settings_rect = egui::Rect::from_min_size(egui::pos2(mx, iy + item_h),     egui::vec2(menu_w, item_h));
+                let del_rect      = egui::Rect::from_min_size(egui::pos2(mx, iy + item_h*2.0), egui::vec2(menu_w, item_h));
 
-                let enter_resp    = ui.allocate_rect(enter_rect,    egui::Sense::click());
-                let settings_resp = ui.allocate_rect(settings_rect, egui::Sense::click());
-                let del_resp      = ui.allocate_rect(del_rect,      egui::Sense::click());
+                // Disable interaction while animating in (< 60% open)
+                let sense = if et > 0.6 { egui::Sense::click() } else { egui::Sense::hover() };
+                let enter_resp    = ui.allocate_rect(enter_rect,    sense);
+                let settings_resp = ui.allocate_rect(settings_rect, sense);
+                let del_resp      = ui.allocate_rect(del_rect,      sense);
 
-                // Now paint (immutable borrow via painter)
+                // Paint — use visual_rect for background chrome, full rects for items
                 let p = ui.painter();
-                p.rect_filled(menu_rect.translate(egui::vec2(2.0, 3.0)), 7.0_f32, Color32::from_black_alpha(60));
-                p.rect_filled(menu_rect, 7.0_f32, Color32::from_rgb(0x1c, 0x1c, 0x21));
-                p.rect_stroke(menu_rect, 7.0_f32, Stroke::new(1.0_f32, Color32::from_white_alpha(18)));
 
-                // Enter
-                if enter_resp.hovered() { p.rect_filled(enter_rect.shrink(2.0), 5.0_f32, Color32::from_white_alpha(10)); }
-                crate::icons::icon_enter(p, egui::pos2(mx + 18.0, item_y0 + item_h / 2.0), 12.0, Color32::from_rgb(0xc4, 0xc4, 0xcf));
-                p.text(egui::pos2(mx + 32.0, item_y0 + item_h / 2.0), egui::Align2::LEFT_CENTER, "Enter", FontId::proportional(12.0), Color32::from_rgb(0xf4, 0xf4, 0xf5));
+                // Drop shadow (scales with animation)
+                let shadow_alpha = (50.0 * et) as u8;
+                p.rect_filled(
+                    visual_rect.translate(egui::vec2(0.0, 4.0)),
+                    8.0_f32, Color32::from_black_alpha(shadow_alpha),
+                );
 
-                // Settings
-                if settings_resp.hovered() { p.rect_filled(settings_rect.shrink(2.0), 5.0_f32, Color32::from_white_alpha(10)); }
-                crate::icons::icon_settings(p, egui::pos2(mx + 18.0, item_y0 + item_h * 1.5), 12.0, Color32::from_rgb(0x60, 0x60, 0x70));
-                p.text(egui::pos2(mx + 32.0, item_y0 + item_h * 1.5), egui::Align2::LEFT_CENTER, "Settings", FontId::proportional(12.0), Color32::from_rgb(0x70, 0x70, 0x80));
+                // Panel background + border
+                p.rect_filled(visual_rect, 8.0_f32, col(0x18, 0x18, 0x1e, 255));
+                p.rect_stroke(visual_rect, 8.0_f32,
+                    Stroke::new(1.0_f32, col(0xff, 0xff, 0xff, 22)));
 
-                // Divider
-                p.line_segment([egui::pos2(mx + 8.0, item_y0 + item_h * 2.0 - 1.0), egui::pos2(mx + menu_w - 8.0, item_y0 + item_h * 2.0 - 1.0)],
-                    Stroke::new(1.0_f32, Color32::from_white_alpha(10)));
+                // ── Enter
+                if enter_resp.hovered() && et > 0.9 {
+                    p.rect_filled(enter_rect.shrink(3.0), 6.0_f32,
+                        Color32::from_rgba_unmultiplied(0x63, 0x66, 0xf1, 28));
+                }
+                let enter_icon_col = col(0xc4, 0xc4, 0xcf, 255);
+                let enter_text_col = col(0xf4, 0xf4, 0xf5, 255);
+                crate::icons::icon_enter(p, egui::pos2(mx + 20.0, iy + item_h / 2.0), 13.0, enter_icon_col);
+                p.text(egui::pos2(mx + 36.0, iy + item_h / 2.0),
+                    egui::Align2::LEFT_CENTER, "Enter",
+                    FontId::proportional(12.5), enter_text_col);
+                if enter_resp.hovered() && et > 0.9 {
+                    p.text(egui::pos2(mx + menu_w - 12.0, iy + item_h / 2.0),
+                        egui::Align2::RIGHT_CENTER, "↵",
+                        FontId::proportional(11.0), col(0x52, 0x52, 0x62, 255));
+                }
 
-                // Delete
-                if del_resp.hovered() { p.rect_filled(del_rect.shrink(2.0), 5.0_f32, Color32::from_rgb(0x3a, 0x1a, 0x1a)); }
-                crate::icons::icon_trash(p, egui::pos2(mx + 18.0, item_y0 + item_h * 2.5), 12.0, DANGER);
-                p.text(egui::pos2(mx + 32.0, item_y0 + item_h * 2.5), egui::Align2::LEFT_CENTER, "Delete", FontId::proportional(12.0), DANGER);
+                // ── Settings
+                if settings_resp.hovered() && et > 0.9 {
+                    p.rect_filled(settings_rect.shrink(3.0), 6.0_f32, Color32::from_white_alpha(8));
+                }
+                crate::icons::icon_settings(p, egui::pos2(mx + 20.0, iy + item_h * 1.5), 13.0,
+                    col(0x50, 0x50, 0x60, 255));
+                p.text(egui::pos2(mx + 36.0, iy + item_h * 1.5),
+                    egui::Align2::LEFT_CENTER, "Settings",
+                    FontId::proportional(12.5), col(0x60, 0x60, 0x70, 255));
 
-                // Actions (after painting — responses are already computed above)
+                // Divider before delete
+                p.line_segment(
+                    [egui::pos2(mx + 10.0, iy + item_h * 2.0 - 1.0),
+                     egui::pos2(mx + menu_w - 10.0, iy + item_h * 2.0 - 1.0)],
+                    Stroke::new(1.0_f32, col(0xff, 0xff, 0xff, 10)),
+                );
+
+                // ── Delete
+                if del_resp.hovered() && et > 0.9 {
+                    p.rect_filled(del_rect.shrink(3.0), 6.0_f32,
+                        Color32::from_rgba_unmultiplied(0xf8, 0x71, 0x71, 18));
+                }
+                crate::icons::icon_trash(p, egui::pos2(mx + 20.0, iy + item_h * 2.5), 13.0,
+                    col(DANGER.r(), DANGER.g(), DANGER.b(), 220));
+                p.text(egui::pos2(mx + 36.0, iy + item_h * 2.5),
+                    egui::Align2::LEFT_CENTER, "Delete",
+                    FontId::proportional(12.5), col(DANGER.r(), DANGER.g(), DANGER.b(), 220));
+
+                // Actions
                 if enter_resp.clicked() {
                     action = HomeAction::OpenProject(menu_graph.clone());
                     state.menu_proj = None;
+                    state.menu_open_t = 0.0;
                 }
                 if settings_resp.clicked() {
                     state.menu_proj = None;
+                    state.menu_open_t = 0.0;
                 }
                 if del_resp.clicked() {
                     action = HomeAction::DeleteProject(menu_graph.clone());
                     state.menu_proj = None;
+                    state.menu_open_t = 0.0;
                 }
             });
 
-        // Close on click outside
-        let any_click = ui.ctx().input(|i| i.pointer.any_click());
-        if any_click {
-            let hover_pos = ui.ctx().input(|i| i.pointer.interact_pos().unwrap_or(egui::Pos2::ZERO));
-            if !menu_resp.response.rect.contains(hover_pos) {
-                state.menu_proj = None;
+        // Close on click outside — skip on the frame the menu was opened to prevent same-frame close
+        if state.menu_skip_close {
+            state.menu_skip_close = false;
+        } else {
+            let any_click = ui.ctx().input(|i| i.pointer.any_click());
+            if any_click {
+                let hover_pos = ui.ctx().input(|i| i.pointer.interact_pos().unwrap_or(egui::Pos2::ZERO));
+                if !menu_resp.response.rect.contains(hover_pos) {
+                    state.menu_proj = None;
+                    state.menu_open_t = 0.0;
+                }
             }
-        }
-        // Close on Escape
-        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
-            state.menu_proj = None;
+            if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+                state.menu_proj = None;
+                state.menu_open_t = 0.0;
+            }
         }
     }
 
