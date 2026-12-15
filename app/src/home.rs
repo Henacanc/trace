@@ -71,20 +71,28 @@ pub struct HomeState {
     pub snapshots:    HashMap<String, CardSnapshot>,
     pub hover_t:      HashMap<String, f32>,
     pub search_query: String,
-    pub menu_proj:    Option<(String, egui::Pos2)>, // (graph path, screen pos) for the open context menu
-    pub menu_open_t:  f32,    // 0 → 1 open animation
-    pub menu_skip_close: bool, // true on the frame the menu first opens (prevents same-frame close)
+    // Right-click context menu
+    pub menu_proj:       Option<(String, egui::Pos2)>,
+    pub menu_open_t:     f32,
+    pub menu_skip_close: bool,
+    // Full-screen project detail panel
+    pub detail_proj:     Option<String>, // graph path of open detail panel
+    pub detail_open_t:   f32,            // 0 → 1 slide-in animation
+    pub detail_scroll:   f32,            // scroll offset inside detail panel
 }
 
 impl Default for HomeState {
     fn default() -> Self {
         Self {
-            snapshots:    HashMap::new(),
-            hover_t:      HashMap::new(),
-            search_query: String::new(),
-            menu_proj:    None,
-            menu_open_t:  0.0,
+            snapshots:       HashMap::new(),
+            hover_t:         HashMap::new(),
+            search_query:    String::new(),
+            menu_proj:       None,
+            menu_open_t:     0.0,
             menu_skip_close: false,
+            detail_proj:     None,
+            detail_open_t:   0.0,
+            detail_scroll:   0.0,
         }
     }
 }
@@ -183,15 +191,28 @@ pub fn paint_home(
                 let has_sg = snap.and_then(|s| s.graph.as_ref())
                     .map(|g| graph::safeguard_count(g) > 0).unwrap_or(false);
 
-                let resp = ui.allocate_rect(card_rect, egui::Sense::click());
-                let menu_open = state.menu_proj.as_ref().map(|(g, _)| g.as_str()) == Some(proj.graph.as_str());
-                paint_card(ui.painter(), proj, snap, card_rect, is_active, has_sg, new_t, anim_time, menu_open);
+                let resp = ui.allocate_rect(card_rect, egui::Sense::click_and_drag());
+                let menu_open  = state.menu_proj.as_ref().map(|(g, _)| g.as_str()) == Some(proj.graph.as_str());
+                let detail_open = state.detail_proj.as_deref() == Some(&proj.graph);
+                paint_card(ui.painter(), proj, snap, card_rect, is_active, has_sg, new_t, anim_time, menu_open || detail_open);
 
+                // Left-click → full detail panel
                 if resp.clicked() {
+                    if state.detail_proj.as_deref() == Some(&proj.graph) {
+                        state.detail_proj = None;  // toggle off
+                        state.detail_open_t = 0.0;
+                    } else {
+                        state.detail_proj = Some(proj.graph.clone());
+                        state.detail_open_t = 0.0;
+                        state.menu_proj = None; // close right-click menu if open
+                    }
+                }
+                // Right-click → small context menu
+                if resp.secondary_clicked() {
                     let click_pos = ui.ctx().input(|i| i.pointer.interact_pos().unwrap_or(card_rect.center()));
                     state.menu_proj = Some((proj.graph.clone(), click_pos));
                     state.menu_open_t = 0.0;
-                    state.menu_skip_close = true; // skip close check this frame
+                    state.menu_skip_close = true;
                 }
             }
 
@@ -347,6 +368,241 @@ pub fn paint_home(
                 state.menu_open_t = 0.0;
             }
         }
+    }
+
+    // ── Project detail panel (full-height right slide-in) ─────────────────────
+    if let Some(detail_graph) = state.detail_proj.clone() {
+        // Advance animation — ease-out cubic
+        state.detail_open_t = (state.detail_open_t + (1.0 - state.detail_open_t) * 0.22).min(1.0);
+        let t  = state.detail_open_t;
+        let et = 1.0 - (1.0 - t).powi(3); // ease-out cubic
+        if t < 0.999 { ui.ctx().request_repaint(); }
+
+        let vp       = ui.ctx().screen_rect();
+        let panel_w  = 440.0_f32;
+        let panel_x  = vp.max.x - panel_w * et;
+
+        // Backdrop
+        let backdrop_a = (120.0 * et) as u8;
+        ui.painter().rect_filled(vp, 0.0_f32, Color32::from_black_alpha(backdrop_a));
+
+        // Click backdrop to close
+        let backdrop_resp = ui.allocate_rect(
+            egui::Rect::from_min_max(vp.min, egui::pos2(panel_x, vp.max.y)),
+            egui::Sense::click(),
+        );
+        if backdrop_resp.clicked() {
+            state.detail_proj = None;
+            state.detail_open_t = 0.0;
+        }
+        if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
+            state.detail_proj = None;
+            state.detail_open_t = 0.0;
+        }
+
+        // Look up project data
+        let proj_entry = projects.iter().find(|p| p.graph == detail_graph);
+        let snap = state.snapshots.get(&detail_graph);
+        let graph = snap.and_then(|s| s.graph.as_ref());
+
+        let node_count  = graph.map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count()).unwrap_or(0);
+        let agents: Vec<String> = graph.map(|g| g.meta.claudes.clone()).unwrap_or_default();
+        let is_active  = active_projects.contains(&detail_graph);
+
+        // Slide in from right
+        let panel_rect = egui::Rect::from_min_max(
+            egui::pos2(panel_x, vp.min.y),
+            egui::pos2(vp.max.x, vp.max.y),
+        );
+
+        // ── Pre-compute all layout positions & rects (needed before the Area closure) ──
+        let pad    = 28.0_f32;
+        let btn_w  = panel_w - pad * 2.0;
+        let btn_h  = 42.0_f32;
+        let del_h  = 36.0_f32;
+
+        // Pre-collect data needed for layout
+        let recent_nodes: Vec<&graph::Node> = graph.map(|g| {
+            let mut v: Vec<_> = g.nodes.values()
+                .filter(|n| !n.id.starts_with("root_"))
+                .collect();
+            v.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+            v.truncate(8);
+            v
+        }).unwrap_or_default();
+        let agent_rows: Vec<(&str, usize)> = agents.iter()
+            .filter(|a| !a.starts_with("root_"))
+            .map(|a| {
+                let cnt = graph.map(|g|
+                    g.nodes.values().filter(|n| &n.created_by == a && !n.id.starts_with("root_")).count()
+                ).unwrap_or(0);
+                (a.as_str(), cnt)
+            })
+            .collect();
+
+        // Compute Y offsets
+        let y0 = vp.min.y + 20.0;
+        let close_rect = egui::Rect::from_center_size(
+            egui::pos2(panel_x + 22.0, y0 + 10.0), egui::vec2(28.0, 28.0));
+        let mut layout_y = y0 + 44.0;
+        layout_y += 30.0 + 24.0; // name + path
+        if is_active { layout_y += 20.0; }
+        layout_y += 8.0 + 1.0 + 20.0; // divider
+        layout_y += 50.0 + 1.0 + 20.0; // stats + divider
+        let btn_rect = egui::Rect::from_min_size(egui::pos2(panel_x + pad, layout_y), egui::vec2(btn_w, btn_h));
+        layout_y += btn_h + 20.0;
+        if !agent_rows.is_empty() {
+            layout_y += 18.0 + agent_rows.len() as f32 * 36.0 + 8.0;
+        }
+        if !recent_nodes.is_empty() {
+            layout_y += 17.0 + 18.0 + recent_nodes.len() as f32 * 36.0 + 4.0;
+        }
+        let del_btn_rect = egui::Rect::from_min_size(
+            egui::pos2(panel_x + pad, (layout_y + 8.0).max(vp.max.y - 60.0)),
+            egui::vec2(btn_w, del_h));
+
+        // Pre-compute display strings
+        let name_str    = proj_entry.map(|e| e.name.as_str()).unwrap_or("Project");
+        let icon_str    = proj_entry.and_then(|e| e.icon.as_deref()).unwrap_or("");
+        let display_name = if icon_str.is_empty() { name_str.to_string() }
+                           else { format!("{icon_str} {name_str}") };
+        let path_short  = proj_entry.map(|e| {
+            std::path::Path::new(&e.graph)
+                .parent().and_then(|p| p.to_str()).unwrap_or(&e.graph).to_string()
+        }).unwrap_or_default();
+        let last_active_str = proj_entry.map(|e| crate::time_ago(&e.last_active)).unwrap_or_default();
+
+        egui::Area::new(egui::Id::new("proj_detail_panel"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(panel_x, vp.min.y))
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(egui::vec2(panel_w, vp.height()));
+
+                // ── Allocate all interactive rects first (mutable borrows of ui) ──────
+                let close_resp = ui.allocate_rect(close_rect,  egui::Sense::click());
+                let btn_resp   = ui.allocate_rect(btn_rect,    egui::Sense::click());
+                let del_resp   = ui.allocate_rect(del_btn_rect, egui::Sense::click());
+
+                // ── Now paint (immutable borrow) ──────────────────────────────────────
+                let p = ui.painter();
+
+                // Panel bg + left border
+                p.rect_filled(panel_rect, 0.0_f32, Color32::from_rgb(0x10, 0x10, 0x14));
+                p.line_segment(
+                    [egui::pos2(panel_x, vp.min.y), egui::pos2(panel_x, vp.max.y)],
+                    Stroke::new(1.0_f32, Color32::from_white_alpha(16)));
+
+                // Close button
+                if close_resp.hovered() {
+                    p.rect_filled(close_rect, 6.0_f32, Color32::from_white_alpha(10));
+                }
+                crate::icons::icon_x(p, close_rect.center(), 10.0, Color32::from_rgb(0x70, 0x70, 0x80));
+
+                let mut y = y0 + 44.0;
+
+                // Project name + path
+                p.text(egui::pos2(panel_x + pad, y), egui::Align2::LEFT_TOP, &display_name, FontId::proportional(22.0), T1);
+                y += 30.0;
+                p.text(egui::pos2(panel_x + pad, y), egui::Align2::LEFT_TOP, &path_short, FontId::proportional(11.0), T3);
+                y += 24.0;
+
+                // Active badge
+                if is_active {
+                    crate::icons::icon_active(p, egui::pos2(panel_x + pad + 6.0, y + 7.0), 11.0, SUCCESS, 0.0);
+                    p.text(egui::pos2(panel_x + pad + 16.0, y + 7.0), egui::Align2::LEFT_CENTER,
+                        "Active session", FontId::proportional(11.0), SUCCESS);
+                    y += 20.0;
+                }
+
+                y += 8.0;
+                p.line_segment([egui::pos2(panel_x + pad, y), egui::pos2(panel_x + panel_w - pad, y)],
+                    Stroke::new(1.0_f32, Color32::from_white_alpha(10)));
+                y += 20.0;
+
+                // Stats row
+                let stat_w = (panel_w - pad * 2.0) / 3.0;
+                let stat_data = [(node_count.to_string(), "nodes"),
+                                 (agents.len().to_string(), "agents"),
+                                 (last_active_str.clone(), "last active")];
+                for (i, (val, label)) in stat_data.iter().enumerate() {
+                    let sx = panel_x + pad + i as f32 * stat_w;
+                    p.text(egui::pos2(sx, y), egui::Align2::LEFT_TOP, val, FontId::proportional(18.0), T1);
+                    p.text(egui::pos2(sx, y + 22.0), egui::Align2::LEFT_TOP, *label, FontId::proportional(10.5), T3);
+                }
+                y += 50.0;
+
+                p.line_segment([egui::pos2(panel_x + pad, y), egui::pos2(panel_x + panel_w - pad, y)],
+                    Stroke::new(1.0_f32, Color32::from_white_alpha(10)));
+                y += 20.0;
+
+                // Enter Project button
+                let btn_col = if btn_resp.hovered() { Color32::from_rgb(0x50, 0x52, 0xd4) }
+                              else                   { Color32::from_rgb(0x44, 0x47, 0xc4) };
+                p.rect_filled(btn_rect, 8.0_f32, btn_col);
+                crate::icons::icon_enter(p, egui::pos2(panel_x + pad + 20.0, y + btn_h / 2.0), 14.0, T1);
+                p.text(egui::pos2(btn_rect.center().x + 6.0, y + btn_h / 2.0),
+                    egui::Align2::CENTER_CENTER, "Enter Project", FontId::proportional(13.5), T1);
+                y += btn_h + 20.0;
+
+                // Agents
+                if !agent_rows.is_empty() {
+                    p.text(egui::pos2(panel_x + pad, y), egui::Align2::LEFT_TOP, "AGENTS", FontId::proportional(10.0), T3);
+                    y += 18.0;
+                    for (agent, cnt) in &agent_rows {
+                        crate::icons::icon_agents(p, egui::pos2(panel_x + pad + 8.0, y + 10.0), 14.0, T2);
+                        p.text(egui::pos2(panel_x + pad + 24.0, y + 4.0), egui::Align2::LEFT_TOP, *agent, FontId::proportional(12.0), T1);
+                        p.text(egui::pos2(panel_x + pad + 24.0, y + 18.0), egui::Align2::LEFT_TOP,
+                            format!("{cnt} nodes"), FontId::proportional(10.0), T3);
+                        y += 36.0;
+                    }
+                    y += 8.0;
+                }
+
+                // Recent nodes
+                if !recent_nodes.is_empty() {
+                    p.line_segment([egui::pos2(panel_x + pad, y), egui::pos2(panel_x + panel_w - pad, y)],
+                        Stroke::new(1.0_f32, Color32::from_white_alpha(10)));
+                    y += 16.0;
+                    p.text(egui::pos2(panel_x + pad, y), egui::Align2::LEFT_TOP, "RECENT", FontId::proportional(10.0), T3);
+                    y += 18.0;
+                    for node in &recent_nodes {
+                        let ts  = node.node_type.to_string();
+                        let tc  = graph::type_color(&node.node_type).gamma_multiply(1.6);
+                        crate::icons::icon_node_type(p, egui::pos2(panel_x + pad + 8.0, y + 10.0), 11.0, tc, &ts);
+                        let short = if node.summary.len() > 50 { format!("{}…", &node.summary[..48]) }
+                                    else { node.summary.clone() };
+                        p.text(egui::pos2(panel_x + pad + 24.0, y + 4.0), egui::Align2::LEFT_TOP, &short, FontId::proportional(11.5), T1);
+                        p.text(egui::pos2(panel_x + pad + 24.0, y + 18.0), egui::Align2::LEFT_TOP,
+                            format!("{}  ·  {}", node.created_by, crate::time_ago(&node.timestamp)),
+                            FontId::proportional(9.5), T3);
+                        y += 36.0;
+                    }
+                }
+
+                // Delete button
+                if del_resp.hovered() {
+                    p.rect_filled(del_btn_rect, 6.0_f32, Color32::from_rgba_unmultiplied(0xf8, 0x71, 0x71, 14));
+                    p.rect_stroke(del_btn_rect, 6.0_f32, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xf8, 0x71, 0x71, 50)));
+                } else {
+                    p.rect_stroke(del_btn_rect, 6.0_f32, Stroke::new(1.0_f32, Color32::from_white_alpha(10)));
+                }
+                crate::icons::icon_trash(p, egui::pos2(del_btn_rect.min.x + 18.0, del_btn_rect.center().y), 12.0, DANGER);
+                p.text(egui::pos2(del_btn_rect.center().x + 6.0, del_btn_rect.center().y),
+                    egui::Align2::CENTER_CENTER, "Remove from list", FontId::proportional(12.0), DANGER);
+
+                // ── Handle clicks ────────────────────────────────────────────────────
+                if close_resp.clicked() {
+                    state.detail_proj = None; state.detail_open_t = 0.0;
+                }
+                if btn_resp.clicked() {
+                    action = HomeAction::OpenProject(detail_graph.clone());
+                    state.detail_proj = None; state.detail_open_t = 0.0;
+                }
+                if del_resp.clicked() {
+                    action = HomeAction::DeleteProject(detail_graph.clone());
+                    state.detail_proj = None; state.detail_open_t = 0.0;
+                }
+            });
     }
 
     action
