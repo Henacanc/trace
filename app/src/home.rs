@@ -567,7 +567,7 @@ pub fn paint_home(
                     y += 18.0;
                     for node in &recent_nodes {
                         let ts  = node.node_type.to_string();
-                        let tc  = graph::type_color(&node.node_type).gamma_multiply(1.6);
+                        let tc  = graph::type_color(&node.node_type).linear_multiply(1.6);
                         crate::icons::icon_node_type(p, egui::pos2(panel_x + pad + 8.0, y + 10.0), 11.0, tc, &ts);
                         let short = {
                             let s = &node.summary;
