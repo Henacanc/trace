@@ -91,6 +91,19 @@ fn load_registry() -> Vec<ProjectEntry> {
     serde_json::from_value(v.get("projects").cloned().unwrap_or_default()).unwrap_or_default()
 }
 
+fn delete_from_registry(graph_path: &str) {
+    let path = registry_path();
+    if !path.exists() { return; }
+    let Ok(s) = std::fs::read_to_string(&path) else { return };
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&s) else { return };
+    if let Some(arr) = v.get_mut("projects").and_then(|p| p.as_array_mut()) {
+        arr.retain(|item| item.get("graph").and_then(|g| g.as_str()) != Some(graph_path));
+    }
+    if let Ok(out) = serde_json::to_string_pretty(&v) {
+        let _ = std::fs::write(&path, out);
+    }
+}
+
 pub fn time_ago(ts: &str) -> String {
     let secs = time_ago_secs(ts);
     if secs < 60   { return "just now".to_string(); }
@@ -582,6 +595,14 @@ impl eframe::App for SynapseApp {
                             self.view = AppView::Project;
                         }
                         home::HomeAction::AddProject => { /* no-op for now */ }
+                        home::HomeAction::DeleteProject(gp) => {
+                            delete_from_registry(&gp);
+                            self.projects.retain(|p| p.graph != gp);
+                            self.project_graphs.remove(&gp);
+                            if self.selected_project >= self.projects.len() && !self.projects.is_empty() {
+                                self.selected_project = self.projects.len() - 1;
+                            }
+                        }
                         home::HomeAction::None => {}
                     }
                 });

@@ -71,7 +71,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         let sidebar_max_x = ui.available_rect_before_wrap().max.x;
                         let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
                             ui.horizontal_top(|ui| {
-                                ui.add_space(26.0);
+                                ui.add_space(28.0);
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     ui.add_space(7.0);
@@ -108,9 +108,21 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         } else if resp.hovered() {
                             ui.painter().rect_filled(row_rect, 0.0_f32, Color32::from_white_alpha(8));
                         }
+                        // Status dot (small)
                         ui.painter().circle_filled(
-                            egui::pos2(row_rect.min.x + 14.0, row_rect.center().y),
-                            3.5_f32, dot_color,
+                            egui::pos2(row_rect.min.x + 6.0, row_rect.center().y),
+                            2.5_f32, dot_color,
+                        );
+                        // Folder icon
+                        let folder_col = if is_sel {
+                            Color32::from_rgb(0x63, 0x66, 0xf1)
+                        } else {
+                            Color32::from_rgb(0x50, 0x50, 0x60)
+                        };
+                        crate::icons::icon_folder(
+                            ui.painter(),
+                            egui::pos2(row_rect.min.x + 17.0, row_rect.center().y),
+                            12.0, folder_col,
                         );
 
                         if resp.clicked() { switch_to = Some(idx); }
@@ -386,10 +398,14 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
 
                         let recents_max_x = ui.available_rect_before_wrap().max.x;
                         let t = app.sidebar_t;
+                        let node_type_str = app.project_graphs.get(&rn.project_graph)
+                            .and_then(|g| g.nodes.get(&rn.node_id))
+                            .map(|n| n.node_type.to_string())
+                            .unwrap_or_default();
                         let text_col = if is_sg { Color32::from_rgb(0xff, 0xaa, 0xaa) } else { Color32::from_gray(200) };
                         let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
                             ui.horizontal_top(|ui| {
-                                ui.add_space(10.0);
+                                ui.add_space(22.0);
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     ui.add_space(3.0);
@@ -412,14 +428,19 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         if resp.hovered() {
                             ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(8));
                         }
-                        if is_sg {
-                            crate::icons::icon_warning(
-                                ui.painter(),
-                                egui::pos2(row.min.x + 3.0, row.center().y),
-                                9.0,
-                                Color32::from_rgb(0xf8, 0x71, 0x71),
-                            );
-                        }
+                        // Node-type icon on the left (safeguard gets red warning, others get type-specific)
+                        let type_icon_col = if is_sg {
+                            Color32::from_rgb(0xf8, 0x71, 0x71)
+                        } else {
+                            Color32::from_gray(85)
+                        };
+                        crate::icons::icon_node_type(
+                            ui.painter(),
+                            egui::pos2(row.min.x + 11.0, row.center().y),
+                            10.0,
+                            type_icon_col,
+                            &node_type_str,
+                        );
                         if resp.clicked() {
                             jump = Some((rn.project_graph.clone(), rn.node_id.clone()));
                         }

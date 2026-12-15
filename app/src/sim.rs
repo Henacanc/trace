@@ -24,10 +24,14 @@ impl ForceSimulation {
     /// Create a simulation from node id list and directed edge pairs.
     /// Initial positions are scattered deterministically using id hashes.
     pub fn new(node_ids: &[String], edge_pairs: &[(String, String)]) -> Self {
-        let nodes: Vec<SimNode> = node_ids.iter().map(|id| SimNode {
+        let nodes: Vec<SimNode> = node_ids.iter().enumerate().map(|(i, id)| SimNode {
             id: id.clone(),
             pos: scatter_pos(id),
-            vel: Vec2::ZERO,
+            // Small initial velocity kick so nodes animate visibly from first frame
+            vel: Vec2::new(
+                tiny_noise(7, i, 0) * 4.0,
+                tiny_noise(7, i, 1) * 4.0,
+            ),
             fixed: false,
             radius: 10.0,
         }).collect();
