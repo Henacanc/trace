@@ -129,8 +129,7 @@ pub fn paint_home(
         let p = ui.painter();
         let cx = available.center().x;
         let cy = available.center().y + 20.0;
-        p.text(egui::pos2(cx, cy - 44.0), egui::Align2::CENTER_CENTER,
-            "⬡", FontId::proportional(48.0), T3);
+        crate::icons::icon_hexagon(p, egui::pos2(cx, cy - 44.0), 42.0, T3);
         p.text(egui::pos2(cx, cy + 4.0), egui::Align2::CENTER_CENTER,
             "No projects yet", FontId::proportional(15.0), T2);
         p.text(egui::pos2(cx, cy + 26.0), egui::Align2::CENTER_CENTER,
@@ -260,26 +259,45 @@ fn paint_topbar(
             &label, FontId::proportional(9.5), T3);
     }
 
-    // Center stats group
+    // Center stats group — painted icons + text labels
     if total_nodes > 0 || total_agents > 0 {
-        let cx = rect.center().x;
+        let stat_col = Color32::from_rgb(0x60, 0x60, 0x70);
+        let icon_sz  = 11.0_f32;
+        let gap      = 6.0_f32;   // icon → text gap
+        let sep      = 22.0_f32;  // between stat items
 
-        // Stat items: nodes, agents, active
-        let mut stats: Vec<(&str, String)> = vec![];
-        if total_nodes > 0  { stats.push(("○", format!("{total_nodes} nodes"))); }
-        if total_agents > 0 { stats.push(("□", format!("{total_agents} agents"))); }
-        if active_count > 0 { stats.push(("●", format!("{active_count} active"))); }
+        // Measure text widths to center the whole group
+        // Approximate: 5.5px per char at 10.5pt
+        let char_w = 5.5_f32;
+        let nodes_text  = format!("{total_nodes} nodes");
+        let agents_text = format!("{total_agents} agents");
+        let active_text = format!("{active_count} active");
+        let mut items: Vec<(bool, &str)> = vec![];
+        if total_nodes  > 0 { items.push((false, &nodes_text)); }
+        if total_agents > 0 { items.push((false, &agents_text)); }
+        if active_count > 0 { items.push((false, &active_text)); }
+        let n = items.len() as f32;
+        // total group width = n*(icon_sz + gap + avg_text_w) + (n-1)*sep
+        let avg_text_w = items.iter().map(|(_, t)| t.len() as f32 * char_w).sum::<f32>() / n.max(1.0);
+        let group_w = n * (icon_sz + gap + avg_text_w) + (n - 1.0) * sep;
+        let mut x = rect.center().x - group_w / 2.0;
 
-        let total_text: Vec<String> = stats.iter().map(|(icon, label)| format!("{icon} {label}")).collect();
-        let joined = total_text.join("   ");
-
-        p.text(
-            egui::pos2(cx, mid_y),
-            egui::Align2::CENTER_CENTER,
-            &joined,
-            FontId::proportional(10.5),
-            Color32::from_rgb(0x60, 0x60, 0x70),
-        );
+        if total_nodes > 0 {
+            crate::icons::icon_nodes(ui.painter(), egui::pos2(x + icon_sz / 2.0, mid_y), icon_sz, stat_col);
+            p.text(egui::pos2(x + icon_sz + gap, mid_y), egui::Align2::LEFT_CENTER, &nodes_text, FontId::proportional(10.5), stat_col);
+            x += icon_sz + gap + nodes_text.len() as f32 * char_w + sep;
+        }
+        if total_agents > 0 {
+            crate::icons::icon_agents(ui.painter(), egui::pos2(x + icon_sz / 2.0, mid_y), icon_sz, stat_col);
+            p.text(egui::pos2(x + icon_sz + gap, mid_y), egui::Align2::LEFT_CENTER, &agents_text, FontId::proportional(10.5), stat_col);
+            x += icon_sz + gap + agents_text.len() as f32 * char_w + sep;
+        }
+        if active_count > 0 {
+            let pulse = 0.0_f32; // static in topbar (not animated per-frame via painter variable)
+            let green = Color32::from_rgb(0x34, 0xd3, 0x99);
+            crate::icons::icon_active(ui.painter(), egui::pos2(x + icon_sz / 2.0, mid_y), icon_sz, green, pulse);
+            p.text(egui::pos2(x + icon_sz + gap, mid_y), egui::Align2::LEFT_CENTER, &active_text, FontId::proportional(10.5), stat_col);
+        }
     }
 
     // "+ Project" button
@@ -433,15 +451,9 @@ fn paint_card_header(
         T1,
     );
 
-    // Right side: safeguard badge or activity status
+    // Right side: safeguard badge
     if has_sg {
-        painter.text(
-            egui::pos2(rect.max.x - 14.0, mid_y),
-            egui::Align2::RIGHT_CENTER,
-            "⚠",
-            FontId::proportional(12.0),
-            DANGER,
-        );
+        crate::icons::icon_warning(painter, egui::pos2(rect.max.x - 14.0, mid_y), 12.0, DANGER);
     }
 }
 

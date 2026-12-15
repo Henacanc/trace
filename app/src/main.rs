@@ -1,5 +1,6 @@
 mod graph;
 mod home;
+mod icons;
 mod panel;
 mod render;
 mod sim;

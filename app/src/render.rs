@@ -197,11 +197,10 @@ fn paint_node_shape(
     painter.circle_filled(sp, r, fill_color);
     painter.circle_stroke(sp, r, Stroke::new(stroke_w, stroke_color));
 
-    // Safeguard: tiny ⚠ inside
+    // Safeguard: tiny warning icon inside
     if node.node_type == NodeType::Safeguard {
-        painter.text(sp, egui::Align2::CENTER_CENTER, "⚠",
-            egui::FontId::proportional((r * 0.75).max(7.0)),
-            Color32::from_rgb(0xf8, 0x71, 0x71).gamma_multiply(if dim { 0.15 } else { 0.9 }));
+        let icon_col = Color32::from_rgb(0xf8, 0x71, 0x71).gamma_multiply(if dim { 0.15 } else { 0.9 });
+        crate::icons::icon_warning(painter, sp, (r * 0.80).max(6.0), icon_col);
     }
 
     // Plan version badge on hover

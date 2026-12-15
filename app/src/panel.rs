@@ -246,12 +246,14 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                     let (hdr_rect, _) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), 20.0), egui::Sense::hover(),
                     );
+                    let sg_col = Color32::from_rgb(0xdd, 0x44, 0x44);
+                    crate::icons::icon_warning(ui.painter(), egui::pos2(hdr_rect.min.x + 10.0, hdr_rect.center().y), 11.0, sg_col);
                     ui.painter().text(
-                        egui::pos2(hdr_rect.min.x + 10.0, hdr_rect.center().y),
+                        egui::pos2(hdr_rect.min.x + 22.0, hdr_rect.center().y),
                         egui::Align2::LEFT_CENTER,
-                        format!("▼  SAFEGUARDS  {}", all_safeguards.len()),
+                        format!("SAFEGUARDS  {}", all_safeguards.len()),
                         FontId::proportional(10.0),
-                        Color32::from_rgb(0xdd, 0x44, 0x44),
+                        sg_col,
                     );
                     ui.add_space(2.0);
 
@@ -379,8 +381,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                             .and_then(|g| g.nodes.get(&rn.node_id))
                             .map(|n| n.node_type == graph::NodeType::Safeguard)
                             .unwrap_or(false);
-                        let prefix = if is_sg { "⚠ " } else { "" };
-                        let display_text = format!("{prefix}{}", rn.summary);
+                        let display_text = rn.summary.clone();
                         let ago = crate::time_ago(&rn.timestamp);
 
                         let recents_max_x = ui.available_rect_before_wrap().max.x;
@@ -410,6 +411,14 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         let resp = ui.interact(row, ui.id().with(("rn", rn.node_id.as_str())), egui::Sense::click());
                         if resp.hovered() {
                             ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(8));
+                        }
+                        if is_sg {
+                            crate::icons::icon_warning(
+                                ui.painter(),
+                                egui::pos2(row.min.x + 3.0, row.center().y),
+                                9.0,
+                                Color32::from_rgb(0xf8, 0x71, 0x71),
+                            );
                         }
                         if resp.clicked() {
                             jump = Some((rn.project_graph.clone(), rn.node_id.clone()));
@@ -498,19 +507,26 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
 fn collapsible_section(ui: &mut Ui, app: &mut SynapseApp, label: &'static str) -> bool {
     ui.add_space(10.0);
     let is_collapsed = app.sidebar_collapsed.contains(label);
-    let chevron = if is_collapsed { "▶" } else { "▼" };
     let (rect, resp) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), 20.0), egui::Sense::click(),
     );
     if resp.hovered() {
         ui.painter().rect_filled(rect, 0.0_f32, Color32::from_white_alpha(4));
     }
+    let icon_col = Color32::from_rgb(0x60, 0x60, 0x70);
+    let icon_cx  = rect.min.x + 9.0;
+    let icon_cy  = rect.center().y;
+    if is_collapsed {
+        crate::icons::chevron_right(ui.painter(), egui::pos2(icon_cx, icon_cy), 7.0, icon_col);
+    } else {
+        crate::icons::chevron_down(ui.painter(), egui::pos2(icon_cx, icon_cy), 7.0, icon_col);
+    }
     ui.painter().text(
-        egui::pos2(rect.min.x + 10.0, rect.center().y),
+        egui::pos2(rect.min.x + 20.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        format!("{chevron}  {label}"),
+        label,
         FontId::proportional(9.5),
-        Color32::from_rgb(0x60, 0x60, 0x70), // section header — slightly brighter than T3
+        icon_col,
     );
     if resp.clicked() {
         if is_collapsed { app.sidebar_collapsed.remove(label); }
