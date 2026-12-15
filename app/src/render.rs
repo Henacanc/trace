@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
+use egui::epaint::{CubicBezierShape, PathStroke};
 
 use crate::{graph, SynapseApp};
 
@@ -47,6 +48,91 @@ fn point_to_segment_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     p.distance(a + ab * t)
 }
 
+// ── Bézier edge bundle ─────────────────────────────────────────────────────
+// Draws a flowing curved edge as a bundle of strands — the neural-fiber look.
+
+fn edge_arc_hash(src_id: &str, tgt_id: &str) -> u32 {
+    // Symmetric hash so A→B and B→A get the same arc
+    let (a, b) = if src_id <= tgt_id { (src_id, tgt_id) } else { (tgt_id, src_id) };
+    a.bytes().chain(b":".iter().copied()).chain(b.bytes())
+        .fold(0x811c9dc5u32, |acc, byte| acc.wrapping_mul(0x01000193).wrapping_add(byte as u32))
+}
+
+fn bezier_bundle(
+    painter: &egui::Painter,
+    src: Pos2,
+    tgt: Pos2,
+    type_color: Color32,
+    base_alpha: f32,   // 0–1, full visibility at 1.0
+    hovered: bool,
+    arc_hash: u32,
+) {
+    let edge = tgt - src;
+    let dist = edge.length();
+    if dist < 2.0 { return; }
+
+    // Perpendicular unit vector
+    let perp = Vec2::new(-edge.y, edge.x) / dist;
+
+    // Deterministic arc direction and magnitude
+    let arc_sign = if arc_hash & 1 == 0 { 1.0_f32 } else { -1.0_f32 };
+    let arc_frac = 0.18 + (arc_hash >> 8 & 0xf) as f32 / 0xf as f32 * 0.18; // 0.18–0.36
+    let arc_offset = perp * arc_sign * dist * arc_frac;
+
+    // Quadratic-to-cubic: single arc control point lifted to cubic
+    let mid = egui::pos2((src.x + tgt.x) / 2.0 + arc_offset.x,
+                          (src.y + tgt.y) / 2.0 + arc_offset.y);
+    let cp1 = Pos2 {
+        x: src.x + 2.0 / 3.0 * (mid.x - src.x),
+        y: src.y + 2.0 / 3.0 * (mid.y - src.y),
+    };
+    let cp2 = Pos2 {
+        x: tgt.x + 2.0 / 3.0 * (mid.x - tgt.x),
+        y: tgt.y + 2.0 / 3.0 * (mid.y - tgt.y),
+    };
+
+    // Main line — white, slightly tinted with type color
+    let main_a = if hovered { (base_alpha * 230.0) as u8 } else { (base_alpha * 140.0) as u8 };
+    let main_w  = if hovered { 1.8_f32 } else { 1.1_f32 };
+    let main_color = if hovered {
+        Color32::from_white_alpha(main_a)
+    } else {
+        // Blend white with the type color slightly
+        let tc = type_color;
+        Color32::from_rgba_premultiplied(
+            ((tc.r() as f32 * 0.3 + 220.0 * 0.7) * base_alpha) as u8,
+            ((tc.g() as f32 * 0.3 + 220.0 * 0.7) * base_alpha) as u8,
+            ((tc.b() as f32 * 0.3 + 220.0 * 0.7) * base_alpha) as u8,
+            main_a,
+        )
+    };
+
+    painter.add(egui::Shape::CubicBezier(CubicBezierShape {
+        points: [src, cp1, cp2, tgt],
+        closed: false,
+        fill: Color32::TRANSPARENT,
+        stroke: PathStroke::new(main_w, main_color),
+    }));
+
+    // Fiber strands — white at much lower opacity, offset sideways
+    let fiber_alphas = [0.28_f32, 0.14, 0.07];
+    let fiber_offsets = [1.0_f32, 2.2, 3.8]; // as multiples of perp * ~12px
+    for (i, (&fa, &fo)) in fiber_alphas.iter().zip(fiber_offsets.iter()).enumerate() {
+        if base_alpha * fa < 0.03 { continue; }
+        let side = if i % 2 == 0 { 1.0_f32 } else { -1.0_f32 } * arc_sign;
+        let off = perp * side * fo * 10.0;
+        let f_cp1 = Pos2 { x: cp1.x + off.x * 0.7, y: cp1.y + off.y * 0.7 };
+        let f_cp2 = Pos2 { x: cp2.x + off.x * 0.5, y: cp2.y + off.y * 0.5 };
+        let f_a = (base_alpha * fa * 255.0) as u8;
+        painter.add(egui::Shape::CubicBezier(CubicBezierShape {
+            points: [src, f_cp1, f_cp2, tgt],
+            closed: false,
+            fill: Color32::TRANSPARENT,
+            stroke: PathStroke::new(0.55, Color32::from_white_alpha(f_a)),
+        }));
+    }
+}
+
 // ── Node shape painters ────────────────────────────────────────────────────
 
 fn paint_node_shape(
@@ -66,33 +152,43 @@ fn paint_node_shape(
     let border_w     = if is_sel { 2.0_f32  } else { 1.0_f32  };
     let fill = base.gamma_multiply(opacity);
 
+    // Nodes render as small square markers with a colored fill dot.
+    // The edge lines are the visual hero — nodes stay subtle.
+    let sq = r * 0.9;
+    let sq_rect = egui::Rect::from_center_size(sp, Vec2::splat(sq * 2.0));
+
     match node.node_type {
         NodeType::Plan => {
-            paint_hexagon(painter, sp, r, fill, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
-            // Version badge
+            // Hollow square (plan = structured)
+            painter.rect_filled(sq_rect, 1.0_f32, fill.gamma_multiply(0.5));
+            painter.rect_stroke(sq_rect, 1.0_f32, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
             if let Some(v) = node.plan_version {
                 painter.text(
-                    egui::pos2(sp.x + r * 0.7, sp.y - r * 0.7),
+                    egui::pos2(sp.x + sq + 2.0, sp.y - sq),
                     egui::Align2::LEFT_CENTER,
                     format!("v{v}"),
-                    egui::FontId::monospace(8.0),
-                    Color32::from_white_alpha(200),
+                    egui::FontId::monospace(7.0),
+                    Color32::from_rgb(0x22, 0xd3, 0xee),
                 );
             }
         }
         NodeType::Human => {
-            paint_diamond(painter, sp, r, fill, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
+            paint_diamond(painter, sp, r * 0.85, fill, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
         }
         NodeType::PlanChange => {
-            painter.circle_filled(sp, r, fill);
-            painter.circle_stroke(sp, r, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
-            // ↺ glyph
-            painter.text(sp, egui::Align2::CENTER_CENTER, "↺",
-                egui::FontId::proportional(r * 0.9), base.gamma_multiply(0.9));
+            painter.circle_filled(sp, r * 0.7, fill);
+            painter.circle_stroke(sp, r * 0.7, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
         }
         _ => {
-            painter.circle_filled(sp, r, fill);
-            painter.circle_stroke(sp, r, Stroke::new(border_w, base.gamma_multiply(border_alpha)));
+            // Standard: small filled circle + subtle ring
+            painter.circle_filled(sp, r * 0.7, fill);
+            if is_sel {
+                // Selected: larger white ring
+                painter.circle_stroke(sp, r + 2.0,
+                    Stroke::new(1.5_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
+            } else {
+                painter.circle_stroke(sp, r * 0.7, Stroke::new(0.75_f32, base.gamma_multiply(border_alpha * 0.6)));
+            }
         }
     }
 
@@ -337,7 +433,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         .map(|n| (n.id.as_str(), world_to_screen(n.pos, pan, zoom, rect)))
         .collect();
 
-    // Edges — with hover-within-6px highlight
+    // Edges — Bézier fiber bundles (the main visual)
     let hover_screen = hover_pos.filter(|_| !pointer_in_mm);
     for sim_node in &app.sim.nodes {
         let Some(node) = graph.nodes.get(&sim_node.id) else { continue };
@@ -345,30 +441,27 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
             let Some(tgt_node) = graph.nodes.get(tgt_id) else { continue };
             let Some(&src_sp)  = pos_map.get(sim_node.id.as_str()) else { continue };
             let Some(&tgt_sp)  = pos_map.get(tgt_id.as_str())      else { continue };
-            let alpha = if is_vis(node) && is_vis(tgt_node) { 0.50 } else { 0.05 };
+            let alpha = if is_vis(node) && is_vis(tgt_node) { 0.55_f32 } else { 0.04_f32 };
 
-            // Check if pointer is within 6px of this edge
+            // Hover detection (approximate: check distance to straight segment as heuristic)
             let edge_hovered = hover_screen.map(|hp| {
-                point_to_segment_dist(hp, src_sp, tgt_sp) < 6.0
+                point_to_segment_dist(hp, src_sp, tgt_sp) < 10.0
             }).unwrap_or(false);
 
-            let (line_alpha, line_w) = if edge_hovered {
-                (1.0_f32, 2.5_f32)
-            } else {
-                (alpha, 1.5_f32)
-            };
-            let color = graph::node_color(node, claudes).gamma_multiply(line_alpha);
-            painter.line_segment([src_sp, tgt_sp], Stroke::new(line_w, color));
+            let type_color = graph::node_color(node, claudes);
+            let arc_hash = edge_arc_hash(sim_node.id.as_str(), tgt_id.as_str());
+            bezier_bundle(&painter, src_sp, tgt_sp, type_color, alpha, edge_hovered, arc_hash);
 
-            // If edge is hovered, highlight both endpoint nodes with a ring
+            // Endpoint rings when edge hovered
             if edge_hovered {
                 for ep_id in [sim_node.id.as_str(), tgt_id.as_str()] {
                     if let Some(&ep_sp) = pos_map.get(ep_id) {
                         if let Some(ep_node) = graph.nodes.get(ep_id) {
                             if !ep_node.id.starts_with("root_") {
                                 let r = graph::node_radius(ep_id, graph, bl) * zoom;
-                                painter.circle_stroke(ep_sp, r + 2.0,
-                                    Stroke::new(1.5_f32, Color32::from_white_alpha(120)));
+                                // Cyan glow ring on hover
+                                painter.circle_stroke(ep_sp, r + 3.0,
+                                    Stroke::new(1.0_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
                             }
                         }
                     }
@@ -415,39 +508,79 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         paint_shield(&painter, sp, r, is_sel);
     }
 
-    // Agent label pass — deferred so we can do overlap correction
+    // Agent label pass — cyan chip labels, deferred for overlap correction
     {
-        // Collect all root-node label positions
-        let mut labels: Vec<(Pos2, String)> = vec![];
+        let mut labels: Vec<(Pos2, Color32, String)> = vec![];
         for sim_node in &app.sim.nodes {
             if !sim_node.id.starts_with("root_") { continue; }
             let Some(&sp) = pos_map.get(sim_node.id.as_str()) else { continue };
             let r = 20.0_f32 * zoom;
             let name = sim_node.id.trim_start_matches("root_").to_string();
-            labels.push((egui::pos2(sp.x, sp.y + r + 6.0), name));
+            let color = graph.nodes.get(&sim_node.id)
+                .map(|n| graph::node_color(n, claudes))
+                .unwrap_or(Color32::from_gray(100));
+            labels.push((egui::pos2(sp.x, sp.y + r + 8.0), color, name));
         }
-        // Sort by name (stable across frames) so overlap correction never flips
-        labels.sort_by(|a, b| a.1.cmp(&b.1));
-        // Nudge overlapping labels downward — check all pairs, not just neighbors
-        let min_gap = 14.0_f32;
+        labels.sort_by(|a, b| a.2.cmp(&b.2));
+        let min_gap = 20.0_f32;
         for i in 0..labels.len() {
             for j in (0..i).rev() {
-                if (labels[i].0.x - labels[j].0.x).abs() < 70.0 {
+                if (labels[i].0.x - labels[j].0.x).abs() < 80.0 {
                     let gap = labels[i].0.y - labels[j].0.y;
-                    if gap < min_gap {
-                        labels[i].0.y = labels[j].0.y + min_gap;
-                    }
+                    if gap < min_gap { labels[i].0.y = labels[j].0.y + min_gap; }
                 }
             }
         }
-        for (pos, name) in &labels {
-            painter.text(
-                *pos,
-                egui::Align2::CENTER_TOP,
-                name.as_str(),
-                egui::FontId::proportional(11.0),
-                Color32::from_white_alpha(178),
+        // Cyan chip: filled rect + name text
+        let chip_bg = Color32::from_rgb(0x06, 0x2b, 0x33); // very dark cyan tint
+        let chip_border = Color32::from_rgb(0x22, 0xd3, 0xee); // cyan-400
+        let chip_text   = Color32::from_rgb(0x22, 0xd3, 0xee);
+        for (pos, _color, name) in &labels {
+            let chip_w = name.len() as f32 * 6.5 + 14.0;
+            let chip_h = 16.0_f32;
+            let chip_rect = egui::Rect::from_center_size(
+                *pos + egui::vec2(0.0, chip_h / 2.0),
+                egui::vec2(chip_w, chip_h),
             );
+            painter.rect_filled(chip_rect, 2.0_f32, chip_bg);
+            painter.rect_stroke(chip_rect, 2.0_f32, Stroke::new(0.75, chip_border));
+            painter.text(
+                chip_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                name.as_str(),
+                egui::FontId::proportional(9.5),
+                chip_text,
+            );
+        }
+    }
+
+    // Selected node label chip — ID + summary excerpt in cyan
+    if let Some(sel_id) = sel {
+        if let Some(&sp) = pos_map.get(sel_id) {
+            if let Some(node) = graph.nodes.get(sel_id) {
+                if !sel_id.starts_with("root_") {
+                    let type_name = format!("{:?}", node.node_type).to_lowercase();
+                    let summary_short = if node.summary.len() > 28 {
+                        format!("{}…", &node.summary[..26])
+                    } else {
+                        node.summary.clone()
+                    };
+                    let label = format!("{type_name}  {summary_short}");
+                    let chip_w = label.len() as f32 * 5.8 + 16.0;
+                    let chip_h = 18.0_f32;
+                    let r = graph::node_radius(sel_id, graph, bl) * zoom;
+                    let chip_rect = egui::Rect::from_center_size(
+                        egui::pos2(sp.x, sp.y - r - 14.0),
+                        egui::vec2(chip_w, chip_h),
+                    );
+                    painter.rect_filled(chip_rect, 3.0_f32, Color32::from_rgb(0x06, 0x2b, 0x33));
+                    painter.rect_stroke(chip_rect, 3.0_f32,
+                        Stroke::new(1.0, Color32::from_rgb(0x22, 0xd3, 0xee)));
+                    painter.text(chip_rect.center(), egui::Align2::CENTER_CENTER,
+                        &label, egui::FontId::proportional(9.5),
+                        Color32::from_rgb(0x22, 0xd3, 0xee));
+                }
+            }
         }
     }
 
