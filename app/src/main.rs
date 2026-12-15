@@ -172,6 +172,8 @@ pub struct SynapseApp {
     pub node_hover_t:  HashMap<String, f32>,
     // Double-click target for zoom-to-node
     pub zoom_to_node: Option<String>,
+    // Fit all nodes into view on next frame
+    pub needs_zoom_fit: bool,
     // Multi-project
     pub projects:          Vec<ProjectEntry>,
     pub selected_project:  usize,
@@ -236,6 +238,7 @@ impl SynapseApp {
             hover_since:   HashMap::new(),
             node_hover_t:  HashMap::new(),
             zoom_to_node:  None,
+            needs_zoom_fit: false,
             projects:         vec![],
             selected_project: 0,
             project_graphs:   HashMap::new(),
@@ -379,6 +382,7 @@ impl SynapseApp {
         } else {
             self.pan  = egui::Vec2::ZERO;
             self.zoom = 1.0;
+            self.needs_zoom_fit = true;
         }
         self.active_types.clear();
         self.active_claudes.clear();

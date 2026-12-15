@@ -292,12 +292,29 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     let world_bounds: Option<(f32, f32, f32, f32)> = if app.sim.nodes.is_empty() {
         None
     } else {
-        let wx_min = app.sim.nodes.iter().map(|n| n.pos.x).fold(f32::INFINITY, f32::min) - 60.0;
+        let wx_min = app.sim.nodes.iter().map(|n| n.pos.x).fold(f32::INFINITY,     f32::min) - 60.0;
         let wx_max = app.sim.nodes.iter().map(|n| n.pos.x).fold(f32::NEG_INFINITY, f32::max) + 60.0;
-        let wy_min = app.sim.nodes.iter().map(|n| n.pos.y).fold(f32::INFINITY, f32::min) - 60.0;
+        let wy_min = app.sim.nodes.iter().map(|n| n.pos.y).fold(f32::INFINITY,     f32::min) - 60.0;
         let wy_max = app.sim.nodes.iter().map(|n| n.pos.y).fold(f32::NEG_INFINITY, f32::max) + 60.0;
         Some((wx_min, wx_max, wy_min, wy_max))
     };
+
+    // Zoom-to-fit: triggered by F key or needs_zoom_fit flag (set on first project load)
+    let fit_key = ui.ctx().input(|i| i.key_pressed(egui::Key::F));
+    if (fit_key || app.needs_zoom_fit) {
+        app.needs_zoom_fit = false;
+        if let Some((wx_min, wx_max, wy_min, wy_max)) = world_bounds {
+            let w = wx_max - wx_min;
+            let h = wy_max - wy_min;
+            let pad = 60.0_f32;
+            let zoom_x = (rect.width()  - pad * 2.0) / w.max(1.0);
+            let zoom_y = (rect.height() - pad * 2.0) / h.max(1.0);
+            app.zoom = zoom_x.min(zoom_y).clamp(0.08, 4.0);
+            let world_cx = (wx_min + wx_max) * 0.5;
+            let world_cy = (wy_min + wy_max) * 0.5;
+            app.pan = Vec2::new(-world_cx * app.zoom, -world_cy * app.zoom);
+        }
+    }
 
     // Minimap click/drag → pan canvas (handle before hit tests so it doesn't select nodes)
     let pointer_in_mm = hover_pos.map(|p| mm_rect.contains(p)).unwrap_or(false);

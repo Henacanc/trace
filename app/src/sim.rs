@@ -47,13 +47,13 @@ impl ForceSimulation {
         let alpha = self.alpha;
         let n = self.nodes.len();
 
-        // Repulsion: all pairs
+        // Repulsion: all pairs (positive = push apart)
         let mut forces = vec![Vec2::ZERO; n];
         for i in 0..n {
             for j in (i + 1)..n {
                 let d = self.nodes[i].pos - self.nodes[j].pos;
                 let dist = d.length().max(1.0);
-                let f = -800.0 / (dist * dist) * alpha;
+                let f = 800.0 / (dist * dist) * alpha; // positive: pushes apart
                 let dir = d / dist;
                 if !self.nodes[i].fixed { forces[i] += dir * f; }
                 if !self.nodes[j].fixed { forces[j] -= dir * f; }
@@ -85,7 +85,9 @@ impl ForceSimulation {
             if node.fixed { continue; }
             node.vel += forces[i];
             node.vel += (Vec2::ZERO - node.pos) * 0.015 * alpha;
-            node.vel *= 0.65; // slightly less damping — motion persists at steady state
+            node.vel *= 0.65;
+            let spd = node.vel.length();
+            if spd > 30.0 { node.vel = node.vel / spd * 30.0; } // prevent runaway
             node.pos += node.vel;
         }
 
