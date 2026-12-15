@@ -73,26 +73,38 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                                 ui.add_space(26.0);
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
-                                    ui.add_space(6.0);
-                                    let name_col = if is_sel { Color32::from_gray(236) } else { Color32::from_gray(180) };
+                                    ui.add_space(7.0);
+                                    // T1 selected, T2 unselected
+                                    let name_col = if is_sel {
+                                        Color32::from_rgb(0xf4, 0xf4, 0xf5)
+                                    } else {
+                                        Color32::from_rgb(0x8b, 0x8b, 0x97)
+                                    };
                                     ui.add(Label::new(RichText::new(&display_name)
                                         .font(FontId::proportional(12.0))
                                         .color(fade(name_col, t)))
                                         .wrap_mode(TextWrapMode::Wrap));
                                     ui.add(Label::new(RichText::new(format!("{node_count} nodes  ·  {ago}"))
                                         .font(FontId::proportional(10.0))
-                                        .color(fade(Color32::from_gray(90), t)))
+                                        .color(fade(Color32::from_rgb(0x4b, 0x4b, 0x56), t)))
                                         .wrap_mode(TextWrapMode::Wrap));
-                                    ui.add_space(6.0);
+                                    ui.add_space(7.0);
                                 });
                             });
                         });
                         let row_rect = inner.response.rect;
                         let resp = ui.interact(row_rect, ui.id().with(("proj", idx)), egui::Sense::click());
                         if is_sel {
-                            ui.painter().rect_filled(row_rect, 2.0_f32, Color32::from_white_alpha(14));
+                            // Indigo tint fill
+                            ui.painter().rect_filled(row_rect, 0.0_f32,
+                                Color32::from_rgba_premultiplied(99, 102, 241, 18));
+                            // 2px left accent strip
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(row_rect.min, egui::vec2(2.0, row_rect.height())),
+                                0.0_f32, Color32::from_rgb(0x63, 0x66, 0xf1),
+                            );
                         } else if resp.hovered() {
-                            ui.painter().rect_filled(row_rect, 2.0_f32, Color32::from_white_alpha(6));
+                            ui.painter().rect_filled(row_rect, 0.0_f32, Color32::from_white_alpha(5));
                         }
                         ui.painter().circle_filled(
                             egui::pos2(row_rect.min.x + 14.0, row_rect.center().y),
@@ -470,7 +482,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
 
 
 fn collapsible_section(ui: &mut Ui, app: &mut SynapseApp, label: &'static str) -> bool {
-    ui.add_space(12.0);
+    ui.add_space(10.0);
     let is_collapsed = app.sidebar_collapsed.contains(label);
     let chevron = if is_collapsed { "▶" } else { "▼" };
     let (rect, resp) = ui.allocate_exact_size(
@@ -483,15 +495,15 @@ fn collapsible_section(ui: &mut Ui, app: &mut SynapseApp, label: &'static str) -
         egui::pos2(rect.min.x + 10.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         format!("{chevron}  {label}"),
-        FontId::proportional(10.0),
-        Color32::from_gray(75),
+        FontId::proportional(9.5),
+        Color32::from_rgb(0x4b, 0x4b, 0x56), // zinc-600 — T3
     );
     if resp.clicked() {
         if is_collapsed { app.sidebar_collapsed.remove(label); }
         else            { app.sidebar_collapsed.insert(label); }
     }
     ui.add_space(2.0);
-    !is_collapsed // return true if expanded
+    !is_collapsed
 }
 
 fn dot(ui: &mut Ui, color: Color32) {

@@ -11,9 +11,9 @@ use std::time::{Duration, Instant, SystemTime};
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
-pub const BG_PANEL: Color32  = Color32::from_rgb(0x0d, 0x0d, 0x1a);
-pub const BG_CANVAS: Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0f);
-pub const BG_BORDER: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x30);
+pub const BG_PANEL:  Color32 = Color32::from_rgb(0x0f, 0x0f, 0x11); // zinc-900 panel
+pub const BG_CANVAS: Color32 = Color32::from_rgb(0x09, 0x09, 0x0b); // zinc-950 canvas
+pub const BG_BORDER: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x24); // visible border
 
 // ── View state ─────────────────────────────────────────────────────────────
 
@@ -595,26 +595,32 @@ impl eframe::App for SynapseApp {
                             Color32::from_white_alpha(20),
                         );
                     } else {
-                        // Breadcrumb back-to-home button
+                        // Breadcrumb — "← All Projects"
                         let (bc_rect, bc_resp) = ui.allocate_exact_size(
-                            egui::vec2(260.0, 40.0), egui::Sense::click(),
+                            egui::vec2(260.0, 44.0), egui::Sense::click(),
                         );
-                        if bc_resp.hovered() {
+                        let hov = bc_resp.hovered();
+                        // Hover fill
+                        if hov {
                             ui.painter().rect_filled(bc_rect, 0.0_f32, Color32::from_white_alpha(6));
                         }
-                        // Accent dot
-                        ui.painter().circle_filled(
-                            egui::pos2(bc_rect.min.x + 14.0, bc_rect.center().y),
-                            2.5_f32, Color32::from_gray(if bc_resp.hovered() { 140 } else { 80 }),
-                        );
+                        // "‹" chevron
                         ui.painter().text(
-                            egui::pos2(bc_rect.min.x + 26.0, bc_rect.center().y),
+                            egui::pos2(bc_rect.min.x + 14.0, bc_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "‹",
+                            egui::FontId::proportional(16.0),
+                            Color32::from_gray(if hov { 160 } else { 80 }),
+                        );
+                        // Label
+                        ui.painter().text(
+                            egui::pos2(bc_rect.min.x + 28.0, bc_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             "All Projects",
                             egui::FontId::proportional(12.0),
-                            Color32::from_gray(if bc_resp.hovered() { 180 } else { 120 }),
+                            Color32::from_gray(if hov { 190 } else { 130 }),
                         );
-                        // Bottom separator line
+                        // Bottom separator
                         ui.painter().line_segment(
                             [egui::pos2(bc_rect.min.x, bc_rect.max.y - 1.0),
                              egui::pos2(bc_rect.max.x, bc_rect.max.y - 1.0)],

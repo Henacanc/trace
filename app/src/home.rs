@@ -6,21 +6,40 @@ use egui::{Color32, FontId, Rect, Stroke, Vec2};
 
 use crate::{graph, ProjectEntry};
 
-// ── Palette ────────────────────────────────────────────────────────────────
+// ── Design system ─────────────────────────────────────────────────────────────
+// Zinc-dark world — Linear/Raycast inspired.
 
-const CANVAS_BG:    Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0f);
-const CARD_BG:      Color32 = Color32::from_rgb(0x10, 0x10, 0x1a);
-const CARD_BG_HOV:  Color32 = Color32::from_rgb(0x17, 0x17, 0x27);
-const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xea, 0xea, 0xf2);
-const TEXT_SECOND:  Color32 = Color32::from_rgb(0x78, 0x78, 0x96);
-const TEXT_MUTED:   Color32 = Color32::from_rgb(0x3a, 0x3a, 0x54);
-const TOPBAR_H:     f32     = 52.0;
-const CARD_W:       f32     = 300.0;
-const CARD_H:       f32     = 240.0;
-const CARD_GAP:     f32     = 24.0;
-const CARD_RADIUS:  f32     = 10.0;
+// Canvas layers
+const BG:       Color32 = Color32::from_rgb(0x09, 0x09, 0x0b);
+const SURFACE:  Color32 = Color32::from_rgb(0x0f, 0x0f, 0x11);
+const CARD_BG:  Color32 = Color32::from_rgb(0x14, 0x14, 0x17);
+const CARD_HOV: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x21);
+const MM_BG:    Color32 = Color32::from_rgb(0x0c, 0x0c, 0x0e); // minimap inner bg
 
-// ── Card minimap snapshot ──────────────────────────────────────────────────
+// Text
+const T1:  Color32 = Color32::from_rgb(0xf4, 0xf4, 0xf5); // zinc-100 — primary
+const T2:  Color32 = Color32::from_rgb(0x8b, 0x8b, 0x97); // subdued
+const T3:  Color32 = Color32::from_rgb(0x4b, 0x4b, 0x56); // zinc-600 — muted
+
+// Accent palette
+const ACCENT:  Color32 = Color32::from_rgb(0x63, 0x66, 0xf1); // indigo-500
+const DANGER:  Color32 = Color32::from_rgb(0xf8, 0x71, 0x71); // red-400
+const SUCCESS: Color32 = Color32::from_rgb(0x34, 0xd3, 0x99); // emerald-400
+
+// Layout
+const TOPBAR_H:  f32 = 48.0;
+const CARD_W:    f32 = 300.0;
+const CARD_H:    f32 = 268.0;
+const CARD_GAP:  f32 = 20.0;
+const CARD_R:    f32 = 8.0;
+
+// Card internal zones (all in local card-relative Y)
+const HEADER_H:  f32 = 50.0;
+const MM_H:      f32 = 158.0; // minimap zone height
+const TBAR_H:    f32 = 2.0;   // type bar
+const FOOTER_H:  f32 = CARD_H - HEADER_H - MM_H - TBAR_H; // ~58px
+
+// ── Card minimap snapshot ─────────────────────────────────────────────────────
 
 pub struct CardSnapshot {
     pub project_graph: String,
@@ -45,7 +64,7 @@ impl CardSnapshot {
     }
 }
 
-// ── Home screen state ──────────────────────────────────────────────────────
+// ── Home screen state ─────────────────────────────────────────────────────────
 
 pub struct HomeState {
     pub snapshots:    HashMap<String, CardSnapshot>,
@@ -65,7 +84,7 @@ impl HomeState {
     }
 }
 
-// ── Home screen render ─────────────────────────────────────────────────────
+// ── Home screen render ────────────────────────────────────────────────────────
 
 pub fn paint_home(
     ui: &mut egui::Ui,
@@ -76,7 +95,6 @@ pub fn paint_home(
 ) -> HomeAction {
     let mut action = HomeAction::None;
 
-    // Refresh snapshots
     for p in projects {
         state.ensure_snapshot(&p.graph);
         if let Some(snap) = state.snapshots.get_mut(&p.graph) {
@@ -86,40 +104,29 @@ pub fn paint_home(
 
     let available = ui.available_rect_before_wrap();
 
-    // Fill canvas
-    ui.painter().rect_filled(available, 0.0_f32, CANVAS_BG);
+    // Canvas fill
+    ui.painter().rect_filled(available, 0.0_f32, BG);
 
-    // ── Top bar (allocated outside scroll area so it stays fixed) ──────────
+    // Top bar
     let topbar_rect = Rect::from_min_size(available.min, Vec2::new(available.width(), TOPBAR_H));
-    ui.allocate_rect(topbar_rect, egui::Sense::hover()); // reserve space
-    paint_topbar(ui.painter(), topbar_rect, projects.len(), anim_time);
+    ui.allocate_rect(topbar_rect, egui::Sense::hover());
+    paint_topbar(ui, topbar_rect, projects.len(), &mut action);
 
-    // [+] button at top-right
-    let plus_size = 28.0_f32;
-    let plus_rect = Rect::from_min_size(
-        egui::pos2(available.max.x - 16.0 - plus_size, available.min.y + (TOPBAR_H - plus_size) / 2.0),
-        Vec2::splat(plus_size),
-    );
-    let plus_resp = ui.allocate_rect(plus_rect, egui::Sense::click());
-    let plus_hov = plus_resp.hovered();
-    paint_plus_button(ui.painter(), plus_rect, plus_hov);
-    if plus_resp.clicked() { action = HomeAction::AddProject; }
-
-    // ── Empty state ────────────────────────────────────────────────────────
+    // Empty state
     if projects.is_empty() {
-        let center = egui::pos2(available.center().x, available.center().y + 20.0);
         let p = ui.painter();
-        p.text(egui::pos2(center.x, center.y - 48.0), egui::Align2::CENTER_CENTER,
-            "⬡", FontId::proportional(56.0), Color32::from_rgb(0x22, 0x22, 0x36));
-        p.text(egui::pos2(center.x, center.y), egui::Align2::CENTER_CENTER,
-            "No projects yet", FontId::proportional(16.0), TEXT_SECOND);
-        p.text(egui::pos2(center.x, center.y + 26.0), egui::Align2::CENTER_CENTER,
-            "Run synapse init in a project folder to get started", FontId::proportional(11.0), TEXT_MUTED);
+        let cx = available.center().x;
+        let cy = available.center().y + 20.0;
+        p.text(egui::pos2(cx, cy - 44.0), egui::Align2::CENTER_CENTER,
+            "⬡", FontId::proportional(48.0), T3);
+        p.text(egui::pos2(cx, cy + 4.0), egui::Align2::CENTER_CENTER,
+            "No projects yet", FontId::proportional(15.0), T2);
+        p.text(egui::pos2(cx, cy + 26.0), egui::Align2::CENTER_CENTER,
+            "Run synapse init in a project folder to get started",
+            FontId::proportional(11.0), T3);
         return action;
     }
 
-    // ── Card grid ──────────────────────────────────────────────────────────
-    // Only top-level projects on home screen (subprojects inside their parent card)
     let display_projects: Vec<&ProjectEntry> = projects.iter()
         .filter(|p| p.parent.is_none())
         .collect();
@@ -132,8 +139,7 @@ pub fn paint_home(
         .id_source("home_scroll")
         .auto_shrink([false; 2])
         .show(ui, |ui| {
-            ui.add_space(32.0);
-
+            ui.add_space(28.0);
             let grid_start_y = ui.cursor().min.y;
 
             for (i, proj) in display_projects.iter().enumerate() {
@@ -143,7 +149,7 @@ pub fn paint_home(
                 let y = grid_start_y + row as f32 * (CARD_H + CARD_GAP);
                 let card_rect = Rect::from_min_size(egui::pos2(x, y), Vec2::new(CARD_W, CARD_H));
 
-                // Hover animation
+                // Hover spring (smooth lerp)
                 let prev_t = state.hover_t.get(&proj.graph).copied().unwrap_or(0.0);
                 let hovered = ui.rect_contains_pointer(card_rect);
                 let target  = if hovered { 1.0_f32 } else { 0.0_f32 };
@@ -164,7 +170,6 @@ pub fn paint_home(
                 }
             }
 
-            // Reserve full height so scroll works
             let rows = (display_projects.len() + cols - 1) / cols;
             let content_h = rows as f32 * (CARD_H + CARD_GAP) + 48.0;
             let already_used = ui.cursor().min.y - grid_start_y;
@@ -174,61 +179,93 @@ pub fn paint_home(
     action
 }
 
-// ── Top bar ────────────────────────────────────────────────────────────────
+// ── Topbar ────────────────────────────────────────────────────────────────────
 
-fn paint_topbar(painter: &egui::Painter, rect: Rect, project_count: usize, _t: f32) {
-    // Full-width separator at bottom
-    painter.line_segment(
+fn paint_topbar(ui: &mut egui::Ui, rect: Rect, project_count: usize, action: &mut HomeAction) {
+    let mid_y  = rect.center().y;
+    let left_x = rect.min.x + 20.0;
+
+    // "+" button — allocate first so we have interaction state before painting
+    let btn_w = 72.0_f32;
+    let btn_h = 28.0_f32;
+    let btn_rect = Rect::from_min_size(
+        egui::pos2(rect.max.x - 20.0 - btn_w, mid_y - btn_h / 2.0),
+        Vec2::new(btn_w, btn_h),
+    );
+    let btn_resp = ui.allocate_rect(btn_rect, egui::Sense::click());
+    let btn_hov     = btn_resp.hovered();
+    let btn_clicked = btn_resp.clicked();
+
+    // Now paint everything
+    let p = ui.painter();
+
+    // Surface fill
+    p.rect_filled(rect, 0.0_f32, SURFACE);
+
+    // Bottom border
+    p.line_segment(
         [egui::pos2(rect.min.x, rect.max.y - 1.0),
          egui::pos2(rect.max.x, rect.max.y - 1.0)],
-        Stroke::new(1.0_f32, Color32::from_white_alpha(12)),
+        Stroke::new(1.0_f32, Color32::from_white_alpha(10)),
     );
 
-    let left_x = rect.min.x + 24.0;
-    let mid_y  = rect.center().y;
+    // Brand dot
+    p.circle_filled(egui::pos2(left_x + 5.0, mid_y), 3.5_f32, ACCENT);
 
-    // Wordmark — proportional, sharper hierarchy
-    painter.text(
-        egui::pos2(left_x, mid_y),
+    // "Synapse" wordmark
+    p.text(
+        egui::pos2(left_x + 16.0, mid_y),
         egui::Align2::LEFT_CENTER,
-        "SYNAPSE",
+        "Synapse",
         FontId::proportional(14.0),
-        TEXT_PRIMARY,
+        T1,
     );
 
-    // project count badge
+    // Project count chip
     if project_count > 0 {
-        let badge_x = left_x + 76.0;
-        // Badge pill background
-        let badge_text = format!("{project_count}");
-        let bw = badge_text.len() as f32 * 7.0 + 12.0;
-        let bh = 16.0_f32;
-        let br = Rect::from_center_size(
-            egui::pos2(badge_x + bw / 2.0 - 6.0, mid_y),
-            Vec2::new(bw, bh),
+        let chip_x = left_x + 88.0;
+        let label = format!("{project_count}");
+        let chip_w = label.len() as f32 * 7.0 + 16.0;
+        let chip_rect = Rect::from_center_size(
+            egui::pos2(chip_x + chip_w / 2.0 - 8.0, mid_y),
+            Vec2::new(chip_w, 18.0),
         );
-        painter.rect_filled(br, 4.0_f32, Color32::from_white_alpha(10));
-        painter.text(
-            egui::pos2(badge_x, mid_y),
-            egui::Align2::LEFT_CENTER,
-            &badge_text,
-            FontId::proportional(10.5),
-            TEXT_SECOND,
-        );
+        p.rect_filled(chip_rect, 9.0_f32, Color32::from_white_alpha(8));
+        p.text(egui::pos2(chip_rect.center().x, mid_y),
+            egui::Align2::CENTER_CENTER,
+            &label, FontId::proportional(10.0), T2);
     }
+
+    // "+" button paint
+    let btn_col = if btn_hov { Color32::from_white_alpha(16) } else { Color32::from_white_alpha(8) };
+    p.rect_filled(btn_rect, 6.0_f32, btn_col);
+    p.rect_stroke(btn_rect, 6.0_f32, Stroke::new(1.0_f32, Color32::from_white_alpha(14)));
+    p.text(btn_rect.center(), egui::Align2::CENTER_CENTER,
+        "+ Project", FontId::proportional(11.0),
+        if btn_hov { T2 } else { T3 });
+    if btn_clicked { *action = HomeAction::AddProject; }
 }
 
-fn paint_plus_button(painter: &egui::Painter, rect: Rect, hovered: bool) {
-    let alpha = if hovered { 50u8 } else { 20u8 };
-    painter.rect_filled(rect, 6.0_f32, Color32::from_white_alpha(alpha));
-    let c = rect.center();
-    let arm = 7.0_f32;
-    let col = Color32::from_white_alpha(if hovered { 220 } else { 100 });
-    painter.line_segment([egui::pos2(c.x - arm, c.y), egui::pos2(c.x + arm, c.y)], Stroke::new(1.5_f32, col));
-    painter.line_segment([egui::pos2(c.x, c.y - arm), egui::pos2(c.x, c.y + arm)], Stroke::new(1.5_f32, col));
-}
+// ── Card painter ──────────────────────────────────────────────────────────────
 
-// ── Card painter ───────────────────────────────────────────────────────────
+fn project_accent(proj: &ProjectEntry, is_active: bool, has_sg: bool) -> Color32 {
+    if has_sg { return DANGER; }
+    if is_active { return SUCCESS; }
+    // Parse hex color if provided
+    if let Some(ref hex) = proj.color {
+        let h = hex.trim_start_matches('#');
+        if h.len() == 6 {
+            if let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&h[0..2], 16),
+                u8::from_str_radix(&h[2..4], 16),
+                u8::from_str_radix(&h[4..6], 16),
+            ) {
+                return Color32::from_rgb(r, g, b);
+            }
+        }
+    }
+    ACCENT
+}
 
 fn paint_card(
     painter: &egui::Painter,
@@ -236,119 +273,183 @@ fn paint_card(
     snap: Option<&CardSnapshot>,
     rect: Rect,
     is_active: bool,
-    has_safeguards: bool,
+    has_sg: bool,
     hover_t: f32,
     anim_time: f32,
 ) {
-    // Card background — lerp between resting and hover color
-    let bg = lerp_color(CARD_BG, CARD_BG_HOV, hover_t);
-    painter.rect_filled(rect, CARD_RADIUS, bg);
+    let accent = project_accent(proj, is_active, has_sg);
 
-    // Always-on subtle border — 1px white at low alpha, brightens on hover
-    let border_alpha = 8u8 + (hover_t * 18.0) as u8;
-    let border_color = if has_safeguards {
-        Color32::from_rgba_premultiplied(180, 40, 40, border_alpha.saturating_add(8))
-    } else if is_active {
-        Color32::from_rgba_premultiplied(40, 180, 90, border_alpha.saturating_add(4))
-    } else {
-        Color32::from_white_alpha(border_alpha)
-    };
-    painter.rect_stroke(rect, CARD_RADIUS, Stroke::new(1.0_f32, border_color));
+    // ── Background
+    let bg = lerp_color(CARD_BG, CARD_HOV, hover_t);
+    painter.rect_filled(rect, CARD_R, bg);
 
-    // Minimap area: top 55% — leaves more room for 3-line info
-    let mm_h    = rect.height() * 0.55;
-    let mm_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), mm_h));
-    // Clip minimap to card top corners
-    paint_minimap(painter, snap, mm_rect, hover_t, anim_time, rect);
+    // ── Outer border (1px, brightens on hover)
+    let border_a = 10u8 + (hover_t * 16.0) as u8;
+    painter.rect_stroke(rect, CARD_R, Stroke::new(1.0_f32, Color32::from_white_alpha(border_a)));
 
-    // Thin type-color bar at the minimap/info boundary
+    // ── Left accent strip (3px, full height)
+    let strip_rect = Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height()));
+    let strip_a = 180u8 + (hover_t * 50.0) as u8;
+    painter.rect_filled(strip_rect, CARD_R, accent.gamma_multiply(strip_a as f32 / 255.0));
+
+    // ── Zone rects
+    let header_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), HEADER_H));
+    let mm_rect     = Rect::from_min_size(
+        egui::pos2(rect.min.x, rect.min.y + HEADER_H),
+        Vec2::new(rect.width(), MM_H),
+    );
+    let tbar_rect   = Rect::from_min_size(
+        egui::pos2(rect.min.x, rect.min.y + HEADER_H + MM_H),
+        Vec2::new(rect.width(), TBAR_H),
+    );
+    let footer_rect = Rect::from_min_size(
+        egui::pos2(rect.min.x, rect.min.y + HEADER_H + MM_H + TBAR_H),
+        Vec2::new(rect.width(), FOOTER_H),
+    );
+
+    // ── Header
+    paint_card_header(painter, proj, snap, header_rect, accent, is_active, has_sg, hover_t, anim_time);
+
+    // ── Header/minimap separator
+    painter.line_segment(
+        [egui::pos2(rect.min.x, mm_rect.min.y),
+         egui::pos2(rect.max.x, mm_rect.min.y)],
+        Stroke::new(1.0_f32, Color32::from_white_alpha(8)),
+    );
+
+    // ── Minimap
+    paint_minimap(painter, snap, mm_rect, hover_t, anim_time);
+
+    // ── Type bar
     if let Some(g) = snap.and_then(|s| s.graph.as_ref()) {
-        paint_type_bar(painter, g, Rect::from_min_size(
-            egui::pos2(rect.min.x, mm_rect.max.y - 2.0),
-            Vec2::new(rect.width(), 2.0),
-        ));
+        paint_type_bar(painter, g, tbar_rect);
     }
 
-    // ── Info section — clip to card so long names can't overflow ────────────
-    let info_rect = Rect::from_min_max(
-        egui::pos2(rect.min.x, mm_rect.max.y),
-        rect.max,
-    );
-    let painter = painter.with_clip_rect(info_rect);
-    let info_x = rect.min.x + 16.0;
-    let info_y = mm_rect.max.y + 16.0;
+    // ── Footer
+    paint_card_footer(painter, proj, snap, footer_rect, is_active, has_sg, anim_time);
+}
 
-    // Line 1 — project name (primary, largest)
+fn paint_card_header(
+    painter: &egui::Painter,
+    proj: &ProjectEntry,
+    _snap: Option<&CardSnapshot>,
+    rect: Rect,
+    accent: Color32,
+    _is_active: bool,
+    has_sg: bool,
+    hover_t: f32,
+    _anim_time: f32,
+) {
+    // Header background — very subtle accent tint on hover
+    let tint_a = (hover_t * 12.0) as u8;
+    if tint_a > 0 {
+        painter.rect_filled(
+            Rect::from_min_max(
+                egui::pos2(rect.min.x + 3.0, rect.min.y), // skip over left accent strip
+                rect.max,
+            ),
+            egui::Rounding { nw: CARD_R, ne: CARD_R, sw: 0.0, se: 0.0 },
+            accent.gamma_multiply(tint_a as f32 / 255.0),
+        );
+    }
+
+    // Project name — start after the 3px accent strip with 14px padding
+    let text_x = rect.min.x + 3.0 + 14.0;
+    let mid_y  = rect.center().y;
+
     let icon = proj.icon.as_deref().unwrap_or("");
     let display_name = if icon.is_empty() {
         proj.name.clone()
     } else {
         format!("{icon}  {}", proj.name)
     };
-    painter.text(
-        egui::pos2(info_x, info_y),
-        egui::Align2::LEFT_TOP,
+
+    // Clip header text so long names don't overflow into safeguard area
+    let text_clip = painter.with_clip_rect(Rect::from_min_max(
+        egui::pos2(text_x, rect.min.y),
+        egui::pos2(rect.max.x - 48.0, rect.max.y),
+    ));
+    text_clip.text(
+        egui::pos2(text_x, mid_y),
+        egui::Align2::LEFT_CENTER,
         &display_name,
         FontId::proportional(13.0),
-        TEXT_PRIMARY,
+        T1,
     );
+
+    // Right side: safeguard badge or activity status
+    if has_sg {
+        painter.text(
+            egui::pos2(rect.max.x - 14.0, mid_y),
+            egui::Align2::RIGHT_CENTER,
+            "⚠",
+            FontId::proportional(12.0),
+            DANGER,
+        );
+    }
+}
+
+fn paint_card_footer(
+    painter: &egui::Painter,
+    proj: &ProjectEntry,
+    snap: Option<&CardSnapshot>,
+    rect: Rect,
+    is_active: bool,
+    has_sg: bool,
+    anim_time: f32,
+) {
+    // Footer separator (already rendered as type bar or line)
+    let pad_x = 3.0 + 14.0;
+    let left_x = rect.min.x + pad_x;
+    let mid_y  = rect.center().y;
 
     let node_count = snap.and_then(|s| s.graph.as_ref())
         .map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count())
         .unwrap_or(0);
     let agent_count = snap.and_then(|s| s.graph.as_ref())
         .map(|g| g.meta.claudes.len()).unwrap_or(0);
-    let ago = crate::time_ago(&proj.last_active);
 
-    // Line 2 — node + agent counts (secondary)
-    let stats_line = if agent_count > 0 {
-        let n_word = if node_count == 1 { "node" } else { "nodes" };
-        let a_word = if agent_count == 1 { "agent" } else { "agents" };
-        format!("{node_count} {n_word}  ·  {agent_count} {a_word}")
+    // Left: node stats
+    let stats_text = if agent_count > 0 {
+        format!("{node_count} nodes  ·  {agent_count} agents")
     } else {
-        let n_word = if node_count == 1 { "node" } else { "nodes" };
-        format!("{node_count} {n_word}")
+        format!("{node_count} nodes")
     };
     painter.text(
-        egui::pos2(info_x, info_y + 20.0),
-        egui::Align2::LEFT_TOP,
-        &stats_line,
-        FontId::proportional(11.0),
-        TEXT_SECOND,
+        egui::pos2(left_x, mid_y),
+        egui::Align2::LEFT_CENTER,
+        &stats_text,
+        FontId::proportional(10.0),
+        T3,
     );
 
-    // Line 3 — time ago (muted, smallest)
+    // Right: time ago
+    let ago = crate::time_ago(&proj.last_active);
     painter.text(
-        egui::pos2(info_x, info_y + 36.0),
-        egui::Align2::LEFT_TOP,
+        egui::pos2(rect.max.x - 14.0, mid_y),
+        egui::Align2::RIGHT_CENTER,
         &ago,
         FontId::proportional(10.0),
-        TEXT_MUTED,
+        T3,
     );
 
-    // Safeguard indicator (top-right of info section)
-    if has_safeguards {
-        let sg_count = snap.and_then(|s| s.graph.as_ref())
-            .map(|g| graph::safeguard_count(g)).unwrap_or(0);
-        painter.text(
-            egui::pos2(rect.max.x - 14.0, info_y + 2.0),
-            egui::Align2::RIGHT_TOP,
-            format!("⚠ {sg_count}"),
-            FontId::proportional(9.5),
-            Color32::from_rgb(0xff, 0x55, 0x55),
-        );
-    }
-
-    // Active pulse dot (bottom-right, tiny)
-    if is_active {
-        let pulse = 0.55 + 0.45 * (anim_time * std::f32::consts::PI * 1.4).sin();
-        let dot_col = Color32::from_rgba_premultiplied(50, 200, 90, (pulse * 220.0) as u8);
+    // Active pulse dot (top-right of footer)
+    if is_active || has_sg {
+        let dot_color = if has_sg {
+            let pulse = 0.5 + 0.5 * (anim_time * std::f32::consts::PI * 1.2).sin();
+            Color32::from_rgba_premultiplied(248, 113, 113, (pulse * 220.0) as u8)
+        } else {
+            let pulse = 0.6 + 0.4 * (anim_time * std::f32::consts::PI * 1.4).sin();
+            Color32::from_rgba_premultiplied(52, 211, 153, (pulse * 200.0) as u8)
+        };
         painter.circle_filled(
-            egui::pos2(rect.max.x - 14.0, rect.max.y - 14.0),
-            3.5, dot_col,
+            egui::pos2(rect.max.x - 14.0, rect.min.y + 10.0),
+            3.0, dot_color,
         );
     }
 }
+
+// ── Minimap ───────────────────────────────────────────────────────────────────
 
 fn paint_minimap(
     painter: &egui::Painter,
@@ -356,16 +457,33 @@ fn paint_minimap(
     rect: Rect,
     hover_t: f32,
     anim_time: f32,
-    card_rect: Rect,
 ) {
-    // Dark minimap bg, clipped to top corners of the card
-    // We draw a clip-less rounded rect for the bg
-    let mm_bg = Color32::from_rgb(0x08, 0x08, 0x0e);
-    // Top-rounded rect for minimap area
+    // Minimap background — full bleed, no radius
+    painter.rect_filled(rect, 0.0_f32, MM_BG);
+
+    // Subtle vignette: slightly darker at the edges
+    // (approximated by drawing semi-transparent edges)
+    let vignette_a = 20u8;
+    let vw = 20.0_f32;
+    // Left edge
     painter.rect_filled(
-        Rect::from_min_max(card_rect.min, egui::pos2(card_rect.max.x, rect.max.y + CARD_RADIUS)),
-        CARD_RADIUS,
-        mm_bg,
+        Rect::from_min_size(rect.min, Vec2::new(vw, rect.height())),
+        0.0_f32, Color32::from_black_alpha(vignette_a),
+    );
+    // Right edge
+    painter.rect_filled(
+        Rect::from_min_size(egui::pos2(rect.max.x - vw, rect.min.y), Vec2::new(vw, rect.height())),
+        0.0_f32, Color32::from_black_alpha(vignette_a),
+    );
+    // Top edge
+    painter.rect_filled(
+        Rect::from_min_size(rect.min, Vec2::new(rect.width(), 12.0)),
+        0.0_f32, Color32::from_black_alpha(vignette_a),
+    );
+    // Bottom edge
+    painter.rect_filled(
+        Rect::from_min_size(egui::pos2(rect.min.x, rect.max.y - 12.0), Vec2::new(rect.width(), 12.0)),
+        0.0_f32, Color32::from_black_alpha(vignette_a),
     );
 
     let Some(snap) = snap else {
@@ -379,75 +497,71 @@ fn paint_minimap(
 
     let mut non_root: Vec<&graph::Node> = g.nodes.values()
         .filter(|n| !n.id.starts_with("root_")).collect();
-    // Sort by ID so the golden-angle spiral is frame-stable (HashMap order is not)
     non_root.sort_by_key(|n| n.id.as_str());
     if non_root.is_empty() { return; }
 
-    // Layout: organic scatter using golden-angle spiral placement
-    // This avoids grid rigidity while remaining deterministic
-    let count  = non_root.len();
-    let pad    = 14.0_f32;
-    let inner  = Rect::from_min_max(
+    let count = non_root.len();
+    let pad   = 16.0_f32;
+    let inner = Rect::from_min_max(
         egui::pos2(rect.min.x + pad, rect.min.y + pad),
         egui::pos2(rect.max.x - pad, rect.max.y - pad),
     );
-    let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt()); // ~137.5°
+    let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
     let cx = inner.center().x;
     let cy = inner.center().y;
-    let max_r = (inner.width().min(inner.height()) / 2.0) * 0.88;
+    let max_r = (inner.width().min(inner.height()) / 2.0) * 0.86;
 
     for (i, node) in non_root.iter().enumerate() {
-        let t = i as f32 / count.max(1) as f32;
+        let t     = i as f32 / count.max(1) as f32;
         let angle = i as f32 * golden;
         let radius = max_r * t.sqrt();
         let bx = cx + radius * angle.cos();
         let by = cy + radius * angle.sin() * (inner.height() / inner.width()).min(1.0);
 
-        // On hover: nodes drift slightly outward from center
-        let drift_scale = 1.0 + hover_t * 0.05;
-        let dx = (bx - cx) * (drift_scale - 1.0);
-        let dy = (by - cy) * (drift_scale - 1.0);
-
-        let pos = egui::pos2((bx + dx).clamp(rect.min.x + 4.0, rect.max.x - 4.0),
-                              (by + dy).clamp(rect.min.y + 4.0, rect.max.y - 4.0));
+        let drift = 1.0 + hover_t * 0.04;
+        let dx = (bx - cx) * (drift - 1.0);
+        let dy = (by - cy) * (drift - 1.0);
+        let pos = egui::pos2(
+            (bx + dx).clamp(rect.min.x + 4.0, rect.max.x - 4.0),
+            (by + dy).clamp(rect.min.y + 4.0, rect.max.y - 4.0),
+        );
 
         let color = graph::node_color(node, &g.meta.claudes);
         let r = if node.node_type == graph::NodeType::Safeguard { 4.0_f32 } else { 2.5_f32 };
 
-        // Safeguard nodes glow
         if node.node_type == graph::NodeType::Safeguard {
-            let glow_pulse = 0.5 + 0.5 * (anim_time * std::f32::consts::PI * 1.2).sin();
-            painter.circle_filled(pos, r + 2.0, Color32::from_rgba_premultiplied(200, 30, 30, (glow_pulse * 40.0) as u8));
+            let glow = 0.5 + 0.5 * (anim_time * std::f32::consts::PI * 1.2).sin();
+            painter.circle_filled(pos, r + 2.5, Color32::from_rgba_premultiplied(248, 71, 71, (glow * 50.0) as u8));
         }
 
         painter.circle_filled(pos, r, color);
-        let _ = i;
     }
 }
 
 fn paint_skeleton(painter: &egui::Painter, rect: Rect, anim_time: f32) {
-    let pulse = 0.25 + 0.15 * (anim_time * std::f32::consts::PI * 0.7).sin();
+    let pulse = 0.2 + 0.12 * (anim_time * std::f32::consts::PI * 0.6).sin();
     let positions = [
-        (0.28_f32, 0.28_f32), (0.55, 0.20), (0.75, 0.42),
-        (0.38, 0.62), (0.65, 0.68), (0.50, 0.44),
+        (0.28_f32, 0.30_f32), (0.55, 0.22), (0.74, 0.44),
+        (0.38, 0.64), (0.64, 0.70), (0.50, 0.46),
     ];
     for (rx, ry) in &positions {
         let pos = egui::pos2(rect.min.x + rx * rect.width(), rect.min.y + ry * rect.height());
-        painter.circle_filled(pos, 2.0, Color32::from_gray((pulse * 90.0) as u8));
+        painter.circle_filled(pos, 2.0, Color32::from_gray((pulse * 70.0) as u8));
     }
 }
+
+// ── Type bar ──────────────────────────────────────────────────────────────────
 
 fn paint_type_bar(painter: &egui::Painter, g: &graph::Graph, rect: Rect) {
     let non_root: Vec<&graph::Node> = g.nodes.values()
         .filter(|n| !n.id.starts_with("root_")).collect();
     if non_root.is_empty() { return; }
+
     let total = non_root.len() as f32;
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for n in &non_root {
-        let key = format!("{}", n.node_type);
-        *counts.entry(key).or_default() += 1;
+        *counts.entry(format!("{}", n.node_type)).or_default() += 1;
     }
-    // Sort by count desc, then by name asc as tiebreaker — must be stable across frames
     let mut entries: Vec<(String, usize)> = counts.into_iter().collect();
     entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 
@@ -457,11 +571,13 @@ fn paint_type_bar(painter: &egui::Painter, g: &graph::Graph, rect: Rect) {
         let color = graph::type_color_by_name(type_name);
         painter.rect_filled(
             Rect::from_min_size(egui::pos2(x, rect.min.y), Vec2::new(seg_w, rect.height())),
-            0.0_f32, color.gamma_multiply(0.7),
+            0.0_f32, color.gamma_multiply(0.8),
         );
         x += seg_w;
     }
 }
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
@@ -472,7 +588,7 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-// ── Action returned to caller ──────────────────────────────────────────────
+// ── Action ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug)]
 pub enum HomeAction {
