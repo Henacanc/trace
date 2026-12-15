@@ -1,0 +1,557 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "rust-review",
+          "informationUri": "https://github.com/trailofbits/skills/tree/main/plugins/rust-review",
+          "rules": [
+            {
+              "id": "cargo-lint-config",
+              "shortDescription": {
+                "text": "Cargo lint config weakens safety checks"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              }
+            },
+            {
+              "id": "lossy-str-conversion",
+              "shortDescription": {
+                "text": "Lossy UTF-8 or OS string or path conversion"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              }
+            },
+            {
+              "id": "msrv-mismatch",
+              "shortDescription": {
+                "text": "MSRV or edition mismatch with APIs in use"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              }
+            },
+            {
+              "id": "out-of-bounds-index",
+              "shortDescription": {
+                "text": "Slice or vector index without bounds check on untrusted input"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            },
+            {
+              "id": "resource-exhaustion",
+              "shortDescription": {
+                "text": "CPU or memory exhaustion DoS on untrusted input"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            },
+            {
+              "id": "result-discarded",
+              "shortDescription": {
+                "text": "Security-relevant Result discarded without handling"
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              }
+            },
+            {
+              "id": "str-slice-boundary",
+              "shortDescription": {
+                "text": "str slice or split_at panic off a UTF-8 char boundary"
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            },
+            {
+              "id": "toctou",
+              "shortDescription": {
+                "text": "Filesystem time-of-check to time-of-use race"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            }
+          ]
+        }
+      },
+      "originalUriBaseIds": {
+        "%SRCROOT%": {
+          "description": {
+            "text": "Root of the audited Rust crate or workspace; finding URIs are relative to this."
+          }
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "properties": {
+            "threat_model": "BOTH",
+            "severity_filter": "all",
+            "skipped_findings": 0
+          }
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "cargo-lint-config",
+          "level": "note",
+          "message": {
+            "text": "Unsafe-free `synapse` CLI crate does not forbid `unsafe_code` (no [lints] table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "Cargo.toml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "CARGOLINT-001",
+            "bug_class": "cargo-lint-config",
+            "severity": "LOW",
+            "attack_vector": "Local",
+            "exploitability": "Theoretical",
+            "fp_verdict": "TRUE_POSITIVE",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "cargo-lint-config",
+          "level": "note",
+          "message": {
+            "text": "Unsafe-free `synapse-app` GUI crate does not forbid `unsafe_code` (no [lints] table)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/Cargo.toml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "CARGOLINT-002",
+            "bug_class": "cargo-lint-config",
+            "severity": "LOW",
+            "attack_vector": "Local",
+            "exploitability": "Theoretical",
+            "fp_verdict": "TRUE_POSITIVE",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "lossy-str-conversion",
+          "level": "note",
+          "message": {
+            "text": "scan_subprojects stores read_dir paths via to_string_lossy as registry keys and file paths"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 100
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "LOSSYSTR-001",
+            "bug_class": "lossy-str-conversion",
+            "severity": "LOW",
+            "attack_vector": "Local",
+            "exploitability": "Difficult",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "msrv-mismatch",
+          "level": "note",
+          "message": {
+            "text": "`synapse` CLI package declares no `rust-version` (MSRV)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "Cargo.toml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "MSRV-001",
+            "bug_class": "msrv-mismatch",
+            "severity": "LOW",
+            "attack_vector": "Local",
+            "exploitability": "Theoretical",
+            "fp_verdict": "TRUE_POSITIVE",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "msrv-mismatch",
+          "level": "note",
+          "message": {
+            "text": "`synapse-app` GUI package declares no `rust-version` despite let-else usage"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/Cargo.toml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "MSRV-002",
+            "bug_class": "msrv-mismatch",
+            "severity": "LOW",
+            "attack_vector": "Local",
+            "exploitability": "Theoretical",
+            "fp_verdict": "TRUE_POSITIVE",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "out-of-bounds-index",
+          "level": "warning",
+          "message": {
+            "text": "HashMap Index on node.id field panics when graph.json key and id disagree (kills HTTP server)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 601
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "OOBIDX-002",
+            "bug_class": "out-of-bounds-index",
+            "severity": "MEDIUM",
+            "attack_vector": "Local",
+            "exploitability": "Difficult",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": [
+              "UNWRAP-001"
+            ]
+          }
+        },
+        {
+          "ruleId": "result-discarded",
+          "level": "note",
+          "message": {
+            "text": "HTTP server discards request.respond() io::Result"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1223
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "RESDISC-006",
+            "bug_class": "result-discarded",
+            "severity": "LOW",
+            "attack_vector": "Remote",
+            "exploitability": "Theoretical",
+            "fp_verdict": "TRUE_POSITIVE",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "resource-exhaustion",
+          "level": "error",
+          "message": {
+            "text": "Unbounded HTTP request body read into memory in /api/push on single-threaded server"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 948
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "RESEXHAUST-001",
+            "bug_class": "resource-exhaustion",
+            "severity": "HIGH",
+            "attack_vector": "Both",
+            "exploitability": "Reliable",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "resource-exhaustion",
+          "level": "error",
+          "message": {
+            "text": "Unbounded HTTP request body read into memory in /api/handoff"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1069
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "RESEXHAUST-002",
+            "bug_class": "resource-exhaustion",
+            "severity": "HIGH",
+            "attack_vector": "Both",
+            "exploitability": "Reliable",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "resource-exhaustion",
+          "level": "warning",
+          "message": {
+            "text": "Quadratic degree_score scan per node on every /api/context and /api/search request"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 602
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "RESEXHAUST-003",
+            "bug_class": "resource-exhaustion",
+            "severity": "MEDIUM",
+            "attack_vector": "Both",
+            "exploitability": "Difficult",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "str-slice-boundary",
+          "level": "error",
+          "message": {
+            "text": "Byte slice node.summary[..26] panics on multibyte summary in selected-node label chip"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/src/render.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 600
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "STRSLICE-001",
+            "bug_class": "str-slice-boundary",
+            "severity": "HIGH",
+            "attack_vector": "Both",
+            "exploitability": "Reliable",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "str-slice-boundary",
+          "level": "error",
+          "message": {
+            "text": "Byte slice node_id[..min(8)] in detail panel header panics on multibyte root_<agent> ids"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/src/panel.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 782
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "STRSLICE-002",
+            "bug_class": "str-slice-boundary",
+            "severity": "HIGH",
+            "attack_vector": "Both",
+            "exploitability": "Reliable",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "str-slice-boundary",
+          "level": "error",
+          "message": {
+            "text": "Byte slice id[..min(8)] in link_row_clickable panics on multibyte linked node ids"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/src/panel.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 1071
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "STRSLICE-003",
+            "bug_class": "str-slice-boundary",
+            "severity": "HIGH",
+            "attack_vector": "Both",
+            "exploitability": "Reliable",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        },
+        {
+          "ruleId": "toctou",
+          "level": "warning",
+          "message": {
+            "text": "save_graph checks predictable graph.tmp with exists() then writes it with symlink-following, non-exclusive fs::write"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main.rs",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 380
+                }
+              }
+            }
+          ],
+          "properties": {
+            "finding_id": "TOCTOU-001",
+            "bug_class": "toctou",
+            "severity": "MEDIUM",
+            "attack_vector": "Local",
+            "exploitability": "Difficult",
+            "fp_verdict": "LIKELY_TP",
+            "unjudged": false,
+            "severity_validated": true,
+            "location_missing": false,
+            "also_known_as": []
+          }
+        }
+      ]
+    }
+  ]
+}

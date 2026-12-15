@@ -1,0 +1,10 @@
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/LOSSYSTR-001.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/LOSSYSTR-002.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/LOSSYSTR-003.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/RESDISC-001.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/RESDISC-002.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/RESDISC-003.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/RESDISC-004.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/RESDISC-005.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/RESDISC-006.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/RESDISC-007.md

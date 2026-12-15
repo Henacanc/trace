@@ -1,0 +1,4 @@
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/CARGOLINT-001.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/CARGOLINT-002.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/MSRV-001.md
+/home/rene/Desktop/synapse/.rust-review-results/20261215T133556Z/findings/MSRV-002.md
