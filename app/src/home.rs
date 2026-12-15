@@ -35,9 +35,10 @@ const CARD_R:    f32 = 8.0;
 
 // Card internal zones (all in local card-relative Y)
 const HEADER_H:  f32 = 50.0;
-const MM_H:      f32 = 158.0; // minimap zone height
+const MM_H:      f32 = 128.0; // minimap zone height
 const TBAR_H:    f32 = 2.0;   // type bar
-const FOOTER_H:  f32 = CARD_H - HEADER_H - MM_H - TBAR_H; // ~58px
+const RECENT_H:  f32 = 30.0;  // recent activity strip
+const FOOTER_H:  f32 = CARD_H - HEADER_H - MM_H - RECENT_H - TBAR_H; // ~58px
 
 // ── Card minimap snapshot ─────────────────────────────────────────────────────
 
@@ -107,10 +108,21 @@ pub fn paint_home(
     // Canvas fill
     ui.painter().rect_filled(available, 0.0_f32, BG);
 
+    // Global stats from cached snapshots
+    let total_nodes: usize = state.snapshots.values()
+        .filter_map(|s| s.graph.as_ref())
+        .map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count())
+        .sum();
+    let total_agents: usize = state.snapshots.values()
+        .filter_map(|s| s.graph.as_ref())
+        .map(|g| g.meta.claudes.len())
+        .sum();
+    let active_count = active_projects.len();
+
     // Top bar
     let topbar_rect = Rect::from_min_size(available.min, Vec2::new(available.width(), TOPBAR_H));
     ui.allocate_rect(topbar_rect, egui::Sense::hover());
-    paint_topbar(ui, topbar_rect, projects.len(), &mut action);
+    paint_topbar(ui, topbar_rect, projects.len(), total_nodes, total_agents, active_count, &mut action);
 
     // Empty state
     if projects.is_empty() {
@@ -181,22 +193,29 @@ pub fn paint_home(
 
 // ── Topbar ────────────────────────────────────────────────────────────────────
 
-fn paint_topbar(ui: &mut egui::Ui, rect: Rect, project_count: usize, action: &mut HomeAction) {
+fn paint_topbar(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    project_count: usize,
+    total_nodes: usize,
+    total_agents: usize,
+    active_count: usize,
+    action: &mut HomeAction,
+) {
     let mid_y  = rect.center().y;
     let left_x = rect.min.x + 20.0;
 
-    // "+" button — allocate first so we have interaction state before painting
-    let btn_w = 72.0_f32;
+    // Right-side buttons — allocate first for interaction state
+    let btn_w = 80.0_f32;
     let btn_h = 28.0_f32;
     let btn_rect = Rect::from_min_size(
         egui::pos2(rect.max.x - 20.0 - btn_w, mid_y - btn_h / 2.0),
         Vec2::new(btn_w, btn_h),
     );
-    let btn_resp = ui.allocate_rect(btn_rect, egui::Sense::click());
+    let btn_resp    = ui.allocate_rect(btn_rect, egui::Sense::click());
     let btn_hov     = btn_resp.hovered();
     let btn_clicked = btn_resp.clicked();
 
-    // Now paint everything
     let p = ui.painter();
 
     // Surface fill
@@ -209,40 +228,70 @@ fn paint_topbar(ui: &mut egui::Ui, rect: Rect, project_count: usize, action: &mu
         Stroke::new(1.0_f32, Color32::from_white_alpha(10)),
     );
 
-    // Brand dot
-    p.circle_filled(egui::pos2(left_x + 5.0, mid_y), 3.5_f32, ACCENT);
-
-    // "Synapse" wordmark
+    // Brand dot + wordmark
+    p.circle_filled(egui::pos2(left_x + 5.0, mid_y - 3.0), 3.0_f32, ACCENT);
     p.text(
-        egui::pos2(left_x + 16.0, mid_y),
+        egui::pos2(left_x + 16.0, mid_y - 3.0),
         egui::Align2::LEFT_CENTER,
         "Synapse",
-        FontId::proportional(14.0),
+        FontId::proportional(13.5),
         T1,
+    );
+    p.text(
+        egui::pos2(left_x + 4.0, mid_y + 10.0),
+        egui::Align2::LEFT_CENTER,
+        "Knowledge Graph",
+        FontId::proportional(9.0),
+        T3,
     );
 
     // Project count chip
     if project_count > 0 {
-        let chip_x = left_x + 88.0;
-        let label = format!("{project_count}");
-        let chip_w = label.len() as f32 * 7.0 + 16.0;
+        let chip_x = left_x + 108.0;
+        let label = format!("{project_count} projects");
+        let chip_w = label.len() as f32 * 5.8 + 14.0;
         let chip_rect = Rect::from_center_size(
             egui::pos2(chip_x + chip_w / 2.0 - 8.0, mid_y),
             Vec2::new(chip_w, 18.0),
         );
-        p.rect_filled(chip_rect, 9.0_f32, Color32::from_white_alpha(8));
+        p.rect_filled(chip_rect, 9.0_f32, Color32::from_white_alpha(7));
         p.text(egui::pos2(chip_rect.center().x, mid_y),
             egui::Align2::CENTER_CENTER,
-            &label, FontId::proportional(10.0), T2);
+            &label, FontId::proportional(9.5), T3);
     }
 
-    // "+" button paint
-    let btn_col = if btn_hov { Color32::from_white_alpha(16) } else { Color32::from_white_alpha(8) };
+    // Center stats group
+    if total_nodes > 0 || total_agents > 0 {
+        let cx = rect.center().x;
+
+        // Stat items: nodes, agents, active
+        let mut stats: Vec<(&str, String)> = vec![];
+        if total_nodes > 0  { stats.push(("○", format!("{total_nodes} nodes"))); }
+        if total_agents > 0 { stats.push(("□", format!("{total_agents} agents"))); }
+        if active_count > 0 { stats.push(("●", format!("{active_count} active"))); }
+
+        let total_text: Vec<String> = stats.iter().map(|(icon, label)| format!("{icon} {label}")).collect();
+        let joined = total_text.join("   ");
+
+        p.text(
+            egui::pos2(cx, mid_y),
+            egui::Align2::CENTER_CENTER,
+            &joined,
+            FontId::proportional(10.5),
+            Color32::from_rgb(0x60, 0x60, 0x70),
+        );
+    }
+
+    // "+ Project" button
+    let btn_col = if btn_hov { Color32::from_rgba_premultiplied(99, 102, 241, 40) }
+                  else       { Color32::from_white_alpha(8) };
+    let btn_border = if btn_hov { Color32::from_rgb(0x63, 0x66, 0xf1).gamma_multiply(0.5) }
+                     else       { Color32::from_white_alpha(16) };
     p.rect_filled(btn_rect, 6.0_f32, btn_col);
-    p.rect_stroke(btn_rect, 6.0_f32, Stroke::new(1.0_f32, Color32::from_white_alpha(14)));
+    p.rect_stroke(btn_rect, 6.0_f32, Stroke::new(1.0_f32, btn_border));
     p.text(btn_rect.center(), egui::Align2::CENTER_CENTER,
         "+ Project", FontId::proportional(11.0),
-        if btn_hov { T2 } else { T3 });
+        if btn_hov { T1 } else { T2 });
     if btn_clicked { *action = HomeAction::AddProject; }
 }
 
@@ -298,12 +347,16 @@ fn paint_card(
         egui::pos2(rect.min.x, rect.min.y + HEADER_H),
         Vec2::new(rect.width(), MM_H),
     );
-    let tbar_rect   = Rect::from_min_size(
+    let recent_rect = Rect::from_min_size(
         egui::pos2(rect.min.x, rect.min.y + HEADER_H + MM_H),
+        Vec2::new(rect.width(), RECENT_H),
+    );
+    let tbar_rect   = Rect::from_min_size(
+        egui::pos2(rect.min.x, rect.min.y + HEADER_H + MM_H + RECENT_H),
         Vec2::new(rect.width(), TBAR_H),
     );
     let footer_rect = Rect::from_min_size(
-        egui::pos2(rect.min.x, rect.min.y + HEADER_H + MM_H + TBAR_H),
+        egui::pos2(rect.min.x, rect.min.y + HEADER_H + MM_H + RECENT_H + TBAR_H),
         Vec2::new(rect.width(), FOOTER_H),
     );
 
@@ -319,6 +372,9 @@ fn paint_card(
 
     // ── Minimap
     paint_minimap(painter, snap, mm_rect, hover_t, anim_time);
+
+    // ── Recent activity strip
+    paint_card_recent(painter, snap, recent_rect, hover_t);
 
     // ── Type bar
     if let Some(g) = snap.and_then(|s| s.graph.as_ref()) {
@@ -398,42 +454,76 @@ fn paint_card_footer(
     has_sg: bool,
     anim_time: f32,
 ) {
-    // Footer separator (already rendered as type bar or line)
     let pad_x = 3.0 + 14.0;
     let left_x = rect.min.x + pad_x;
-    let mid_y  = rect.center().y;
 
     let node_count = snap.and_then(|s| s.graph.as_ref())
         .map(|g| g.nodes.values().filter(|n| !n.id.starts_with("root_")).count())
         .unwrap_or(0);
     let agent_count = snap.and_then(|s| s.graph.as_ref())
         .map(|g| g.meta.claudes.len()).unwrap_or(0);
+    let accent = project_accent(proj, is_active, has_sg);
 
-    // Left: node stats
-    let stats_text = if agent_count > 0 {
-        format!("{node_count} nodes  ·  {agent_count} agents")
-    } else {
-        format!("{node_count} nodes")
-    };
+    // Top section of footer: node count + time
+    let top_y = rect.min.y + 14.0;
     painter.text(
-        egui::pos2(left_x, mid_y),
+        egui::pos2(left_x, top_y),
         egui::Align2::LEFT_CENTER,
-        &stats_text,
-        FontId::proportional(10.0),
-        T3,
+        &format!("{node_count} nodes"),
+        FontId::proportional(10.5),
+        T2,
     );
-
-    // Right: time ago
     let ago = crate::time_ago(&proj.last_active);
     painter.text(
-        egui::pos2(rect.max.x - 14.0, mid_y),
+        egui::pos2(rect.max.x - 14.0, top_y),
         egui::Align2::RIGHT_CENTER,
         &ago,
         FontId::proportional(10.0),
         T3,
     );
 
-    // Active pulse dot (top-right of footer)
+    // Node density bar
+    let bar_y = rect.min.y + 28.0;
+    let bar_w = rect.width() - pad_x - 14.0;
+    let bar_rect = Rect::from_min_size(egui::pos2(left_x, bar_y), Vec2::new(bar_w, 2.0));
+    painter.rect_filled(bar_rect, 1.0_f32, Color32::from_white_alpha(8));
+    if node_count > 0 {
+        let fill_pct = (node_count as f32 / 60.0).clamp(0.0, 1.0);
+        painter.rect_filled(
+            Rect::from_min_size(bar_rect.min, Vec2::new(bar_rect.width() * fill_pct, 2.0)),
+            1.0_f32, accent.gamma_multiply(0.55),
+        );
+    }
+
+    // Agent dots row
+    if agent_count > 0 {
+        let dot_y = rect.min.y + 42.0;
+        let n = agent_count.min(6);
+        for i in 0..n {
+            painter.circle_filled(
+                egui::pos2(left_x + i as f32 * 9.0, dot_y),
+                2.5, Color32::from_white_alpha(55),
+            );
+        }
+        if agent_count > 6 {
+            painter.text(
+                egui::pos2(left_x + 6.0 * 9.0 + 2.0, dot_y),
+                egui::Align2::LEFT_CENTER,
+                &format!("+{}", agent_count - 6),
+                FontId::proportional(8.5),
+                T3,
+            );
+        }
+        painter.text(
+            egui::pos2(left_x + n as f32 * 9.0 + 6.0, dot_y),
+            egui::Align2::LEFT_CENTER,
+            &format!("{agent_count} agent{}", if agent_count == 1 { "" } else { "s" }),
+            FontId::proportional(9.0),
+            T3,
+        );
+    }
+
+    // Active / safeguard pulse dot (top-right corner)
     if is_active || has_sg {
         let dot_color = if has_sg {
             let pulse = 0.5 + 0.5 * (anim_time * std::f32::consts::PI * 1.2).sin();
@@ -443,7 +533,7 @@ fn paint_card_footer(
             Color32::from_rgba_premultiplied(52, 211, 153, (pulse * 200.0) as u8)
         };
         painter.circle_filled(
-            egui::pos2(rect.max.x - 14.0, rect.min.y + 10.0),
+            egui::pos2(rect.max.x - 14.0, rect.min.y + 42.0),
             3.0, dot_color,
         );
     }
@@ -553,6 +643,73 @@ fn paint_minimap(
                 Color32::from_rgba_premultiplied(248, 71, 71, (glow * 45.0) as u8));
         }
         painter.circle_filled(pos, r, col);
+    }
+}
+
+fn paint_card_recent(
+    painter: &egui::Painter,
+    snap: Option<&CardSnapshot>,
+    rect: Rect,
+    hover_t: f32,
+) {
+    // Thin top separator
+    painter.line_segment(
+        [egui::pos2(rect.min.x + 17.0, rect.min.y),
+         egui::pos2(rect.max.x - 10.0, rect.min.y)],
+        Stroke::new(1.0_f32, Color32::from_white_alpha(7)),
+    );
+
+    let pad_x = 17.0_f32;
+    let mid_y = rect.center().y;
+
+    let recent = snap.and_then(|s| s.graph.as_ref()).and_then(|g| {
+        let mut nodes: Vec<&graph::Node> = g.nodes.values()
+            .filter(|n| !n.id.starts_with("root_"))
+            .collect();
+        nodes.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        nodes.first().map(|n| (n.summary.clone(), n.created_by.clone(), n.node_type == graph::NodeType::Safeguard))
+    });
+
+    if let Some((summary, agent, is_sg)) = recent {
+        // Bullet indicator
+        let dot_col = if is_sg {
+            Color32::from_rgb(0xf8, 0x71, 0x71)
+        } else {
+            Color32::from_white_alpha((28.0 + hover_t * 24.0) as u8)
+        };
+        painter.circle_filled(egui::pos2(rect.min.x + pad_x - 7.0, mid_y), 1.5, dot_col);
+
+        // Truncate to fit card width
+        let max_chars = 34;
+        let display = if summary.chars().count() > max_chars {
+            format!("{}…", summary.chars().take(max_chars).collect::<String>())
+        } else {
+            summary
+        };
+
+        let text_a = (38.0 + hover_t * 32.0) as u8;
+        painter.text(
+            egui::pos2(rect.min.x + pad_x, mid_y - 4.0),
+            egui::Align2::LEFT_CENTER,
+            &display,
+            FontId::proportional(9.5),
+            Color32::from_white_alpha(text_a),
+        );
+        painter.text(
+            egui::pos2(rect.min.x + pad_x, mid_y + 6.0),
+            egui::Align2::LEFT_CENTER,
+            &agent,
+            FontId::proportional(8.5),
+            Color32::from_rgb(0x44, 0x44, 0x54),
+        );
+    } else {
+        painter.text(
+            egui::pos2(rect.min.x + pad_x, mid_y),
+            egui::Align2::LEFT_CENTER,
+            "No activity yet",
+            FontId::proportional(9.5),
+            T3,
+        );
     }
 }
 
