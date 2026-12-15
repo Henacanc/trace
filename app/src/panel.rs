@@ -122,16 +122,11 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                         let claudes = graph.meta.claudes.clone();
                         for name in &claudes {
                             if name.starts_with("root_") { continue; }
-                            let root_id = format!("root_{name}");
-                            let color   = graph.nodes.get(&root_id)
-                                .map(|n| graph::node_color(n, &claudes))
-                                .unwrap_or(Color32::from_gray(100));
                             let count = graph.nodes.values()
                                 .filter(|n| &n.created_by == name && !n.id.starts_with("root_"))
                                 .count();
                             let is_on = app.active_claudes.contains(name);
 
-                            // Check for context metadata on any node by this agent
                             let ctx_info: Option<(u64, u64)> = graph.nodes.values()
                                 .filter(|n| &n.created_by == name)
                                 .find_map(|n| {
@@ -149,29 +144,35 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 2.0;
                                         ui.add_space(5.0);
-                                        let text_col = if is_on { Color32::from_gray(220) } else { Color32::from_gray(150) };
-                                        ui.add(Label::new(RichText::new(format!("{name} · {count}n"))
-                                            .font(FontId::proportional(11.0))
-                                            .color(fade(text_col, t)))
+                                        let name_col = if is_on {
+                                            Color32::from_rgb(0xf4, 0xf4, 0xf5)
+                                        } else {
+                                            Color32::from_rgb(0x8b, 0x8b, 0x97)
+                                        };
+                                        ui.add(Label::new(RichText::new(format!("{name}"))
+                                            .font(FontId::proportional(11.5))
+                                            .color(fade(name_col, t)))
+                                            .wrap_mode(TextWrapMode::Wrap));
+                                        ui.add(Label::new(RichText::new(format!("{count} nodes"))
+                                            .font(FontId::proportional(10.0))
+                                            .color(fade(Color32::from_rgb(0x4b, 0x4b, 0x56), t)))
                                             .wrap_mode(TextWrapMode::Wrap));
                                         if let Some((ctx_used, ctx_max)) = ctx_info {
                                             let pct = (ctx_used as f32 / ctx_max.max(1) as f32).clamp(0.0, 1.0);
                                             let (bar_rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(ui.available_width() - 10.0, 4.0),
+                                                egui::vec2(ui.available_width() - 10.0, 2.0),
                                                 egui::Sense::hover(),
                                             );
-                                            ui.painter().rect_filled(bar_rect, 2.0_f32, Color32::from_gray(30));
-                                            let fill_color = if pct >= 0.95 { Color32::from_rgb(0xff, 0x33, 0x33) }
-                                                else if pct >= 0.80 { Color32::from_rgb(0xff, 0xaa, 0x00) }
-                                                else { Color32::from_rgb(0x40, 0xc0, 0x60) };
+                                            ui.painter().rect_filled(bar_rect, 1.0_f32, Color32::from_white_alpha(12));
+                                            let bar_fill = if pct >= 0.90 {
+                                                Color32::from_rgb(0xf8, 0x71, 0x71)
+                                            } else {
+                                                Color32::from_white_alpha(90)
+                                            };
                                             ui.painter().rect_filled(
-                                                egui::Rect::from_min_size(bar_rect.min, egui::vec2(bar_rect.width() * pct, 4.0)),
-                                                2.0_f32, fill_color,
+                                                egui::Rect::from_min_size(bar_rect.min, egui::vec2(bar_rect.width() * pct, 2.0)),
+                                                1.0_f32, bar_fill,
                                             );
-                                            ui.add(Label::new(RichText::new(format!("{:.0}%", pct * 100.0))
-                                                .font(FontId::monospace(8.0))
-                                                .color(fade(Color32::from_gray(80), t)))
-                                                .wrap_mode(TextWrapMode::Wrap));
                                         }
                                         ui.add_space(5.0);
                                     });
@@ -179,16 +180,21 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
                             });
                             let row = inner.response.rect;
                             let resp = ui.interact(row, ui.id().with(("agent", name.as_str())), egui::Sense::click());
-                            if resp.hovered() || is_on {
+                            if is_on {
                                 ui.painter().rect_filled(row, 0.0_f32,
-                                    Color32::from_white_alpha(if is_on { 12 } else { 5 }));
+                                    Color32::from_rgba_premultiplied(99, 102, 241, 12));
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_size(row.min, egui::vec2(2.0, row.height())),
+                                    0.0_f32, Color32::from_rgb(0x63, 0x66, 0xf1),
+                                );
+                            } else if resp.hovered() {
+                                ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(5));
                             }
-                            ui.painter().rect_filled(
-                                egui::Rect::from_center_size(
-                                    egui::pos2(row.min.x + 14.0, row.min.y + 10.0),
-                                    egui::vec2(8.0, 8.0),
-                                ),
-                                2.0_f32, color,
+                            // White circle indicator
+                            let dot_a = if is_on { 200u8 } else { 60u8 };
+                            ui.painter().circle_filled(
+                                egui::pos2(row.min.x + 14.0, row.center().y),
+                                3.5_f32, Color32::from_white_alpha(dot_a),
                             );
                             if resp.clicked() {
                                 if is_on { app.active_claudes.remove(name); }
@@ -561,7 +567,7 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
         let cursor_pos = app.cursor_pos;
         ui.spacing_mut().item_spacing.x = 6.0;
 
-        for (label, color) in graph::palette_entries() {
+        for (label, _color) in graph::palette_entries() {
             let node_type: graph::NodeType = match label {
                 "code"      => graph::NodeType::Code,
                 "decision"  => graph::NodeType::Decision,
@@ -574,49 +580,42 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
             };
             let active = app.active_types.contains(&node_type);
 
-            // Wider button to accommodate the color dot on the left (22px extra)
-            let btn_w = label.len() as f32 * 7.0 + 32.0;
+            // Text-only chips — no color dot
+            let btn_w = label.len() as f32 * 7.0 + 14.0;
             let (rect, resp) = ui.allocate_exact_size(
                 egui::vec2(btn_w, 22.0),
                 egui::Sense::click(),
             );
 
-            // Glow: distance [0, 80px] → intensity [1, 0]
             let glow = cursor_pos.map(|cp| {
-                (1.0_f32 - cp.distance(rect.center()) / 80.0).clamp(0.0, 1.0)
+                (1.0_f32 - cp.distance(rect.center()) / 90.0).clamp(0.0, 1.0)
             }).unwrap_or(0.0);
 
-            // No box — text brightness only: 50% resting → 95% at full glow
-            let text_a = (0.50 + glow * 0.45).min(0.95) * opacity;
-            let text_color = Color32::from_white_alpha((text_a * 255.0) as u8);
+            // Active: white underline bar; inactive: text brightness only
+            let text_a = if active {
+                (0.90 * opacity * 255.0) as u8
+            } else {
+                ((0.38 + glow * 0.50) * opacity * 255.0) as u8
+            };
+            let text_color = Color32::from_white_alpha(text_a);
 
             let painter = ui.painter();
-
-            // Color dot: 4px radius, type palette color at 90% alpha
-            let dot_center = egui::pos2(rect.left() + 10.0, rect.center().y);
-            let dot_color = Color32::from_rgba_unmultiplied(
-                color.r(), color.g(), color.b(),
-                (0.90 * opacity * 255.0) as u8,
-            );
-            painter.circle_filled(dot_center, 4.0_f32, dot_color);
-
-            // Active state: white ring around dot
-            if active {
-                painter.circle_stroke(
-                    dot_center,
-                    4.0_f32,
-                    egui::Stroke::new(1.0_f32, Color32::from_white_alpha((0.60 * opacity * 255.0) as u8)),
-                );
-            }
-
-            // Label text: left-aligned, starting at left + 22px
             painter.text(
-                egui::pos2(rect.left() + 22.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
                 label.to_uppercase(),
                 FontId::proportional(10.5),
                 text_color,
             );
+
+            // Active: 1.5px white underline
+            if active {
+                let uy = rect.max.y - 1.5;
+                painter.line_segment(
+                    [egui::pos2(rect.min.x + 2.0, uy), egui::pos2(rect.max.x - 2.0, uy)],
+                    egui::Stroke::new(1.5_f32, Color32::from_white_alpha((opacity * 180.0) as u8)),
+                );
+            }
 
             if resp.clicked() {
                 if active { app.active_types.remove(&node_type); }
@@ -624,30 +623,34 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
             }
         }
 
-        // Unconditional repaint — glow must track cursor on every frame
+        // Unconditional repaint — glow tracks cursor every frame
         ui.ctx().request_repaint();
 
         if !app.active_types.is_empty() {
             ui.separator();
-            let clear_a = (opacity * 110.0) as u8;
+            let clear_a = (opacity * 90.0) as u8;
             if ui.add(egui::Button::new(
                 RichText::new("clear").size(9.5)
-                    .color(Color32::from_rgba_unmultiplied(clear_a, clear_a, clear_a, clear_a))
+                    .color(Color32::from_white_alpha(clear_a))
             ).small().frame(false)).clicked() {
                 app.active_types.clear();
             }
         }
 
-        // Claude filter
+        // Agent filter — white text chips, active = slightly brighter
         if claudes.len() > 1 {
             ui.separator();
             for claude in &claudes {
                 let short = claude.chars().take(8).collect::<String>();
                 let active = app.active_claudes.contains(claude);
-                let c = if active { Color32::from_rgb(0xce, 0x93, 0xd8) } else { Color32::from_gray(60) };
+                let c = if active {
+                    Color32::from_white_alpha((opacity * 200.0) as u8)
+                } else {
+                    Color32::from_white_alpha((opacity * 70.0) as u8)
+                };
                 if ui.add(egui::Button::new(
-                    RichText::new(&short).monospace().size(9.0).color(c)
-                ).small().frame(active)).clicked() {
+                    RichText::new(&short).size(10.0).color(c)
+                ).small().frame(false)).clicked() {
                     if active { app.active_claudes.remove(claude); }
                     else      { app.active_claudes.insert(claude.clone()); }
                 }
@@ -660,17 +663,9 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
 
 pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
     let Some(node_id) = app.selected.clone() else { return; };
-    let color  = app.graph.as_ref()
-        .and_then(|g| g.nodes.get(&node_id))
-        .map(|n| graph::node_color(n, &app.graph.as_ref().unwrap().meta.claudes))
-        .unwrap_or(Color32::from_gray(100));
     let radius = app.graph.as_ref()
         .map(|g| graph::node_radius(&node_id, g, &app.back_links))
         .unwrap_or(8.0);
-    let op = app.graph.as_ref()
-        .and_then(|g| g.nodes.get(&node_id))
-        .map(graph::node_opacity)
-        .unwrap_or(1.0);
 
     let type_str = app.graph.as_ref()
         .and_then(|g| g.nodes.get(&node_id))
@@ -708,48 +703,41 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
         });
 
     // ── Header ────────────────────────────────────────────────────────────
+    // Header: clean near-black + subtle bottom line, no type colors
     let header_fill = if is_safeguard {
-        Color32::from_rgb(0x2a, 0x08, 0x08)
+        Color32::from_rgb(0x14, 0x06, 0x06) // very dark red for safeguard
     } else {
-        color.gamma_multiply(0.18)
+        Color32::from_rgb(0x0c, 0x0c, 0x10)
     };
     egui::Frame::none()
         .fill(header_fill)
         .inner_margin(egui::Margin::symmetric(16.0, 12.0))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                // Type label — white text, uppercase, no dot
+                let type_col = if is_safeguard {
+                    Color32::from_rgb(0xf8, 0x71, 0x71)
+                } else {
+                    Color32::from_white_alpha(130)
+                };
+                let type_display = if is_safeguard { "SAFEGUARD".to_string() } else { type_str.to_uppercase() };
+                ui.label(RichText::new(type_display).size(10.0)
+                    .color(type_col).monospace());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(
+                        RichText::new("⎘").size(10.0).color(Color32::from_white_alpha(70))
+                    ).frame(false)).on_hover_text("Copy ID").clicked() {
+                        ui.output_mut(|o| o.copied_text = node_id.clone());
+                    }
+                    ui.label(RichText::new(&node_id[..node_id.len().min(8)])
+                        .monospace().size(9.5).color(Color32::from_white_alpha(55)));
+                });
+            });
             if is_safeguard {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("⚠ Safety Event").size(13.0)
-                        .color(Color32::from_rgb(0xff, 0x55, 0x55)).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(
-                            RichText::new("⎘").size(10.0).color(Color32::from_gray(120))
-                        ).frame(false)).on_hover_text("Copy ID").clicked() {
-                            ui.output_mut(|o| o.copied_text = node_id.clone());
-                        }
-                        ui.label(RichText::new(&node_id[..node_id.len().min(8)])
-                            .monospace().size(9.5).color(Color32::from_gray(110)));
-                    });
-                });
-                ui.label(RichText::new("Always visible · cannot be filtered")
-                    .size(9.5).color(Color32::from_rgb(0xaa, 0x44, 0x44)));
-            } else {
-                ui.horizontal(|ui| {
-                    let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot_rect.center(), 4.5, color.gamma_multiply(op));
-                    ui.label(RichText::new(&type_str).size(10.0)
-                        .color(color.gamma_multiply(0.95)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(
-                            RichText::new("⎘").size(10.0).color(Color32::from_gray(120))
-                        ).frame(false)).on_hover_text("Copy ID").clicked() {
-                            ui.output_mut(|o| o.copied_text = node_id.clone());
-                        }
-                        ui.label(RichText::new(&node_id[..node_id.len().min(8)])
-                            .monospace().size(9.5).color(Color32::from_gray(110)));
-                    });
-                });
+                ui.add_space(2.0);
+                ui.label(RichText::new("always visible · cannot be filtered")
+                    .size(9.0).color(Color32::from_white_alpha(45)));
             }
         });
 
@@ -1033,13 +1021,19 @@ fn kv(ui: &mut Ui, key: &str, val: &str) {
 fn link_row_clickable(ui: &mut Ui, id: &str, graph: &graph::Graph) -> Option<String> {
     let short_id = &id[..id.len().min(8)];
     if let Some(n) = graph.nodes.get(id) {
-        let c = graph::node_color(n, &graph.meta.claudes);
         let resp = ui.horizontal(|ui| {
+            // White dot, no type colors
             let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-            ui.painter().circle_filled(r.center(), 3.0, c);
+            let dot_a = if graph::is_safeguard(n) { 180u8 } else { 90u8 };
+            let dot_c = if graph::is_safeguard(n) {
+                Color32::from_rgb(0xf8, 0x71, 0x71)
+            } else {
+                Color32::from_white_alpha(dot_a)
+            };
+            ui.painter().circle_filled(r.center(), 2.5, dot_c);
             ui.add(egui::Label::new(
                 RichText::new(format!("{short_id}  {}", &n.summary))
-                    .size(10.0).color(Color32::from_gray(155))
+                    .size(10.0).color(Color32::from_white_alpha(130))
             ).sense(egui::Sense::click()))
         });
         if resp.inner.clicked() {

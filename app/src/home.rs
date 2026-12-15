@@ -507,34 +507,52 @@ fn paint_minimap(
         egui::pos2(rect.max.x - pad, rect.max.y - pad),
     );
     let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
-    let cx = inner.center().x;
-    let cy = inner.center().y;
-    let max_r = (inner.width().min(inner.height()) / 2.0) * 0.86;
+    let cx     = inner.center().x;
+    let cy     = inner.center().y;
+    let max_r  = (inner.width().min(inner.height()) / 2.0) * 0.86;
+    let aspect = (inner.height() / inner.width()).min(1.0);
 
-    for (i, node) in non_root.iter().enumerate() {
-        let t     = i as f32 / count.max(1) as f32;
-        let angle = i as f32 * golden;
+    // Build positions first so we can draw connections
+    let positions: Vec<(String, egui::Pos2)> = non_root.iter().enumerate().map(|(i, node)| {
+        let t      = i as f32 / count.max(1) as f32;
+        let angle  = i as f32 * golden;
         let radius = max_r * t.sqrt();
-        let bx = cx + radius * angle.cos();
-        let by = cy + radius * angle.sin() * (inner.height() / inner.width()).min(1.0);
-
-        let drift = 1.0 + hover_t * 0.04;
-        let dx = (bx - cx) * (drift - 1.0);
-        let dy = (by - cy) * (drift - 1.0);
-        let pos = egui::pos2(
-            (bx + dx).clamp(rect.min.x + 4.0, rect.max.x - 4.0),
-            (by + dy).clamp(rect.min.y + 4.0, rect.max.y - 4.0),
+        let bx     = cx + radius * angle.cos();
+        let by     = cy + radius * angle.sin() * aspect;
+        let drift  = 1.0_f32 + hover_t * 0.04_f32;
+        let pos    = egui::pos2(
+            (bx + (bx - cx) * (drift - 1.0)).clamp(rect.min.x + 4.0, rect.max.x - 4.0),
+            (by + (by - cy) * (drift - 1.0)).clamp(rect.min.y + 4.0, rect.max.y - 4.0),
         );
+        (node.id.clone(), pos)
+    }).collect();
 
-        let color = graph::node_color(node, &g.meta.claudes);
-        let r = if node.node_type == graph::NodeType::Safeguard { 4.0_f32 } else { 2.5_f32 };
-
-        if node.node_type == graph::NodeType::Safeguard {
-            let glow = 0.5 + 0.5 * (anim_time * std::f32::consts::PI * 1.2).sin();
-            painter.circle_filled(pos, r + 2.5, Color32::from_rgba_premultiplied(248, 71, 71, (glow * 50.0) as u8));
+    // Connection lines (faint white) — behind nodes
+    for (i, node) in non_root.iter().enumerate() {
+        let from = positions[i].1;
+        for tgt_id in &node.connects {
+            if let Some(tgt) = positions.iter().find(|(id, _)| id == tgt_id).map(|(_, p)| *p) {
+                painter.line_segment([from, tgt],
+                    Stroke::new(0.5_f32, Color32::from_white_alpha(14)));
+            }
         }
+    }
 
-        painter.circle_filled(pos, r, color);
+    // Node dots — white, no type colors
+    for (i, node) in non_root.iter().enumerate() {
+        let pos   = positions[i].1;
+        let is_sg = node.node_type == graph::NodeType::Safeguard;
+        let (r, col) = if is_sg {
+            (3.0_f32, Color32::from_rgb(0xf8, 0x71, 0x71))
+        } else {
+            (1.8_f32, Color32::from_white_alpha(155))
+        };
+        if is_sg {
+            let glow = 0.5 + 0.5 * (anim_time * std::f32::consts::PI * 1.2).sin();
+            painter.circle_filled(pos, r + 2.0,
+                Color32::from_rgba_premultiplied(248, 71, 71, (glow * 45.0) as u8));
+        }
+        painter.circle_filled(pos, r, col);
     }
 }
 
@@ -553,28 +571,14 @@ fn paint_skeleton(painter: &egui::Painter, rect: Rect, anim_time: f32) {
 // ── Type bar ──────────────────────────────────────────────────────────────────
 
 fn paint_type_bar(painter: &egui::Painter, g: &graph::Graph, rect: Rect) {
-    let non_root: Vec<&graph::Node> = g.nodes.values()
-        .filter(|n| !n.id.starts_with("root_")).collect();
-    if non_root.is_empty() { return; }
-
-    let total = non_root.len() as f32;
-    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for n in &non_root {
-        *counts.entry(format!("{}", n.node_type)).or_default() += 1;
-    }
-    let mut entries: Vec<(String, usize)> = counts.into_iter().collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-
-    let mut x = rect.min.x;
-    for (type_name, count) in &entries {
-        let seg_w = (*count as f32 / total) * rect.width();
-        let color = graph::type_color_by_name(type_name);
-        painter.rect_filled(
-            Rect::from_min_size(egui::pos2(x, rect.min.y), Vec2::new(seg_w, rect.height())),
-            0.0_f32, color.gamma_multiply(0.8),
-        );
-        x += seg_w;
-    }
+    // Simple white opacity fill — no type colors needed
+    let has_sg = graph::safeguard_count(g) > 0;
+    let bar_col = if has_sg {
+        Color32::from_rgb(0xf8, 0x71, 0x71).gamma_multiply(0.4)
+    } else {
+        Color32::from_white_alpha(20)
+    };
+    painter.rect_filled(rect, 0.0_f32, bar_col);
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────

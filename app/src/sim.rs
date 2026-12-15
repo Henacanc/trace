@@ -68,11 +68,11 @@ impl ForceSimulation {
             if !self.nodes[*j].fixed { forces[*j] -= dir * f; }
         }
 
-        // Noise: unconditional — fires every frame regardless of alpha
+        // Noise: unconditional — keeps nodes visibly drifting at steady state
         for (i, node) in self.nodes.iter_mut().enumerate() {
             if node.fixed { continue; }
-            let nx = tiny_noise(self.tick, i, 0) * 0.4 * MIN_ALPHA;
-            let ny = tiny_noise(self.tick, i, 1) * 0.4 * MIN_ALPHA;
+            let nx = tiny_noise(self.tick, i, 0) * 2.5 * MIN_ALPHA;
+            let ny = tiny_noise(self.tick, i, 1) * 2.5 * MIN_ALPHA;
             node.vel += Vec2::new(nx, ny);
         }
 
@@ -81,7 +81,7 @@ impl ForceSimulation {
             if node.fixed { continue; }
             node.vel += forces[i];
             node.vel += (Vec2::ZERO - node.pos) * 0.015 * alpha;
-            node.vel *= 0.6;
+            node.vel *= 0.65; // slightly less damping — motion persists at steady state
             node.pos += node.vel;
         }
 

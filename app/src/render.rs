@@ -149,33 +149,37 @@ fn paint_node_shape(
 ) {
     use graph::NodeType;
 
-    // All nodes are white circles. Size encodes type weight.
-    // Stroke is the main visible element — fill is very faint.
+    // All nodes are white-ring circles with solid dark fill.
+    // Smaller (80%) for a denser, more premium look.
     let dim = !visible;
 
-    // Slight scale-up on hover
-    let r = r * (1.0_f32 + hover_t * 0.08_f32);
+    // 80% base radius + hover grow
+    let r = r * 0.80_f32 * (1.0_f32 + hover_t * 0.08_f32);
 
-    // Stroke alpha by type
-    let (stroke_w, stroke_a, fill_a) = match node.node_type {
-        NodeType::Plan | NodeType::Decision              => (1.2_f32, 190u8, 14u8),
-        NodeType::Safeguard                              => (1.5_f32, 200u8, 20u8),
-        NodeType::Code | NodeType::Research | NodeType::Human => (1.0_f32, 160u8, 10u8),
-        NodeType::Handoff                                => (1.0_f32, 150u8, 10u8),
-        NodeType::Error                                  => (1.2_f32, 180u8, 20u8),
-        _                                                => (0.9_f32, 130u8, 8u8),
+    // Stroke weight and alpha by type
+    let (stroke_w, stroke_a) = match node.node_type {
+        NodeType::Plan | NodeType::Decision              => (1.2_f32, 195u8),
+        NodeType::Safeguard                              => (1.5_f32, 210u8),
+        NodeType::Code | NodeType::Research | NodeType::Human => (1.0_f32, 165u8),
+        NodeType::Handoff                                => (1.0_f32, 150u8),
+        NodeType::Error                                  => (1.2_f32, 185u8),
+        _                                                => (0.9_f32, 130u8),
     };
 
-    let (stroke_color, fill_color) = if node.node_type == NodeType::Safeguard
-        || node.node_type == NodeType::Error {
-        // Red accent for error/safeguard
-        let red = Color32::from_rgb(0xf8, 0x71, 0x71);
-        (red.gamma_multiply(if dim { 0.15 } else { 1.0 }),
-         Color32::from_rgba_premultiplied(0xf8, 0x44, 0x44, fill_a / 2))
+    let is_red = node.node_type == NodeType::Safeguard || node.node_type == NodeType::Error;
+    let (stroke_color, fill_color) = if is_red {
+        let red  = Color32::from_rgb(0xf8, 0x71, 0x71);
+        let fill = Color32::from_rgb(0x14, 0x06, 0x06); // very dark red
+        (red.gamma_multiply(if dim { 0.2 } else { 1.0 }), fill)
     } else {
-        let a = if dim { (stroke_a as f32 * 0.15) as u8 } else { stroke_a };
-        let fa = if dim { (fill_a as f32 * 0.15) as u8 } else { fill_a };
-        (Color32::from_white_alpha(a), Color32::from_white_alpha(fa))
+        let a = if dim { (stroke_a as f32 * 0.18) as u8 } else { stroke_a };
+        // Solid near-black fill — edges behind won't show through
+        let fill = if dim {
+            Color32::from_rgb(0x05, 0x05, 0x08)
+        } else {
+            Color32::from_rgb(0x06, 0x06, 0x0b)
+        };
+        (Color32::from_white_alpha(a), fill)
     };
 
     // Outer glow rings (expand/fade with hover_t) — drawn BEFORE the node
@@ -667,31 +671,59 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     if let Some((wx_min, wx_max, wy_min, wy_max)) = world_bounds {
         let w_rx = (wx_max - wx_min).max(1.0);
         let w_ry = (wy_max - wy_min).max(1.0);
+        let mm_w = mm_rect.width();
+        let mm_h = mm_rect.height();
 
         let w2mm = |wx: f32, wy: f32| -> Pos2 {
             egui::pos2(
-                mm_rect.min.x + (wx - wx_min) / w_rx * 160.0,
-                mm_rect.min.y + (wy - wy_min) / w_ry * 120.0,
+                mm_rect.min.x + (wx - wx_min) / w_rx * mm_w,
+                mm_rect.min.y + (wy - wy_min) / w_ry * mm_h,
             )
         };
 
-        // Background + border
-        painter.rect_filled(mm_rect, 4.0_f32, Color32::from_black_alpha(165));
-        painter.rect_stroke(mm_rect, 4.0_f32,
-            Stroke::new(1.0_f32, Color32::from_white_alpha(22)));
+        // Solid dark background + subtle rounded border
+        painter.rect_filled(mm_rect, 6.0_f32, Color32::from_rgb(0x05, 0x05, 0x08));
+        painter.rect_stroke(mm_rect, 6.0_f32,
+            Stroke::new(1.0_f32, Color32::from_white_alpha(16)));
 
-        // Node dots (clipped to mm_rect)
+        // Draw edges as faint lines first (behind dots)
+        for sn in &app.sim.nodes {
+            if let Some(node) = graph.nodes.get(&sn.id) {
+                for tgt_id in &node.connects {
+                    if let Some(tgt_sn) = app.sim.nodes.iter().find(|n| &n.id == tgt_id) {
+                        let a = w2mm(sn.pos.x, sn.pos.y);
+                        let b = w2mm(tgt_sn.pos.x, tgt_sn.pos.y);
+                        if mm_rect.contains(a) || mm_rect.contains(b) {
+                            painter.line_segment([a, b],
+                                Stroke::new(0.5_f32, Color32::from_white_alpha(10)));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Node dots — white, size by type (root=3px, regular=1.8px, error=2.5px red)
         for sn in &app.sim.nodes {
             let dot = w2mm(sn.pos.x, sn.pos.y);
             if !mm_rect.contains(dot) { continue; }
-            let color = graph.nodes.get(&sn.id)
-                .map(|n| graph::node_color(n, claudes).gamma_multiply(0.75))
-                .unwrap_or(Color32::from_gray(80));
-            let r = if sn.id.starts_with("root_") { 3.0_f32 } else { 2.0_f32 };
-            painter.circle_filled(dot, r, color);
+            let is_sel = sel == Some(sn.id.as_str());
+
+            if sn.id.starts_with("root_") {
+                // Agent: slightly larger white dot
+                painter.circle_filled(dot, 3.0_f32, Color32::from_white_alpha(130));
+            } else if let Some(node) = graph.nodes.get(&sn.id) {
+                if graph::is_safeguard(node) {
+                    painter.circle_filled(dot, 2.5_f32, Color32::from_rgb(0xf8, 0x71, 0x71));
+                } else if is_sel {
+                    painter.circle_filled(dot, 2.5_f32, Color32::from_rgb(0x22, 0xd3, 0xee));
+                } else {
+                    let alpha = if is_vis(node) { 155u8 } else { 40u8 };
+                    painter.circle_filled(dot, 1.8_f32, Color32::from_white_alpha(alpha));
+                }
+            }
         }
 
-        // Viewport rect (white outline)
+        // Viewport rect — cyan tinted outline
         let vp_wmin = screen_to_world(rect.min, pan, zoom, rect);
         let vp_wmax = screen_to_world(rect.max, pan, zoom, rect);
         let vp_mm = Rect::from_min_max(
@@ -699,17 +731,22 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
             w2mm(vp_wmax.x, vp_wmax.y),
         ).intersect(mm_rect);
         if vp_mm.is_positive() {
-            painter.rect_stroke(vp_mm, 0.0_f32,
-                Stroke::new(1.0_f32, Color32::from_white_alpha(90)));
+            // Faint viewport fill
+            painter.rect_filled(vp_mm, 2.0_f32, Color32::from_white_alpha(5));
+            // Cyan border
+            painter.rect_stroke(vp_mm, 2.0_f32,
+                Stroke::new(1.0_f32, Color32::from_rgb(0x22, 0xd3, 0xee).gamma_multiply(0.55)));
         }
 
-        // "MAP" label
+        // Node count label — bottom right, monospace tiny
+        let n_visible = app.sim.nodes.iter()
+            .filter(|n| !n.id.starts_with("root_")).count();
         painter.text(
-            mm_rect.min + Vec2::new(4.0, 2.0),
-            egui::Align2::LEFT_TOP,
-            "MAP",
+            mm_rect.max - Vec2::new(5.0, 3.0),
+            egui::Align2::RIGHT_BOTTOM,
+            format!("{n_visible}"),
             egui::FontId::monospace(7.0),
-            Color32::from_white_alpha(38),
+            Color32::from_white_alpha(32),
         );
     }
 }

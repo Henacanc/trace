@@ -430,8 +430,14 @@ impl eframe::App for SynapseApp {
             }
         }
 
-        for _ in 0..5 { self.sim.step(); }
-        ctx.request_repaint_after(Duration::from_millis(50));
+        // Only simulate (and request repaints) when the window is focused
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if focused {
+            for _ in 0..5 { self.sim.step(); }
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(1000));
+        }
 
         // ── Keyboard shortcuts ────────────────────────────────────────────────
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
