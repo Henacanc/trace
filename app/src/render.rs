@@ -282,10 +282,10 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
     let drag_going    = response.dragged();
     let drag_done     = response.drag_stopped();
 
-    // Minimap rect (160×120, bottom-right corner)
+    // Minimap rect (280×200, bottom-right corner)
     let mm_rect = Rect::from_min_size(
-        egui::pos2(rect.max.x - 170.0, rect.max.y - 130.0),
-        Vec2::new(160.0, 120.0),
+        egui::pos2(rect.max.x - 292.0, rect.max.y - 212.0),
+        Vec2::new(280.0, 200.0),
     );
 
     // Compute world bounds once (used for minimap click and rendering)
@@ -308,8 +308,8 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
             let mm_pos = drag_cur.filter(|_| response.dragged())
                 .or_else(|| click_pos.filter(|_| response.clicked()));
             if let Some(pos) = mm_pos {
-                let wx = wx_min + (pos.x - mm_rect.min.x) / 160.0 * w_rx;
-                let wy = wy_min + (pos.y - mm_rect.min.y) / 120.0 * w_ry;
+                let wx = wx_min + (pos.x - mm_rect.min.x) / 280.0 * w_rx;
+                let wy = wy_min + (pos.y - mm_rect.min.y) / 200.0 * w_ry;
                 app.pan = Vec2::new(-wx * app.zoom, -wy * app.zoom);
             }
         }
