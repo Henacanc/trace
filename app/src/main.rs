@@ -3,6 +3,7 @@ mod home;
 mod icons;
 mod panel;
 mod render;
+mod settings;
 mod sim;
 
 use std::collections::{HashMap, HashSet};
@@ -18,8 +19,9 @@ pub const BG_BORDER: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x24); // visible b
 
 // ── View state ─────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum AppView {
+    #[default]
     Home,
     Project,
 }
@@ -56,9 +58,6 @@ fn load_view_state(graph_path: &str) -> Option<(egui::Vec2, f32)> {
     Some((egui::Vec2::new(state.pan_x, state.pan_y), state.zoom))
 }
 
-impl Default for AppView {
-    fn default() -> Self { Self::Home }
-}
 
 // ── Project registry ────────────────────────────────────────────────────────
 
@@ -188,6 +187,10 @@ pub struct TraceApp {
     pub transition_t:      f32,
     pub transition_target: f32,
     pub home_state:        home::HomeState,
+    // Settings
+    pub config:        settings::AppConfig,
+    pub show_settings: bool,
+    pub prev_view:     AppView,
     // Sidebar section collapse state
     pub sidebar_collapsed: std::collections::HashSet<&'static str>,
     // Tray (feature-gated)
@@ -251,6 +254,9 @@ impl TraceApp {
             transition_t:      0.0,
             transition_target: 0.0,
             home_state:        home::HomeState::default(),
+            config:        settings::load_config(),
+            show_settings: false,
+            prev_view:     AppView::Home,
             sidebar_collapsed: std::collections::HashSet::new(),
             #[cfg(feature = "tray")]
             tray,
@@ -459,7 +465,16 @@ impl eframe::App for TraceApp {
 
         // ── Keyboard shortcuts ────────────────────────────────────────────────
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.selected = None;
+            if self.show_settings {
+                self.show_settings = false;
+            } else {
+                self.selected = None;
+            }
+        }
+        // G — toggle settings
+        if ctx.input(|i| i.key_pressed(egui::Key::G)) && !self.show_settings {
+            self.prev_view = self.view.clone();
+            self.show_settings = true;
         }
         // F — fit all nodes into view
         if ctx.input(|i| i.key_pressed(egui::Key::F)) && self.view == AppView::Project {
@@ -527,7 +542,42 @@ impl eframe::App for TraceApp {
             }
         }
 
-        self.cursor_pos = ctx.input(|i| i.pointer.hover_pos());
+        self.cursor_pos = ctx.input(|i| i.pointer.latest_pos());
+
+        // ── Gear icon (top-right, always visible) ────────────────────────────
+        {
+            let screen = ctx.screen_rect();
+            let gear_size = 28.0_f32;
+            let gear_rect = egui::Rect::from_min_size(
+                egui::pos2(screen.max.x - gear_size - 10.0, screen.min.y + 12.0),
+                egui::vec2(gear_size, gear_size),
+            );
+            let gear_hovered = self.cursor_pos.map(|p| gear_rect.contains(p)).unwrap_or(false);
+            let gear_clicked = gear_hovered
+                && ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary));
+            if gear_clicked && !self.show_settings {
+                self.prev_view = self.view.clone();
+                self.show_settings = true;
+            }
+            // Draw gear glyph
+            let alpha = if gear_hovered { 200u8 } else { 80u8 };
+            ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("gear_layer")))
+                .text(
+                    gear_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "⚙",
+                    egui::FontId::proportional(16.0),
+                    Color32::from_white_alpha(alpha),
+                );
+        }
+
+        // ── Settings overlay ─────────────────────────────────────────────────
+        if self.show_settings {
+            if settings::paint_settings(ctx, &mut self.config) {
+                self.show_settings = false;
+            }
+            ctx.request_repaint();
+        }
 
         // Zoom-to-node: smooth lerp pan toward target node
         if let Some(ref nid) = self.zoom_to_node.clone() {
