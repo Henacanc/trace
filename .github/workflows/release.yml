@@ -12,6 +12,7 @@ jobs:
   build-cli:
     name: CLI (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.continue-on-error == true }}
     strategy:
       matrix:
         include:
@@ -28,6 +29,7 @@ jobs:
           - target: aarch64-apple-darwin
             runner: macos-latest
             asset: synapse-darwin-aarch64
+            continue-on-error: true
 
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +62,7 @@ jobs:
   build-mcp:
     name: MCP (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.continue-on-error == true }}
     strategy:
       matrix:
         include:
@@ -79,6 +82,7 @@ jobs:
             goarch: arm64
             runner: macos-latest
             asset: synapse-mcp-darwin-aarch64
+            continue-on-error: true
 
     steps:
       - uses: actions/checkout@v4
@@ -106,6 +110,7 @@ jobs:
     name: Publish release
     needs: [build-cli, build-mcp]
     runs-on: ubuntu-latest
+    if: always() && needs.build-cli.result == 'success' && needs.build-mcp.result == 'success'
     steps:
       - uses: actions/checkout@v4
 
