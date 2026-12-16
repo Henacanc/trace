@@ -1,0 +1,32 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "tiny-text",
+        "value": "*",
+        "files": [
+          "landing.html"
+        ],
+        "createdAt": "2026-12-16T11:19:26.589Z",
+        "reason": "10px graph header chrome text is intentional app UI metadata — not body content"
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-16T11:21:39.290Z",
+        "reason": "Design spec requires Inter explicitly — deliberate choice, not AI default"
+      },
+      {
+        "rule": "pulsing-dot",
+        "value": "*",
+        "files": [
+          "landing.html"
+        ],
+        "createdAt": "2026-12-16T11:21:42.643Z",
+        "reason": "Graph header simulates app screenshot — the dot is a static design element showing app state, not a live data feed"
+      }
+    ]
+  }
+}
