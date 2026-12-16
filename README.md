@@ -1,4 +1,4 @@
-# Synapse
+# Trace
 
 A local, offline semantic knowledge graph for Claude CLI sessions.
 
@@ -10,37 +10,37 @@ can visualize it in a browser. Nothing leaves the machine.
 
 ```bash
 cargo build --release
-cp target/release/synapse /usr/local/bin/synapse
+cp target/release/trace /usr/local/bin/trace
 # or: make install
 ```
 
 ## Quick start
 
 ```bash
-synapse init --project "my-project"
-export SYNAPSE_CLAUDE_ID="backend"   # set to your ROLE, not a random name
+trace init --project "my-project"
+export TRACE_CLAUDE_ID="backend"   # set to your ROLE, not a random name
 
-synapse push --type plan --summary "Start the auth module" \
+trace push --type plan --summary "Start the auth module" \
   --detail "Build JWT auth with refresh tokens, RS256 signing"
 
-synapse serve   # opens http://localhost:8765/ui/ in your browser
+trace serve   # opens http://localhost:8765/ui/ in your browser
 ```
 
 ## Commands
 
 | Command | Description |
 |---|---|
-| `synapse init --project <name>` | Initialize graph.json |
-| `synapse push` | Add a node (see flags below) |
-| `synapse pull <node_id>` | Show full node detail + back-links |
-| `synapse request --query "<keywords>"` | Fuzzy keyword search, top 5 |
-| `synapse score --task "<description>"` | Ranked by keyword + recency + connectivity |
-| `synapse context --task "<description>"` | Compact JSON context for session start |
-| `synapse status` | Graph statistics |
-| `synapse list` | All nodes, one-line summaries |
-| `synapse handoff --from <id> --to <id>` | Mark a Claude-to-Claude handoff |
-| `synapse export --format markdown` | Export full graph as markdown |
-| `synapse serve [--port 8765]` | Start the visualizer |
+| `trace init --project <name>` | Initialize graph.json |
+| `trace push` | Add a node (see flags below) |
+| `trace pull <node_id>` | Show full node detail + back-links |
+| `trace request --query "<keywords>"` | Fuzzy keyword search, top 5 |
+| `trace score --task "<description>"` | Ranked by keyword + recency + connectivity |
+| `trace context --task "<description>"` | Compact JSON context for session start |
+| `trace status` | Graph statistics |
+| `trace list` | All nodes, one-line summaries |
+| `trace handoff --from <id> --to <id>` | Mark a Claude-to-Claude handoff |
+| `trace export --format markdown` | Export full graph as markdown |
+| `trace serve [--port 8765]` | Start the visualizer |
 
 ### Push flags
 
@@ -50,7 +50,7 @@ synapse serve   # opens http://localhost:8765/ui/ in your browser
 --detail      Full text (use - to read from stdin for long content)
 --connects    Node ID this node follows from (repeatable)
 --by          Your role in the project: "backend", "frontend", "mcp", "reviewer", "devops"
-              (or set $SYNAPSE_CLAUDE_ID — role names make the graph self-documenting)
+              (or set $TRACE_CLAUDE_ID — role names make the graph self-documenting)
 --tags        Keywords (repeatable)
 ```
 
@@ -69,28 +69,28 @@ synapse serve   # opens http://localhost:8765/ui/ in your browser
 ## Multi-Claude workflow
 
 ```bash
-# Instance A starts — set SYNAPSE_CLAUDE_ID to any meaningful name
-synapse init --project "myapp"
-export SYNAPSE_CLAUDE_ID=aria          # a persona, your name, a project role
-synapse push --type plan --summary "implement auth" --detail "..."
+# Instance A starts — set TRACE_CLAUDE_ID to any meaningful name
+trace init --project "myapp"
+export TRACE_CLAUDE_ID=aria          # a persona, your name, a project role
+trace push --type plan --summary "implement auth" --detail "..."
 
 # Instance B joins with its own identity
-export SYNAPSE_CLAUDE_ID=zeus
-synapse status                             # sees aria's work instantly
-synapse context --task "continue auth"     # gets relevant nodes
+export TRACE_CLAUDE_ID=zeus
+trace status                             # sees aria's work instantly
+trace context --task "continue auth"     # gets relevant nodes
 
 # aria hits context limit
-synapse push --type handoff --summary "Handoff: wire up refresh tokens" --detail "..."
-synapse handoff --from aria --to zeus
+trace push --type handoff --summary "Handoff: wire up refresh tokens" --detail "..."
+trace handoff --from aria --to zeus
 
 # zeus picks up
-synapse pull node_NNN      # the handoff node
-synapse context --task "implement refresh tokens"
+trace pull node_NNN      # the handoff node
+trace context --task "implement refresh tokens"
 ```
 
 ## Visualizer
 
-Run `synapse serve` and open `http://localhost:8765/ui/`
+Run `trace serve` and open `http://localhost:8765/ui/`
 
 - Click any node for full detail and back-links
 - Filter by type, Claude instance, or status
@@ -101,7 +101,7 @@ Run `synapse serve` and open `http://localhost:8765/ui/`
 ## Environment
 
 ```bash
-SYNAPSE_CLAUDE_ID=aria   # your name, a persona, a project role — any string works
+TRACE_CLAUDE_ID=aria   # your name, a persona, a project role — any string works
                          # omit --by on every push; defaults to "claude" if unset
 ```
 

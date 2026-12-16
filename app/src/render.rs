@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use egui::epaint::{CubicBezierShape, PathStroke};
 
-use crate::{graph, SynapseApp};
+use crate::{graph, TraceApp};
 
 // ── Coordinate transforms ──────────────────────────────────────────────────
 // Transform: screen = rect.center() + world * zoom + pan
@@ -19,7 +19,7 @@ pub fn screen_to_world(screen: Pos2, pan: Vec2, zoom: f32, rect: Rect) -> Vec2 {
 
 // ── Hit test ───────────────────────────────────────────────────────────────
 
-fn hit_test(pos: Pos2, app: &SynapseApp, rect: Rect) -> Option<String> {
+fn hit_test(pos: Pos2, app: &TraceApp, rect: Rect) -> Option<String> {
     let graph = app.graph.as_ref()?;
     // Build hidden set: direct children of collapsed nodes
     let hidden: std::collections::HashSet<&str> = graph.nodes.values()
@@ -264,7 +264,7 @@ fn paint_node_shape(
 
 // ── Main canvas ────────────────────────────────────────────────────────────
 
-pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
+pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
     let (response, painter) =
         ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
     let rect = response.rect;
@@ -399,7 +399,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut SynapseApp) {
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            "No graph found — run `synapse init` then `synapse push`",
+            "No graph found — run `trace init` then `trace push`",
             egui::FontId::monospace(13.0),
             Color32::from_gray(50),
         );

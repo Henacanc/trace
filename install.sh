@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="henacanc/synapse"
-VERSION="${SYNAPSE_VERSION:-latest}"
-INSTALL_DIR="${SYNAPSE_INSTALL_DIR:-$HOME/.local/bin}"
+REPO="henacanc/trace"
+VERSION="${TRACE_VERSION:-latest}"
+INSTALL_DIR="${TRACE_INSTALL_DIR:-$HOME/.local/bin}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; RESET='\033[0m'
-info()    { echo -e "${CYAN}[synapse]${RESET} $*"; }
-success() { echo -e "${GREEN}[synapse]${RESET} $*"; }
-warn()    { echo -e "${YELLOW}[synapse]${RESET} $*"; }
-die()     { echo -e "${RED}[synapse] error:${RESET} $*" >&2; exit 1; }
+info()    { echo -e "${CYAN}[trace]${RESET} $*"; }
+success() { echo -e "${GREEN}[trace]${RESET} $*"; }
+warn()    { echo -e "${YELLOW}[trace]${RESET} $*"; }
+die()     { echo -e "${RED}[trace] error:${RESET} $*" >&2; exit 1; }
 
 # ── Detect OS + arch ──────────────────────────────────────────────────────
 
@@ -48,9 +48,9 @@ resolve_version() {
         local url="https://api.github.com/repos/${REPO}/releases/latest"
         VERSION=$(download "$url" - 2>/dev/null \
             | grep '"tag_name"' | sed 's/.*"tag_name": "\(.*\)".*/\1/')
-        [[ -n "$VERSION" ]] || die "Could not resolve latest version. Set SYNAPSE_VERSION=vX.Y.Z"
+        [[ -n "$VERSION" ]] || die "Could not resolve latest version. Set TRACE_VERSION=vX.Y.Z"
     fi
-    info "Installing Synapse ${VERSION}"
+    info "Installing Trace ${VERSION}"
 }
 
 # ── Install binaries ──────────────────────────────────────────────────────
@@ -61,7 +61,7 @@ install_binaries() {
 
     mkdir -p "$INSTALL_DIR"
 
-    for bin in synapse synapse-mcp; do
+    for bin in trace trace-mcp; do
         local asset="${bin}-${platform}"
         local tmp
         tmp=$(mktemp)
@@ -88,30 +88,30 @@ ensure_path() {
 
 # ── Configure CLAUDE.md ───────────────────────────────────────────────────
 
-CLAUDE_MD_BLOCK='# Synapse Protocol
+CLAUDE_MD_BLOCK='# Trace Protocol
 
-**YOU MUST run synapse push after every action. This is not optional.**
+**YOU MUST run trace push after every action. This is not optional.**
 
-You are in a Synapse-enabled session. The `synapse` binary is in your PATH.
+You are in a Trace-enabled session. The `trace` binary is in your PATH.
 `graph.json` lives in the project root. Never read it directly — use the commands below.
 
 ## Session start
 
 ```
-synapse status
-synapse context --task "<what you'\''re about to do>"
+trace status
+trace context --task "<what you'\''re about to do>"
 ```
 
 ## Before starting any task
 
 ```
-synapse context --task "<specific task description>"
+trace context --task "<specific task description>"
 ```
 
 ## After EVERY action that changes anything
 
 ```
-synapse push \
+trace push \
   --type <code|decision|research|error|discovery|plan|handoff> \
   --summary "<max 15 words>" \
   --detail "<full explanation>" \
@@ -122,10 +122,10 @@ synapse push \
 ## Finding specific information
 
 ```
-synapse request --query "<keywords>"
-synapse score   --task  "<description>"
-synapse pull <node_id>
-synapse list
+trace request --query "<keywords>"
+trace score   --task  "<description>"
+trace pull <node_id>
+trace list
 ```
 
 ## Rules
@@ -134,16 +134,16 @@ synapse list
 2. Use `--detail` for full context
 3. **Never read graph.json directly**
 4. At context/token limit: push a handoff node, then stop
-5. `--by` can be omitted if `SYNAPSE_CLAUDE_ID` is set'
+5. `--by` can be omitted if `TRACE_CLAUDE_ID` is set'
 
 configure_claude_md() {
     local target="${1:-CLAUDE.md}"
     if [[ -f "$target" ]]; then
-        if grep -q "Synapse Protocol" "$target" 2>/dev/null; then
-            info "${target} already has Synapse Protocol block — skipping"
+        if grep -q "Trace Protocol" "$target" 2>/dev/null; then
+            info "${target} already has Trace Protocol block — skipping"
             return
         fi
-        info "Appending Synapse Protocol block to ${target}"
+        info "Appending Trace Protocol block to ${target}"
         printf '\n\n%s\n' "$CLAUDE_MD_BLOCK" >> "$target"
     else
         info "Creating ${target}"
@@ -155,7 +155,7 @@ configure_claude_md() {
 # ── Configure claude_desktop_config.json ──────────────────────────────────
 
 configure_mcp() {
-    local mcp_bin="${INSTALL_DIR}/synapse-mcp"
+    local mcp_bin="${INSTALL_DIR}/trace-mcp"
     local config_path
 
     case "$(uname -s)" in
@@ -172,8 +172,8 @@ configure_mcp() {
     entry=$(printf '{"command":"%s","args":[],"env":{}}' "$mcp_bin")
 
     if [[ -f "$config_path" ]]; then
-        if grep -q '"synapse"' "$config_path" 2>/dev/null; then
-            info "MCP server 'synapse' already in ${config_path} — skipping"
+        if grep -q '"trace"' "$config_path" 2>/dev/null; then
+            info "MCP server 'trace' already in ${config_path} — skipping"
             return
         fi
         # Merge: insert into mcpServers object using python3 (portable)
@@ -183,7 +183,7 @@ import json, sys
 path, mcp_bin = sys.argv[1], sys.argv[2]
 with open(path) as f:
     cfg = json.load(f)
-cfg.setdefault("mcpServers", {})["synapse"] = {
+cfg.setdefault("mcpServers", {})["trace"] = {
     "command": mcp_bin, "args": [], "env": {}
 }
 with open(path, "w") as f:
@@ -193,11 +193,11 @@ PYEOF
         else
             warn "python3 not found — cannot auto-merge MCP config."
             warn "Add manually to ${config_path}:"
-            echo "  \"mcpServers\": { \"synapse\": ${entry} }"
+            echo "  \"mcpServers\": { \"trace\": ${entry} }"
         fi
     else
         info "Creating ${config_path}"
-        printf '{\n  "mcpServers": {\n    "synapse": %s\n  }\n}\n' "$entry" > "$config_path"
+        printf '{\n  "mcpServers": {\n    "trace": %s\n  }\n}\n' "$entry" > "$config_path"
         success "Created MCP config: ${config_path}"
     fi
 }
@@ -206,7 +206,7 @@ PYEOF
 
 main() {
     echo ""
-    echo -e "${CYAN}  Synapse — semantic knowledge graph for AI sessions${RESET}"
+    echo -e "${CYAN}  Trace — semantic knowledge graph for AI sessions${RESET}"
     echo ""
 
     local platform
@@ -228,12 +228,12 @@ main() {
     configure_mcp
 
     echo ""
-    success "Synapse ${VERSION} installed!"
+    success "Trace ${VERSION} installed!"
     echo ""
     echo "  Next steps:"
     echo "    cd your-project"
-    echo "    synapse init"
-    echo "    synapse push --type plan --summary 'Starting session' --by you"
+    echo "    trace init"
+    echo "    trace push --type plan --summary 'Starting session' --by you"
     echo ""
     echo "  Docs: https://github.com/${REPO}#readme"
     echo ""

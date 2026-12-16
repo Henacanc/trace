@@ -18,17 +18,17 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-latest
-            asset: synapse-linux-amd64
+            asset: trace-linux-amd64
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-latest
-            asset: synapse-linux-aarch64
+            asset: trace-linux-aarch64
             cross: true
           - target: x86_64-apple-darwin
             runner: macos-latest
-            asset: synapse-darwin-amd64
+            asset: trace-darwin-amd64
           - target: aarch64-apple-darwin
             runner: macos-latest
-            asset: synapse-darwin-aarch64
+            asset: trace-darwin-aarch64
             continue-on-error: true
 
     steps:
@@ -45,14 +45,14 @@ jobs:
 
       - name: Build CLI (native)
         if: matrix.cross != true
-        run: cargo build --release --package synapse --target ${{ matrix.target }}
+        run: cargo build --release --package trace --target ${{ matrix.target }}
 
       - name: Build CLI (cross)
         if: matrix.cross == true
-        run: cross build --release --package synapse --target ${{ matrix.target }}
+        run: cross build --release --package trace --target ${{ matrix.target }}
 
       - name: Stage binary
-        run: cp target/${{ matrix.target }}/release/synapse ${{ matrix.asset }}
+        run: cp target/${{ matrix.target }}/release/trace ${{ matrix.asset }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -69,19 +69,19 @@ jobs:
           - goos: linux
             goarch: amd64
             runner: ubuntu-latest
-            asset: synapse-mcp-linux-amd64
+            asset: trace-mcp-linux-amd64
           - goos: linux
             goarch: arm64
             runner: ubuntu-latest
-            asset: synapse-mcp-linux-aarch64
+            asset: trace-mcp-linux-aarch64
           - goos: darwin
             goarch: amd64
             runner: macos-latest
-            asset: synapse-mcp-darwin-amd64
+            asset: trace-mcp-darwin-amd64
           - goos: darwin
             goarch: arm64
             runner: macos-latest
-            asset: synapse-mcp-darwin-aarch64
+            asset: trace-mcp-darwin-aarch64
             continue-on-error: true
 
     steps:
@@ -128,28 +128,28 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Synapse ${{ github.ref_name }}
+          name: Trace ${{ github.ref_name }}
           body: |
-            ## Synapse ${{ github.ref_name }}
+            ## Trace ${{ github.ref_name }}
 
             ### Install
 
             ```bash
-            curl -fsSL https://raw.githubusercontent.com/henacanc/synapse/${{ github.ref_name }}/install.sh | bash
+            curl -fsSL https://raw.githubusercontent.com/henacanc/trace/${{ github.ref_name }}/install.sh | bash
             ```
 
             ### Binaries
 
             | Binary | Platform | Arch |
             |--------|----------|------|
-            | `synapse-linux-amd64` | Linux | x86_64 |
-            | `synapse-linux-aarch64` | Linux | aarch64 |
-            | `synapse-darwin-amd64` | macOS | x86_64 |
-            | `synapse-darwin-aarch64` | macOS | Apple Silicon |
-            | `synapse-mcp-linux-amd64` | Linux | x86_64 |
-            | `synapse-mcp-linux-aarch64` | Linux | aarch64 |
-            | `synapse-mcp-darwin-amd64` | macOS | x86_64 |
-            | `synapse-mcp-darwin-aarch64` | macOS | Apple Silicon |
+            | `trace-linux-amd64` | Linux | x86_64 |
+            | `trace-linux-aarch64` | Linux | aarch64 |
+            | `trace-darwin-amd64` | macOS | x86_64 |
+            | `trace-darwin-aarch64` | macOS | Apple Silicon |
+            | `trace-mcp-linux-amd64` | Linux | x86_64 |
+            | `trace-mcp-linux-aarch64` | Linux | aarch64 |
+            | `trace-mcp-darwin-amd64` | macOS | x86_64 |
+            | `trace-mcp-darwin-aarch64` | macOS | Apple Silicon |
 
             See [SHA256SUMS](SHA256SUMS) for checksums.
           files: |

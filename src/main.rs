@@ -33,7 +33,7 @@ struct Registry {
 
 fn registry_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".synapse").join("projects.json")
+    PathBuf::from(home).join(".trace").join("projects.json")
 }
 
 fn read_registry() -> Registry {
@@ -86,14 +86,14 @@ fn register_project_with_parent(name: &str, proj_path: &str, graph: &str, parent
     write_registry(&reg);
 }
 
-/// Scan immediate subdirectories of `dir` for .synapse/graph.json subprojects.
+/// Scan immediate subdirectories of `dir` for .trace/graph.json subprojects.
 fn scan_subprojects(dir: &str) {
     let parent_path = dir;
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) { continue; }
             let sub_path = entry.path();
-            let graph_path = sub_path.join(".synapse").join("graph.json");
+            let graph_path = sub_path.join(".trace").join("graph.json");
             if graph_path.exists() {
                 let sub_name = sub_path.file_name()
                     .and_then(|n| n.to_str()).unwrap_or("project").to_string();
@@ -244,7 +244,7 @@ struct ContextOutput {
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
 #[derive(Parser)]
-#[command(name = "synapse", about = "Semantic knowledge graph for Claude sessions")]
+#[command(name = "trace", about = "Semantic knowledge graph for Claude sessions")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -270,7 +270,7 @@ enum Commands {
         /// Node IDs this node depends on / follows from (repeatable)
         #[arg(long, num_args = 0..)]
         connects: Vec<String>,
-        /// Claude instance ID (defaults to $SYNAPSE_CLAUDE_ID)
+        /// Claude instance ID (defaults to $TRACE_CLAUDE_ID)
         #[arg(long)]
         by: Option<String>,
         /// Tags (repeatable)
@@ -308,7 +308,7 @@ enum Commands {
         #[arg(long, default_value = "markdown")]
         format: String,
     },
-    /// Start the Synapse HTTP API server (5 protocol endpoints)
+    /// Start the Trace HTTP API server (5 protocol endpoints)
     Serve {
         #[arg(long, default_value = "7384")]
         port: u16,
@@ -332,14 +332,14 @@ enum Commands {
 
 // ── File I/O ─────────────────────────────────────────────────────────────────
 
-/// Walk up from CWD looking for `.synapse/graph.json`.
+/// Walk up from CWD looking for `.trace/graph.json`.
 /// Falls back to legacy `graph.json` in the same directory.
-/// Returns `CWD/.synapse/graph.json` if nothing is found.
+/// Returns `CWD/.trace/graph.json` if nothing is found.
 fn find_graph_path() -> PathBuf {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut dir: &Path = &cwd;
     loop {
-        let new_path = dir.join(".synapse").join("graph.json");
+        let new_path = dir.join(".trace").join("graph.json");
         if new_path.exists() {
             return new_path;
         }
@@ -352,7 +352,7 @@ fn find_graph_path() -> PathBuf {
             None => break,
         }
     }
-    cwd.join(".synapse").join("graph.json")
+    cwd.join(".trace").join("graph.json")
 }
 
 fn migrate_graph_types(content: &str) -> String {
@@ -366,7 +366,7 @@ fn load_graph(path: &Path) -> Result<Graph> {
     if !path.exists() {
         bail!(
             "No graph found at {}.\n\
-             Run: synapse init --project <name>",
+             Run: trace init --project <name>",
             path.display()
         );
     }
@@ -401,7 +401,7 @@ fn resolve_claude_id(by: Option<String>) -> Result<String> {
     if let Some(id) = by {
         return Ok(id);
     }
-    Ok(std::env::var("SYNAPSE_CLAUDE_ID").unwrap_or_else(|_| "claude".to_string()))
+    Ok(std::env::var("TRACE_CLAUDE_ID").unwrap_or_else(|_| "claude".to_string()))
 }
 
 fn resolve_detail(detail: &str) -> Result<String> {
@@ -447,19 +447,19 @@ fn cmd_init(project: &str, path: &Path) -> Result<()> {
     register_project(project, &abs_proj, &abs_graph.to_string_lossy());
     // Also scan for subprojects in this directory
     scan_subprojects(&abs_proj);
-    println!("Initialized Synapse graph: {}", project);
+    println!("Initialized Trace graph: {}", project);
     println!("Graph: {}", abs_graph.display());
     Ok(())
 }
 
 fn agent_meta_detail(base_detail: &str) -> String {
     // Collect agent env vars if set
-    let model    = std::env::var("SYNAPSE_MODEL").ok();
-    let provider = std::env::var("SYNAPSE_PROVIDER").ok();
-    let effort   = std::env::var("SYNAPSE_EFFORT").ok();
-    let session  = std::env::var("SYNAPSE_SESSION_ID").ok();
-    let ctx_used = std::env::var("SYNAPSE_CONTEXT_USED").ok().and_then(|v| v.parse::<u64>().ok());
-    let ctx_max  = std::env::var("SYNAPSE_CONTEXT_MAX").ok().and_then(|v| v.parse::<u64>().ok());
+    let model    = std::env::var("TRACE_MODEL").ok();
+    let provider = std::env::var("TRACE_PROVIDER").ok();
+    let effort   = std::env::var("TRACE_EFFORT").ok();
+    let session  = std::env::var("TRACE_SESSION_ID").ok();
+    let ctx_used = std::env::var("TRACE_CONTEXT_USED").ok().and_then(|v| v.parse::<u64>().ok());
+    let ctx_max  = std::env::var("TRACE_CONTEXT_MAX").ok().and_then(|v| v.parse::<u64>().ok());
 
     let has_meta = model.is_some() || provider.is_some() || ctx_used.is_some();
     if !has_meta {
@@ -790,7 +790,7 @@ fn cmd_export(format: &str, path: &Path) -> Result<()> {
             let mut nodes: Vec<&Node> = graph.nodes.values().collect();
             nodes.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
 
-            println!("# Synapse Export — {}", graph.meta.project);
+            println!("# Trace Export — {}", graph.meta.project);
             println!();
             println!("Generated: {}  |  Nodes: {}", now_iso(), nodes.len());
             println!();
@@ -966,7 +966,7 @@ fn route_push(request: &mut tiny_http::Request, path: &Path) -> Result<String> {
     let req: PushReq = serde_json::from_str(&body).context("Invalid JSON body")?;
 
     let created_by = if req.by.is_empty() {
-        std::env::var("SYNAPSE_CLAUDE_ID").unwrap_or_else(|_| "unknown".to_string())
+        std::env::var("TRACE_CLAUDE_ID").unwrap_or_else(|_| "unknown".to_string())
     } else {
         req.by
     };
@@ -1163,7 +1163,7 @@ fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
     let server = tiny_http::Server::http(&addr)
         .map_err(|e| anyhow::anyhow!("Failed to bind {} — {}", addr, e))?;
 
-    println!("Synapse API listening on http://{}", addr);
+    println!("Trace API listening on http://{}", addr);
     println!("  POST /api/push       — record what you did");
     println!("  GET  /api/context    — get task-relevant memory  ?task=");
     println!("  GET  /api/node/:id   — full node detail");
@@ -1235,7 +1235,7 @@ fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
                 }
             }
             ("GET", "/" ) | ("GET", "/api") => {
-                (200, r#"{"name":"synapse","version":"0.3.0","endpoints":["/api/push","/api/context","/api/node/:id","/api/nodes","/api/search","/api/handoff","/api/status"]}"#.to_string())
+                (200, r#"{"name":"trace","version":"0.3.0","endpoints":["/api/push","/api/context","/api/node/:id","/api/nodes","/api/search","/api/handoff","/api/status"]}"#.to_string())
             }
             _ => (404, r#"{"error":"Not Found"}"#.to_string()),
         };

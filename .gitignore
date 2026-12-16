@@ -2,10 +2,10 @@
 /target
 Cargo.lock
 
-# Synapse runtime data
+# Trace runtime data
 graph.json
 graph.tmp
-.synapse/
+.trace/
 
 # Docs folder (local planning files, not for public repo)
 docs/

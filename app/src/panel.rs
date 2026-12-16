@@ -1,6 +1,6 @@
 use egui::{Color32, FontId, Label, RichText, TextWrapMode, Ui};
 
-use crate::{graph, SynapseApp};
+use crate::{graph, TraceApp};
 
 fn fade(c: Color32, t: f32) -> Color32 {
     let [r, g, b, a] = c.to_array();
@@ -9,7 +9,7 @@ fn fade(c: Color32, t: f32) -> Color32 {
 
 // ── Sidebar (left panel) ───────────────────────────────────────────────────
 
-pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
+pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
     let available_h = ui.available_height();
     let search_h    = 52.0_f32;
 
@@ -529,7 +529,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut SynapseApp) {
 
 
 
-fn collapsible_section(ui: &mut Ui, app: &mut SynapseApp, label: &'static str) -> bool {
+fn collapsible_section(ui: &mut Ui, app: &mut TraceApp, label: &'static str) -> bool {
     ui.add_space(10.0);
     let is_collapsed = app.sidebar_collapsed.contains(label);
     let (rect, resp) = ui.allocate_exact_size(
@@ -568,13 +568,13 @@ fn dot(ui: &mut Ui, color: Color32) {
 
 // ── Filter bar (top header) ────────────────────────────────────────────────
 
-pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
+pub fn filter_bar(ui: &mut Ui, app: &mut TraceApp) {
     let opacity = app.filter_bar_t;
 
     let Some(graph) = app.graph.as_ref() else {
         ui.horizontal_centered(|ui| {
             let a = (opacity * 0xee as f32) as u8;
-            ui.label(RichText::new("SYNAPSE").size(13.0).strong()
+            ui.label(RichText::new("TRACE").size(13.0).strong()
                 .color(Color32::from_rgba_unmultiplied(a, a, a, a)));
         });
         return;
@@ -590,7 +590,7 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
         // Title — fades with opacity
         let title_a = (opacity * 0xee as f32) as u8;
         let dim_a   = (opacity * 100.0)       as u8;
-        ui.label(RichText::new("SYNAPSE").size(13.0).strong()
+        ui.label(RichText::new("TRACE").size(13.0).strong()
             .color(Color32::from_rgba_unmultiplied(title_a, title_a, title_a, title_a)));
         ui.label(RichText::new(&project).size(10.5)
             .color(Color32::from_rgba_unmultiplied(dim_a, dim_a, dim_a, dim_a)));
@@ -710,7 +710,7 @@ pub fn filter_bar(ui: &mut Ui, app: &mut SynapseApp) {
 
 // ── Detail panel ───────────────────────────────────────────────────────────
 
-pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
+pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
     let Some(node_id) = app.selected.clone() else { return; };
     let radius = app.graph.as_ref()
         .map(|g| graph::node_radius(&node_id, g, &app.back_links))
@@ -1032,7 +1032,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
         // Auto-save to graph file
         if let Some(ref graph) = app.graph {
             if let Err(e) = graph::save(&app.graph_path, graph) {
-                eprintln!("[synapse-app] detail save: {e}");
+                eprintln!("[trace-app] detail save: {e}");
             }
         }
     }
@@ -1047,7 +1047,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut SynapseApp) {
                 n.connects.retain(|id| id != &node_id);
             }
             if let Err(e) = graph::save(&app.graph_path, graph) {
-                eprintln!("[synapse-app] delete save: {e}");
+                eprintln!("[trace-app] delete save: {e}");
             }
         }
         app.selected = None;

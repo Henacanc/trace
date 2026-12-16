@@ -15,34 +15,34 @@ import (
 const serverVersion = "0.3.0"
 
 var (
-	synapseBin   = getenv("SYNAPSE_BIN", "synapse")
-	synapseGraph string
+	traceBin   = getenv("TRACE_BIN", "trace")
+	traceGraph string
 	activeFile   string
 )
 
 func init() {
-	if explicit := os.Getenv("SYNAPSE_GRAPH"); explicit != "" {
+	if explicit := os.Getenv("TRACE_GRAPH"); explicit != "" {
 		abs, err := filepath.Abs(explicit)
 		if err != nil {
 			abs = explicit
 		}
-		synapseGraph = abs
+		traceGraph = abs
 	} else {
 		cwd, err := os.Getwd()
 		if err != nil {
 			cwd = "."
 		}
-		synapseGraph = findOrInitGraph(cwd)
+		traceGraph = findOrInitGraph(cwd)
 	}
-	activeFile = filepath.Join(filepath.Dir(synapseGraph), "active")
+	activeFile = filepath.Join(filepath.Dir(traceGraph), "active")
 }
 
-// findOrInitGraph walks up from cwd looking for .synapse/graph.json (or legacy
-// graph.json). If nothing is found it auto-initialises at cwd/.synapse/graph.json.
+// findOrInitGraph walks up from cwd looking for .trace/graph.json (or legacy
+// graph.json). If nothing is found it auto-initialises at cwd/.trace/graph.json.
 func findOrInitGraph(cwd string) string {
 	dir := cwd
 	for {
-		candidate := filepath.Join(dir, ".synapse", "graph.json")
+		candidate := filepath.Join(dir, ".trace", "graph.json")
 		if _, err := os.Stat(candidate); err == nil {
 			abs, _ := filepath.Abs(candidate)
 			return abs
@@ -60,8 +60,8 @@ func findOrInitGraph(cwd string) string {
 	}
 	// Not found: auto-init
 	projectName := filepath.Base(cwd)
-	graphPath, _ := filepath.Abs(filepath.Join(cwd, ".synapse", "graph.json"))
-	cmd := exec.Command(synapseBin, "init", "--project", projectName)
+	graphPath, _ := filepath.Abs(filepath.Join(cwd, ".trace", "graph.json"))
+	cmd := exec.Command(traceBin, "init", "--project", projectName)
 	cmd.Dir = cwd
 	if out, err := cmd.CombinedOutput(); err != nil {
 		log.Printf("auto-init failed: %v — %s", err, out)
@@ -73,8 +73,8 @@ func findOrInitGraph(cwd string) string {
 
 // projectDir returns the project root containing the graph.
 func projectDir() string {
-	dir := filepath.Dir(synapseGraph)
-	if filepath.Base(dir) == ".synapse" {
+	dir := filepath.Dir(traceGraph)
+	if filepath.Base(dir) == ".trace" {
 		return filepath.Dir(dir)
 	}
 	return dir
@@ -129,8 +129,8 @@ type callArgs struct {
 // Defined as a literal to avoid complex nested struct hierarchies.
 var toolsJSON = json.RawMessage(`[
   {
-    "name": "synapse_context",
-    "description": "Get relevant context from the Synapse knowledge graph for a task. Returns hot (last 5 nodes) and warm (top 5 by relevance score) nodes. Call at the start of any work session.",
+    "name": "trace_context",
+    "description": "Get relevant context from the Trace knowledge graph for a task. Returns hot (last 5 nodes) and warm (top 5 by relevance score) nodes. Call at the start of any work session.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -143,8 +143,8 @@ var toolsJSON = json.RawMessage(`[
     }
   },
   {
-    "name": "synapse_push",
-    "description": "Push a new knowledge node to the Synapse graph. Use after every significant action, decision, or discovery.",
+    "name": "trace_push",
+    "description": "Push a new knowledge node to the Trace graph. Use after every significant action, decision, or discovery.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -163,7 +163,7 @@ var toolsJSON = json.RawMessage(`[
         },
         "by": {
           "type": "string",
-          "description": "Claude instance ID (defaults to $SYNAPSE_CLAUDE_ID env var)"
+          "description": "Claude instance ID (defaults to $TRACE_CLAUDE_ID env var)"
         },
         "connects": {
           "type": "array",
@@ -180,8 +180,8 @@ var toolsJSON = json.RawMessage(`[
     }
   },
   {
-    "name": "synapse_pull",
-    "description": "Pull full detail of a specific Synapse node by ID.",
+    "name": "trace_pull",
+    "description": "Pull full detail of a specific Trace node by ID.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -194,8 +194,8 @@ var toolsJSON = json.RawMessage(`[
     }
   },
   {
-    "name": "synapse_request",
-    "description": "Fuzzy keyword search across the Synapse knowledge graph.",
+    "name": "trace_request",
+    "description": "Fuzzy keyword search across the Trace knowledge graph.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -212,16 +212,16 @@ var toolsJSON = json.RawMessage(`[
     }
   },
   {
-    "name": "synapse_status",
-    "description": "Get Synapse graph statistics: total nodes, node types, recent activity.",
+    "name": "trace_status",
+    "description": "Get Trace graph statistics: total nodes, node types, recent activity.",
     "inputSchema": {
       "type": "object",
       "properties": {}
     }
   },
   {
-    "name": "synapse_handoff",
-    "description": "Mark a Claude-to-Claude handoff in the Synapse graph. Creates a handoff node and marks in-progress nodes as transferred.",
+    "name": "trace_handoff",
+    "description": "Mark a Claude-to-Claude handoff in the Trace graph. Creates a handoff node and marks in-progress nodes as transferred.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -249,9 +249,9 @@ func writeActiveFile() {
 
 func main() {
 	log.SetOutput(os.Stderr)
-	log.SetPrefix("[synapse-mcp] ")
+	log.SetPrefix("[trace-mcp] ")
 	log.SetFlags(log.LstdFlags)
-	log.Printf("started (bin=%s graph=%s)", synapseBin, synapseGraph)
+	log.Printf("started (bin=%s graph=%s)", traceBin, traceGraph)
 	defer func() {
 		if err := os.Remove(activeFile); err != nil && !os.IsNotExist(err) {
 			log.Printf("remove active file: %v", err)
@@ -308,7 +308,7 @@ func handleInitialize(req rpcRequest) {
 			"tools": map[string]any{},
 		},
 		"serverInfo": map[string]any{
-			"name":    "synapse-mcp",
+			"name":    "trace-mcp",
 			"version": serverVersion,
 		},
 		"instructions": buildInstructions(),
@@ -316,17 +316,17 @@ func handleInitialize(req rpcRequest) {
 }
 
 func buildInstructions() string {
-	statusOut, err := runSynapse(nil, "status")
+	statusOut, err := runTrace(nil, "status")
 	if err != nil {
-		log.Printf("synapse status on init: %v", err)
-		return "Synapse graph unavailable at startup — ensure synapse is installed and SYNAPSE_GRAPH points to an initialized graph.json."
+		log.Printf("trace status on init: %v", err)
+		return "Trace graph unavailable at startup — ensure trace is installed and TRACE_GRAPH points to an initialized graph.json."
 	}
-	contextOut, err := runSynapse(nil, "context", "--task", "")
+	contextOut, err := runTrace(nil, "context", "--task", "")
 	if err != nil {
-		log.Printf("synapse context on init: %v", err)
-		return "## Synapse Graph Status\n\n" + statusOut
+		log.Printf("trace context on init: %v", err)
+		return "## Trace Graph Status\n\n" + statusOut
 	}
-	return "## Synapse Knowledge Graph\n\n### Status\n\n" + statusOut + "\n### Session Context\n\n" + contextOut
+	return "## Trace Knowledge Graph\n\n### Status\n\n" + statusOut + "\n### Session Context\n\n" + contextOut
 }
 
 func handleToolsCall(req rpcRequest) {
@@ -351,22 +351,22 @@ func handleToolsCall(req rpcRequest) {
 	var err error
 
 	switch params.Name {
-	case "synapse_context":
-		out, err = runSynapse(nil, "context", "--task", args.Task)
-	case "synapse_push":
+	case "trace_context":
+		out, err = runTrace(nil, "context", "--task", args.Task)
+	case "trace_push":
 		out, err = handlePush(args)
-	case "synapse_pull":
-		out, err = runSynapse(nil, "pull", args.NodeID)
-	case "synapse_request":
+	case "trace_pull":
+		out, err = runTrace(nil, "pull", args.NodeID)
+	case "trace_request":
 		cmdArgs := []string{"request", "--query", args.Query}
 		if args.Top > 0 {
 			cmdArgs = append(cmdArgs, "--top", fmt.Sprintf("%d", args.Top))
 		}
-		out, err = runSynapse(nil, cmdArgs...)
-	case "synapse_status":
-		out, err = runSynapse(nil, "status")
-	case "synapse_handoff":
-		out, err = runSynapse(nil, "handoff", "--from", args.From, "--to", args.To)
+		out, err = runTrace(nil, cmdArgs...)
+	case "trace_status":
+		out, err = runTrace(nil, "status")
+	case "trace_handoff":
+		out, err = runTrace(nil, "handoff", "--from", args.From, "--to", args.To)
 	default:
 		writeErr(req.ID, -32602, "unknown tool: "+params.Name)
 		return
@@ -381,8 +381,8 @@ func handleToolsCall(req rpcRequest) {
 	}
 
 	// Auto-push safeguard node when a refusal is detected in the output
-	if looksLikeRefusal(out) && params.Name != "synapse_push" {
-		claudeID := getenv("SYNAPSE_CLAUDE_ID", "mcp")
+	if looksLikeRefusal(out) && params.Name != "trace_push" {
+		claudeID := getenv("TRACE_CLAUDE_ID", "mcp")
 		summary := fmt.Sprintf("Refusal detected in %s response", params.Name)
 		if len(summary) > 80 { summary = summary[:80] }
 		detail := fmt.Sprintf("tool: %s\nresponse_excerpt: %s", params.Name, truncate(out, 300))
@@ -410,7 +410,7 @@ func handlePush(args callArgs) (string, error) {
 	for _, t := range args.Tags {
 		cmdArgs = append(cmdArgs, "--tags", t)
 	}
-	return runSynapse([]byte(args.Detail), cmdArgs...)
+	return runTrace([]byte(args.Detail), cmdArgs...)
 }
 
 // refusalPhrases are patterns that indicate a tool call was refused.
@@ -440,7 +440,7 @@ func autoSafeguard(tool, summary, detail, by string) {
 		"--detail", detail,
 		"--by", by,
 	}
-	cmd := exec.Command(synapseBin, args...)
+	cmd := exec.Command(traceBin, args...)
 	cmd.Dir = projectDir()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		log.Printf("auto-safeguard push failed: %v — %s", err, out)
@@ -449,15 +449,15 @@ func autoSafeguard(tool, summary, detail, by string) {
 	}
 }
 
-func runSynapse(stdin []byte, args ...string) (string, error) {
-	cmd := exec.Command(synapseBin, args...)
+func runTrace(stdin []byte, args ...string) (string, error) {
+	cmd := exec.Command(traceBin, args...)
 	cmd.Dir = projectDir()
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return string(out), fmt.Errorf("synapse %s: %w", args[0], err)
+		return string(out), fmt.Errorf("trace %s: %w", args[0], err)
 	}
 	return string(out), nil
 }

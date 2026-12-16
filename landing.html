@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trace — shared memory for Claude agents</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0a0a0f;
+  --bg2: #0d0d14;
+  --border: rgba(255,255,255,0.07);
+  --border2: rgba(255,255,255,0.04);
+  --text: #e4e4ee;
+  --text2: #787890;
+  --text3: #787890;
+  --accent: #5b8dee;
+  --mono: 'JetBrains Mono', monospace;
+  --sans: 'Inter', sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* NAV */
+nav {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 48px; height: 52px;
+  background: rgba(10,10,15,0.88);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--border2);
+}
+.nav-name {
+  font-size: 11px; font-weight: 500;
+  letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--text);
+}
+.nav-right { display: flex; align-items: center; gap: 20px; }
+.nav-version {
+  font-family: var(--mono); font-size: 11px; color: var(--text3);
+  background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+  padding: 3px 8px; border-radius: 4px;
+}
+.nav-github {
+  font-size: 12px; color: var(--text2); text-decoration: none;
+  transition: color 0.15s;
+}
+.nav-github:hover { color: var(--text); }
+
+/* HERO */
+.hero {
+  padding: 152px 48px 96px;
+  max-width: 820px;
+}
+h1 {
+  font-size: clamp(38px, 5.5vw, 66px);
+  font-weight: 300; letter-spacing: -0.025em; line-height: 1.1;
+  color: var(--text); margin-bottom: 28px;
+}
+h1 strong { font-weight: 600; }
+.hero-sub {
+  font-size: 17px; font-weight: 300; line-height: 1.72;
+  color: var(--text2); max-width: 540px; margin-bottom: 52px;
+}
+.install-row {
+  display: inline-flex; align-items: center; gap: 10px;
+  background: var(--bg2);
+  border: 1px solid rgba(255,255,255,0.09);
+  border-radius: 8px; padding: 12px 16px;
+  margin-bottom: 14px;
+}
+.install-row code {
+  font-family: var(--mono); font-size: 12.5px; color: #9bafc8;
+  white-space: nowrap;
+}
+.copy-btn {
+  font-family: var(--sans); font-size: 11px; font-weight: 450;
+  color: #9696b0; background: rgba(255,255,255,0.05);
+  border: 1px solid var(--border); border-radius: 4px;
+  padding: 3px 10px; cursor: pointer; transition: all 0.15s;
+  white-space: nowrap; flex-shrink: 0;
+}
+.copy-btn:hover { color: var(--text2); background: rgba(255,255,255,0.08); }
+.hero-note { font-size: 12px; color: var(--text3); }
+
+/* GRAPH */
+.graph-wrap { padding: 0 0 96px; }
+.graph-frame {
+  background: #0b0b12;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+.graph-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 20px;
+  background: #0d0d16;
+  border-bottom: 1px solid rgba(255,255,255,0.045);
+}
+.graph-header-left { display: flex; align-items: center; gap: 14px; }
+.gh-status {
+  display: flex; align-items: center; gap: 6px;
+  font-family: var(--mono); font-size: 11px; color: var(--text3);
+}
+.gh-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #3dba6e;
+}
+.gh-info { font-family: var(--mono); font-size: 11px; color: var(--text3); }
+
+/* THREE PROSE PARAGRAPHS */
+.prose {
+  padding: 0 48px 88px;
+  max-width: 660px;
+}
+.prose p {
+  font-size: 16px; font-weight: 300; line-height: 1.82;
+  color: var(--text2); margin-bottom: 24px;
+}
+.prose p:last-child { margin-bottom: 0; }
+.prose code {
+  font-family: var(--mono); font-size: 12.5px;
+  color: var(--text); background: rgba(255,255,255,0.05);
+  padding: 1px 6px; border-radius: 3px;
+}
+
+/* CODE BLOCK */
+.code-section { padding: 0 48px 88px; max-width: 720px; }
+.code-frame {
+  background: #0c0c14;
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 10px; overflow: hidden;
+}
+.code-title {
+  padding: 10px 18px;
+  background: #0e0e18;
+  border-bottom: 1px solid rgba(255,255,255,0.045);
+  font-family: var(--mono); font-size: 11px; color: var(--text3);
+}
+.code-frame pre {
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.9;
+  padding: 20px 24px; overflow-x: auto;
+}
+.c-comment { color: #3c3c54; }
+.c-cmd { color: #7ea7d4; }
+.c-flag { color: #a988cc; }
+.c-str { color: #7abf92; }
+.c-out { color: #505068; }
+
+/* NODE TYPES */
+.types-section { padding: 0 48px 100px; }
+.types-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.type-pill {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 11.5px; font-weight: 400; color: var(--text2);
+  padding: 5px 12px;
+  background: rgba(255,255,255,0.025);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+.td { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+
+/* CTA */
+.cta-section {
+  padding: 0 48px 108px;
+}
+
+/* FOOTER */
+footer {
+  border-top: 1px solid var(--border2);
+  padding: 28px 48px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11.5px; color: var(--text3);
+}
+footer a { color: var(--text3); text-decoration: none; transition: color 0.15s; }
+footer a:hover { color: var(--text2); }
+
+@media (max-width: 640px) {
+  nav { padding: 0 24px; }
+  .hero { padding: 112px 24px 72px; }
+  h1 { font-size: 36px; }
+  .install-row code { font-size: 11px; }
+  .prose { padding: 0 24px 72px; }
+  .code-section { padding: 0 24px 72px; }
+  .types-section { padding: 0 24px 80px; }
+  .cta-section { padding: 0 24px 80px; }
+  footer { padding: 24px; flex-direction: column; gap: 10px; }
+}
+</style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav>
+  <span class="nav-name">Trace</span>
+  <div class="nav-right">
+    <span class="nav-version">v0.1.0</span>
+    <a href="https://github.com/henacanc/trace" class="nav-github">GitHub &#8599;</a>
+  </div>
+</nav>
+
+<!-- HERO -->
+<div class="hero">
+  <h1>Every Claude session,<br><strong>one shared graph.</strong></h1>
+  <p class="hero-sub">
+    After each action, the CLI writes a typed node. Before the next session starts, the MCP server injects the most relevant ones.
+  </p>
+  <div>
+    <div class="install-row">
+      <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/henacanc/trace/v0.1.0/install.sh | bash</code>
+      <button class="copy-btn" onclick="copyInstall(this)">Copy</button>
+    </div>
+  </div>
+  <div class="hero-note">macOS &middot; Linux &middot; no account</div>
+</div>
+
+<!-- GRAPH VISUALIZATION -->
+<div class="graph-wrap">
+  <div class="graph-frame">
+    <div class="graph-header">
+      <div class="graph-header-left">
+        <div class="gh-status">
+          <div class="gh-dot"></div>
+          <span>live</span>
+        </div>
+        <span class="gh-info">trace &middot; 59 nodes &middot; 3 agents</span>
+      </div>
+      <span class="gh-info">node_059 &middot; 2s ago</span>
+    </div>
+
+    <svg viewBox="0 0 1200 380" xmlns="http://www.w3.org/2000/svg" width="100%" height="380" style="display:block">
+      <defs>
+        <filter id="sglow" x="-80%" y="-80%" width="260%" height="260%">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/>
+          <feMerge>
+            <feMergeNode in="blur"/>
+            <feMergeNode in="blur"/>
+            <feMergeNode in="SourceGraphic"/>
+          </feMerge>
+        </filter>
+        <filter id="sglow2" x="-80%" y="-80%" width="260%" height="260%">
+          <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="blur"/>
+          <feMerge>
+            <feMergeNode in="blur"/>
+            <feMergeNode in="SourceGraphic"/>
+          </feMerge>
+        </filter>
+      </defs>
+
+      <!-- EDGES - organic bezier curves -->
+      <g fill="none" stroke-width="0.9" opacity="0.32">
+
+        <!-- backend root connections -->
+        <path d="M595,195 Q570,160 530,148" stroke="#1a6b8a"/>
+        <path d="M595,195 Q625,158 660,145" stroke="#5a2d7a"/>
+        <path d="M595,195 Q560,220 530,248" stroke="#8a1a1a"/>
+        <path d="M595,195 Q638,222 670,242" stroke="#8a4f1a"/>
+        <path d="M595,195 Q555,205 510,210" stroke="#2d6b3a"/>
+        <path d="M595,195 Q640,200 680,210" stroke="#1a6b8a"/>
+        <path d="M595,195 Q580,240 572,282" stroke="#4a4a4a"/>
+        <path d="M595,195 Q618,245 626,285" stroke="#7a7a1a"/>
+        <path d="M595,195 Q596,165 596,138" stroke="#5a2d7a"/>
+        <path d="M595,195 Q570,158 548,118" stroke="#ff3333"/>
+
+        <!-- frontend root connections -->
+        <path d="M220,195 Q190,165 162,152" stroke="#1a6b8a"/>
+        <path d="M220,195 Q188,215 158,232" stroke="#1a6b8a"/>
+        <path d="M220,195 Q200,228 185,268" stroke="#2d6b3a"/>
+        <path d="M220,195 Q272,165 310,148" stroke="#7a7a1a"/>
+        <path d="M220,195 Q155,195 90,198" stroke="#5a2d7a"/>
+        <path d="M220,195 Q188,152 155,112" stroke="#8a1a1a"/>
+        <path d="M220,195 Q252,228 268,265" stroke="#4a4a4a"/>
+        <path d="M220,195 Q290,208 345,218" stroke="#8a4f1a"/>
+        <path d="M220,195 Q155,175 95,155" stroke="#5a2d7a"/>
+
+        <!-- mcp root connections -->
+        <path d="M970,190 Q1005,158 1030,140" stroke="#1a6b8a"/>
+        <path d="M970,190 Q1010,210 1038,232" stroke="#2d6b3a"/>
+        <path d="M970,190 Q990,152 1005,118" stroke="#5a2d7a"/>
+        <path d="M970,190 Q930,155 892,138" stroke="#7a7a1a"/>
+        <path d="M970,190 Q1012,220 1048,252" stroke="#8a4f1a"/>
+        <path d="M970,190 Q938,222 912,252" stroke="#4a4a4a"/>
+        <path d="M970,190 Q1038,192 1082,195" stroke="#1a6b8a"/>
+        <path d="M970,190 Q938,218 902,235" stroke="#8a1a1a"/>
+        <path d="M970,190 Q950,152 940,110" stroke="#5a2d7a"/>
+
+        <!-- cross-cluster edges -->
+        <path d="M310,148 Q428,120 530,148" stroke="#7a7a1a" opacity="0.5"/>
+        <path d="M345,218 Q440,210 510,210" stroke="#8a4f1a" opacity="0.4"/>
+        <path d="M680,210 Q790,220 912,252" stroke="#1a6b8a" opacity="0.45"/>
+        <path d="M670,242 Q780,245 902,235" stroke="#8a4f1a" opacity="0.38"/>
+        <path d="M892,138 Q775,120 660,145" stroke="#7a7a1a" opacity="0.4"/>
+        <path d="M660,145 Q590,120 548,118" stroke="#5a2d7a" opacity="0.35"/>
+
+        <!-- leaf-to-leaf -->
+        <path d="M530,148 Q563,130 596,138" stroke="#1a6b8a" opacity="0.7"/>
+        <path d="M530,148 Q540,128 548,118" stroke="#1a6b8a" opacity="0.5"/>
+        <path d="M162,152 Q158,130 155,112" stroke="#1a6b8a" opacity="0.7"/>
+        <path d="M158,232 Q172,250 185,268" stroke="#1a6b8a" opacity="0.65"/>
+        <path d="M185,268 Q226,267 268,265" stroke="#2d6b3a" opacity="0.6"/>
+        <path d="M90,198 Q92,175 95,155" stroke="#5a2d7a" opacity="0.6"/>
+        <path d="M572,282 Q599,284 626,285" stroke="#4a4a4a" opacity="0.7"/>
+        <path d="M1030,140 Q1056,167 1082,195" stroke="#1a6b8a" opacity="0.7"/>
+        <path d="M1038,232 Q1043,242 1048,252" stroke="#2d6b3a" opacity="0.7"/>
+        <path d="M1005,118 Q1017,129 1030,140" stroke="#5a2d7a" opacity="0.65"/>
+        <path d="M940,110 Q972,110 1005,118" stroke="#5a2d7a" opacity="0.5"/>
+      </g>
+
+      <!-- === BACKEND CLUSTER (center) === -->
+      <!-- Root square -->
+      <rect x="583" y="183" width="24" height="24" rx="3" fill="#1a6b8a"/>
+      <text x="595" y="224" text-anchor="middle" fill="#454560" font-family="'JetBrains Mono',monospace" font-size="9.5">backend</text>
+
+      <!-- Backend children -->
+      <circle cx="530" cy="148" r="8" fill="#1a6b8a" opacity="0.88"/>
+      <circle cx="660" cy="145" r="7" fill="#5a2d7a" opacity="0.85"/>
+      <circle cx="530" cy="248" r="7" fill="#8a1a1a" opacity="0.85"/>
+      <circle cx="670" cy="242" r="8" fill="#8a4f1a" opacity="0.85"/>
+      <circle cx="510" cy="210" r="6" fill="#2d6b3a" opacity="0.82"/>
+      <circle cx="680" cy="210" r="7" fill="#1a6b8a" opacity="0.82"/>
+      <circle cx="572" cy="282" r="6" fill="#4a4a4a" opacity="0.78"/>
+      <circle cx="626" cy="285" r="6" fill="#7a7a1a" opacity="0.78"/>
+      <circle cx="596" cy="138" r="6" fill="#5a2d7a" opacity="0.80"/>
+      <!-- Safeguard node with glow -->
+      <circle cx="548" cy="118" r="8" fill="#ff3333" filter="url(#sglow)" opacity="0.85"/>
+      <circle cx="548" cy="118" r="5" fill="#ff5252" opacity="0.95"/>
+
+      <!-- === FRONTEND CLUSTER (left) === -->
+      <!-- Root square -->
+      <rect x="208" y="183" width="24" height="24" rx="3" fill="#2d6b3a"/>
+      <text x="220" y="224" text-anchor="middle" fill="#454560" font-family="'JetBrains Mono',monospace" font-size="9.5">frontend</text>
+
+      <!-- Frontend children -->
+      <circle cx="162" cy="152" r="7" fill="#1a6b8a" opacity="0.88"/>
+      <circle cx="158" cy="232" r="6" fill="#1a6b8a" opacity="0.82"/>
+      <circle cx="185" cy="268" r="7" fill="#2d6b3a" opacity="0.82"/>
+      <circle cx="310" cy="148" r="6" fill="#7a7a1a" opacity="0.82"/>
+      <circle cx="90" cy="198" r="6" fill="#5a2d7a" opacity="0.78"/>
+      <circle cx="155" cy="112" r="6" fill="#8a1a1a" opacity="0.80"/>
+      <circle cx="268" cy="265" r="6" fill="#4a4a4a" opacity="0.78"/>
+      <circle cx="345" cy="218" r="7" fill="#8a4f1a" opacity="0.82"/>
+      <circle cx="95" cy="155" r="5" fill="#5a2d7a" opacity="0.72"/>
+
+      <!-- === MCP CLUSTER (right) === -->
+      <!-- Root square -->
+      <rect x="958" y="178" width="24" height="24" rx="3" fill="#5a2d7a"/>
+      <text x="970" y="219" text-anchor="middle" fill="#454560" font-family="'JetBrains Mono',monospace" font-size="9.5">mcp</text>
+
+      <!-- MCP children -->
+      <circle cx="1030" cy="140" r="7" fill="#1a6b8a" opacity="0.88"/>
+      <circle cx="1038" cy="232" r="7" fill="#2d6b3a" opacity="0.85"/>
+      <circle cx="1005" cy="118" r="6" fill="#5a2d7a" opacity="0.82"/>
+      <circle cx="892" cy="138" r="6" fill="#7a7a1a" opacity="0.82"/>
+      <circle cx="1048" cy="252" r="6" fill="#8a4f1a" opacity="0.78"/>
+      <circle cx="912" cy="252" r="6" fill="#4a4a4a" opacity="0.78"/>
+      <circle cx="1082" cy="195" r="6" fill="#1a6b8a" opacity="0.80"/>
+      <circle cx="902" cy="235" r="6" fill="#8a1a1a" opacity="0.78"/>
+      <circle cx="940" cy="110" r="5" fill="#5a2d7a" opacity="0.75"/>
+
+      <!-- Minor distant nodes adding density -->
+      <circle cx="60" cy="180" r="4" fill="#5a2d7a" opacity="0.5"/>
+      <circle cx="72" cy="240" r="3" fill="#2d6b3a" opacity="0.45"/>
+      <circle cx="1140" cy="195" r="4" fill="#1a6b8a" opacity="0.5"/>
+      <circle cx="1125" cy="250" r="3" fill="#8a4f1a" opacity="0.42"/>
+      <circle cx="460" cy="320" r="4" fill="#4a4a4a" opacity="0.4"/>
+      <circle cx="718" cy="318" r="4" fill="#7a7a1a" opacity="0.4"/>
+      <path d="M60,180 Q75,185 90,198" stroke="#5a2d7a" fill="none" stroke-width="0.8" opacity="0.2"/>
+      <path d="M1082,195 Q1112,195 1140,195" stroke="#1a6b8a" fill="none" stroke-width="0.8" opacity="0.2"/>
+    </svg>
+  </div>
+</div>
+
+<!-- THREE PARAGRAPHS -->
+<div class="prose">
+  <p>
+    When a Claude session ends, the context is gone. The next one doesn't know what the last one built, broke, or decided. You paste context in manually, incompletely, and the gap compounds over weeks of work.
+  </p>
+  <p>
+    Trace is a local CLI that types every agent action into a persistent graph. Code written, decisions made, errors found, plans changed&mdash;each becomes a node with a type, a summary under 15 words, and full detail text. The graph lives at <code>.trace/graph.json</code> in your project root. Any agent that opens that project reads it. Multiple agents write to the same graph at once; the Go MCP server handles scoring and injection automatically before Claude's first message.
+  </p>
+  <p>
+    The primitive is a push command. One line in your <code>CLAUDE.md</code> establishes the protocol; from then on, every Claude session maintains the graph without additional prompting. The file format is plain JSON&mdash;readable, diffable, committable alongside your code.
+  </p>
+</div>
+
+<!-- CODE EXAMPLE -->
+<div class="code-section">
+  <div class="code-frame">
+    <div class="code-title">trace push &middot; curl /api/context</div>
+    <pre><span class="c-comment"># after writing a function</span>
+<span class="c-cmd">trace push</span> \
+  <span class="c-flag">--type</span>    <span class="c-str">code</span> \
+  <span class="c-flag">--summary</span> <span class="c-str">"atomic graph write via tempfile rename"</span> \
+  <span class="c-flag">--detail</span>  <span class="c-str">"replaced write_graph with tempfile+rename to prevent partial writes on crash"</span> \
+  <span class="c-flag">--connects</span> <span class="c-str">node_012</span>
+
+<span class="c-comment"># what the MCP server does before Claude's first message</span>
+<span class="c-cmd">curl</span> <span class="c-str">"http://localhost:7384/api/context?task=add+error+handling"</span>
+<span class="c-out"># &#8594; hot: [node_038, node_031, node_012]  warm: [node_019, node_007]</span></pre>
+  </div>
+</div>
+
+<!-- NODE TYPES -->
+<div class="types-section">
+  <div class="types-row">
+    <span class="type-pill"><span class="td" style="background:#1a6b8a"></span>code</span>
+    <span class="type-pill"><span class="td" style="background:#8a4f1a"></span>decision</span>
+    <span class="type-pill"><span class="td" style="background:#2d6b3a"></span>research</span>
+    <span class="type-pill"><span class="td" style="background:#8a1a1a"></span>error</span>
+    <span class="type-pill"><span class="td" style="background:#7a7a1a"></span>discovery</span>
+    <span class="type-pill"><span class="td" style="background:#5a2d7a"></span>plan</span>
+    <span class="type-pill"><span class="td" style="background:#4a4a4a"></span>handoff</span>
+    <span class="type-pill"><span class="td" style="background:#ff3333"></span>safeguard</span>
+    <span class="type-pill"><span class="td" style="background:#cc6600"></span>plan_change</span>
+    <span class="type-pill"><span class="td" style="background:#aa8800"></span>context_limit</span>
+    <span class="type-pill"><span class="td" style="background:#0099cc"></span>model_switch</span>
+    <span class="type-pill"><span class="td" style="background:#ccc8be"></span>human</span>
+    <span class="type-pill"><span class="td" style="background:#00aa88"></span>benchmark</span>
+  </div>
+</div>
+
+<!-- INSTALL CTA -->
+<div class="cta-section">
+  <div class="install-row">
+    <code>curl -fsSL https://raw.githubusercontent.com/henacanc/trace/v0.1.0/install.sh | bash</code>
+    <button class="copy-btn" onclick="copyInstall(this)">Copy</button>
+  </div>
+</div>
+
+<!-- FOOTER -->
+<footer>
+  <span>MIT license</span>
+  <a href="https://github.com/henacanc/trace">github.com/henacanc/trace</a>
+  <span>v0.1.0</span>
+</footer>
+
+<script>
+function copyInstall(btn) {
+  const cmd = 'curl -fsSL https://raw.githubusercontent.com/henacanc/trace/v0.1.0/install.sh | bash';
+  navigator.clipboard.writeText(cmd).then(() => {
+    document.querySelectorAll('.copy-btn').forEach(b => b.textContent = 'Copied');
+    setTimeout(() => document.querySelectorAll('.copy-btn').forEach(b => b.textContent = 'Copy'), 2000);
+  }).catch(() => {
+    btn.textContent = 'Copy';
+  });
+}
+</script>
+</body>
+</html>

@@ -151,7 +151,7 @@ pub fn paint_home(
         p.text(egui::pos2(cx, cy + 4.0), egui::Align2::CENTER_CENTER,
             "No projects yet", FontId::proportional(15.0), T2);
         p.text(egui::pos2(cx, cy + 26.0), egui::Align2::CENTER_CENTER,
-            "Run synapse init in a project folder to get started",
+            "Run trace init in a project folder to get started",
             FontId::proportional(11.0), T3);
         return action;
     }
@@ -660,7 +660,7 @@ fn paint_topbar(
     p.text(
         egui::pos2(left_x + 16.0, mid_y - 3.0),
         egui::Align2::LEFT_CENTER,
-        "Synapse",
+        "Trace",
         FontId::proportional(13.5),
         T1,
     );

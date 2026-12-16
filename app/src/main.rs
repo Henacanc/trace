@@ -35,7 +35,7 @@ fn view_state_path(graph_path: &str) -> PathBuf {
     // Hash the graph path to get a stable short key
     let hash = graph_path.bytes().fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".synapse").join(format!("{hash:016x}")).join("view.json")
+    PathBuf::from(home).join(".trace").join(format!("{hash:016x}")).join("view.json")
 }
 
 fn save_view_state(graph_path: &str, pan: egui::Vec2, zoom: f32) {
@@ -80,7 +80,7 @@ pub struct ProjectEntry {
 
 fn registry_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".synapse").join("projects.json")
+    PathBuf::from(home).join(".trace").join("projects.json")
 }
 
 fn load_registry() -> Vec<ProjectEntry> {
@@ -140,7 +140,7 @@ pub struct RecentNode {
 
 // ── App state ──────────────────────────────────────────────────────────────
 
-pub struct SynapseApp {
+pub struct TraceApp {
     // Canvas state (selected project)
     pub graph:       Option<graph::Graph>,
     pub back_links:  HashMap<String, Vec<String>>,
@@ -201,10 +201,10 @@ pub struct SynapseApp {
     should_quit: bool,
 }
 
-impl SynapseApp {
+impl TraceApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let raw = std::env::var("SYNAPSE_GRAPH")
-            .unwrap_or_else(|_| "./.synapse/graph.json".to_string());
+        let raw = std::env::var("TRACE_GRAPH")
+            .unwrap_or_else(|_| "./.trace/graph.json".to_string());
         let graph_path = std::fs::canonicalize(&raw).unwrap_or_else(|_| PathBuf::from(&raw));
 
         let mut visuals = egui::Visuals::dark();
@@ -282,12 +282,12 @@ impl SynapseApp {
 
     pub fn reload_graph(&mut self) {
         let mut new_graph = match graph::load(&self.graph_path) {
-            Err(e) => { eprintln!("[synapse-app] load error: {e}"); return; }
+            Err(e) => { eprintln!("[trace-app] load error: {e}"); return; }
             Ok(g)  => g,
         };
         if graph::ensure_root_nodes(&mut new_graph) {
             if let Err(e) = graph::save(&self.graph_path, &new_graph) {
-                eprintln!("[synapse-app] save error: {e}");
+                eprintln!("[trace-app] save error: {e}");
             }
         }
         let bl = graph::back_links(&new_graph);
@@ -350,7 +350,7 @@ impl SynapseApp {
         }
     }
 
-    /// Check which projects have an active session (.synapse/active file).
+    /// Check which projects have an active session (.trace/active file).
     pub fn refresh_active_files(&mut self) {
         self.active_projects.clear();
         for p in &self.projects {
@@ -420,7 +420,7 @@ impl SynapseApp {
 
 // ── eframe impl ────────────────────────────────────────────────────────────
 
-impl eframe::App for SynapseApp {
+impl eframe::App for TraceApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
 
@@ -793,7 +793,7 @@ fn build_tray() -> (
     }
     let icon = match tray_icon::Icon::from_rgba(px, 32, 32) {
         Ok(i)  => i,
-        Err(e) => { eprintln!("[synapse-app] tray icon: {e}"); return (None, None, None); }
+        Err(e) => { eprintln!("[trace-app] tray icon: {e}"); return (None, None, None); }
     };
 
     let open_item = MenuItem::new("Open Window", true, None);
@@ -807,24 +807,24 @@ fn build_tray() -> (
     match TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_icon(icon)
-        .with_tooltip("Synapse")
+        .with_tooltip("Trace")
         .build()
     {
         Ok(t)  => (Some(t), Some(open_id), Some(quit_id)),
-        Err(e) => { eprintln!("[synapse-app] tray: {e}"); (None, None, None) }
+        Err(e) => { eprintln!("[trace-app] tray: {e}"); (None, None, None) }
     }
 }
 
 fn main() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Synapse")
+            .with_title("Trace")
             .with_inner_size([1280.0, 800.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "Synapse",
+        "Trace",
         options,
-        Box::new(|cc| Ok(Box::new(SynapseApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(TraceApp::new(cc)))),
     ).unwrap();
 }

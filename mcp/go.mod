@@ -1,3 +1,3 @@
-module synapse-mcp
+module trace-mcp
 
 go 1.21
