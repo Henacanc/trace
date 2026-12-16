@@ -172,6 +172,45 @@ h1 strong { font-weight: 600; }
 }
 .td { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 
+/* COMPARISON */
+.compare-section {
+  padding: 0 48px 100px;
+}
+.compare-headline {
+  font-size: 28px; font-weight: 300; letter-spacing: -0.015em;
+  color: var(--text); margin-bottom: 48px;
+}
+.compare-headline strong { font-weight: 600; }
+.compare-cols {
+  display: grid; grid-template-columns: 1fr 1px 1fr; gap: 0;
+  max-width: 760px;
+}
+.compare-divider {
+  background: var(--border);
+  margin: 0 48px;
+}
+.compare-col { padding: 0; }
+.compare-col-head {
+  font-size: 11px; font-weight: 500; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--text3);
+  margin-bottom: 36px;
+}
+.compare-row {
+  display: flex; align-items: baseline; gap: 16px;
+  margin-bottom: 28px;
+}
+.compare-num {
+  font-size: 36px; font-weight: 300; letter-spacing: -0.03em;
+  line-height: 1; white-space: nowrap; flex-shrink: 0;
+}
+.compare-col.without .compare-num { color: #4a4a5e; }
+.compare-col.with .compare-num { color: var(--text); }
+.compare-label {
+  font-size: 13px; font-weight: 300; line-height: 1.5;
+  color: var(--text3);
+}
+.compare-col.with .compare-label { color: var(--text2); }
+
 /* CTA */
 .cta-section {
   padding: 0 48px 108px;
@@ -195,6 +234,10 @@ footer a:hover { color: var(--text2); }
   .prose { padding: 0 24px 72px; }
   .code-section { padding: 0 24px 72px; }
   .types-section { padding: 0 24px 80px; }
+  .compare-section { padding: 0 24px 80px; }
+  .compare-cols { grid-template-columns: 1fr; }
+  .compare-divider { display: none; }
+  .compare-col.with { margin-top: 40px; }
   .cta-section { padding: 0 24px 80px; }
   footer { padding: 24px; flex-direction: column; gap: 10px; }
 }
@@ -215,7 +258,7 @@ footer a:hover { color: var(--text2); }
 <div class="hero">
   <h1>Every Claude session,<br><strong>one shared graph.</strong></h1>
   <p class="hero-sub">
-    After each action, the CLI writes a typed node. Before the next session starts, the MCP server injects the most relevant ones.
+    Claude remembers everything. 20x fewer tokens than reading docs.
   </p>
   <div>
     <div class="install-row">
@@ -379,6 +422,60 @@ footer a:hover { color: var(--text2); }
       <path d="M60,180 Q75,185 90,198" stroke="#5a2d7a" fill="none" stroke-width="0.8" opacity="0.2"/>
       <path d="M1082,195 Q1112,195 1140,195" stroke="#1a6b8a" fill="none" stroke-width="0.8" opacity="0.2"/>
     </svg>
+  </div>
+</div>
+
+<!-- COMPARISON -->
+<div class="compare-section">
+  <p class="compare-headline"><strong>20x fewer tokens.</strong> Better answer.</p>
+  <div class="compare-cols">
+    <div class="compare-col without">
+      <div class="compare-col-head">Without Trace</div>
+      <div class="compare-row">
+        <span class="compare-num">40–150k</span>
+        <span class="compare-label">tokens per context window</span>
+      </div>
+      <div class="compare-row">
+        <span class="compare-num">5+</span>
+        <span class="compare-label">files read to find the answer</span>
+      </div>
+      <div class="compare-row">
+        <span class="compare-num">grep</span>
+        <span class="compare-label">through docs and history</span>
+      </div>
+      <div class="compare-row">
+        <span class="compare-num">manual</span>
+        <span class="compare-label">cross-reference across sessions</span>
+      </div>
+      <div class="compare-row">
+        <span class="compare-num">stale</span>
+        <span class="compare-label">answer by next session</span>
+      </div>
+    </div>
+    <div class="compare-divider"></div>
+    <div class="compare-col with">
+      <div class="compare-col-head">With Trace</div>
+      <div class="compare-row">
+        <span class="compare-num">~7k</span>
+        <span class="compare-label">tokens — one context call</span>
+      </div>
+      <div class="compare-row">
+        <span class="compare-num">1</span>
+        <span class="compare-label">call to <code>trace_context</code></span>
+      </div>
+      <div class="compare-row">
+        <span class="compare-num">exact</span>
+        <span class="compare-label">nodes ranked by relevance to the task</span>
+      </div>
+      <div class="compare-row">
+        <span class="compare-num">typed</span>
+        <span class="compare-label">decisions, errors, discoveries — structured</span>
+      </div>
+      <div class="compare-row">
+        <span class="compare-num">current</span>
+        <span class="compare-label">written by the last agent to work on it</span>
+      </div>
+    </div>
   </div>
 </div>
 
