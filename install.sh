@@ -152,54 +152,78 @@ configure_claude_md() {
     success "Configured ${target}"
 }
 
-# ── Configure claude_desktop_config.json ──────────────────────────────────
+# ── Shared MCP entry writer ───────────────────────────────────────────────
+
+_write_mcp_entry() {
+    local config_path="$1" mcp_bin="$2" trace_bin="$3"
+    local config_dir
+    config_dir="$(dirname "$config_path")"
+    mkdir -p "$config_dir"
+
+    if [[ ! -f "$config_path" ]]; then
+        info "Creating ${config_path}"
+        printf '{\n  "mcpServers": {\n    "trace": {"type":"stdio","command":"%s","env":{"TRACE_BIN":"%s"}}\n  }\n}\n' \
+            "$mcp_bin" "$trace_bin" > "$config_path"
+        success "Created MCP config: ${config_path}"
+        return
+    fi
+
+    if grep -q '"trace"' "$config_path" 2>/dev/null; then
+        info "MCP server 'trace' already in ${config_path} — skipping"
+        return
+    fi
+
+    if command -v python3 &>/dev/null; then
+        python3 - "$config_path" "$mcp_bin" "$trace_bin" <<'PYEOF'
+import json, sys
+path, mcp_bin, trace_bin = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path) as f:
+    cfg = json.load(f)
+cfg.setdefault("mcpServers", {})["trace"] = {
+    "type": "stdio",
+    "command": mcp_bin,
+    "env": {"TRACE_BIN": trace_bin}
+}
+with open(path, "w") as f:
+    json.dump(cfg, f, indent=2)
+PYEOF
+        success "Updated MCP config: ${config_path}"
+    else
+        warn "python3 not found — add manually to ${config_path}:"
+        printf '  "mcpServers": { "trace": {"type":"stdio","command":"%s","env":{"TRACE_BIN":"%s"}} }\n' \
+            "$mcp_bin" "$trace_bin"
+    fi
+}
+
+# ── Configure Claude Code CLI (~/.claude/settings.json) ───────────────────
+
+configure_claude_code_mcp() {
+    local mcp_bin="${INSTALL_DIR}/trace-mcp"
+    local trace_bin="${INSTALL_DIR}/trace"
+    local config_path="$HOME/.claude/settings.json"
+
+    if [[ ! -d "$HOME/.claude" ]]; then
+        info "~/.claude not found — Claude Code CLI not installed, skipping"
+        return
+    fi
+
+    _write_mcp_entry "$config_path" "$mcp_bin" "$trace_bin"
+}
+
+# ── Configure Claude Desktop (claude_desktop_config.json) ─────────────────
 
 configure_mcp() {
     local mcp_bin="${INSTALL_DIR}/trace-mcp"
+    local trace_bin="${INSTALL_DIR}/trace"
     local config_path
 
     case "$(uname -s)" in
         Darwin)  config_path="$HOME/Library/Application Support/Claude/claude_desktop_config.json" ;;
         Linux)   config_path="$HOME/.config/Claude/claude_desktop_config.json" ;;
-        *)       warn "Cannot auto-configure MCP for this OS"; return ;;
+        *)       warn "Cannot auto-configure Claude Desktop MCP for this OS"; return ;;
     esac
 
-    local config_dir
-    config_dir="$(dirname "$config_path")"
-    mkdir -p "$config_dir"
-
-    local entry
-    entry=$(printf '{"command":"%s","args":[],"env":{}}' "$mcp_bin")
-
-    if [[ -f "$config_path" ]]; then
-        if grep -q '"trace"' "$config_path" 2>/dev/null; then
-            info "MCP server 'trace' already in ${config_path} — skipping"
-            return
-        fi
-        # Merge: insert into mcpServers object using python3 (portable)
-        if command -v python3 &>/dev/null; then
-            python3 - "$config_path" "$mcp_bin" <<'PYEOF'
-import json, sys
-path, mcp_bin = sys.argv[1], sys.argv[2]
-with open(path) as f:
-    cfg = json.load(f)
-cfg.setdefault("mcpServers", {})["trace"] = {
-    "command": mcp_bin, "args": [], "env": {}
-}
-with open(path, "w") as f:
-    json.dump(cfg, f, indent=2)
-PYEOF
-            success "Updated MCP config: ${config_path}"
-        else
-            warn "python3 not found — cannot auto-merge MCP config."
-            warn "Add manually to ${config_path}:"
-            echo "  \"mcpServers\": { \"trace\": ${entry} }"
-        fi
-    else
-        info "Creating ${config_path}"
-        printf '{\n  "mcpServers": {\n    "trace": %s\n  }\n}\n' "$entry" > "$config_path"
-        success "Created MCP config: ${config_path}"
-    fi
+    _write_mcp_entry "$config_path" "$mcp_bin" "$trace_bin"
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────
@@ -225,15 +249,28 @@ main() {
         info "Not in a git repo — skipping CLAUDE.md"
     fi
 
+    configure_claude_code_mcp
     configure_mcp
+
+    # Auto-init if we're in a git repo with no existing graph
+    if git rev-parse --git-dir &>/dev/null 2>&1; then
+        if [[ ! -f ".trace/graph.json" ]] && [[ ! -f "graph.json" ]]; then
+            local project_name
+            project_name=$(basename "$(git rev-parse --show-toplevel)")
+            info "Initializing graph for project '${project_name}'"
+            "${INSTALL_DIR}/trace" init --project "$project_name" \
+                && success "Graph initialized at .trace/graph.json"
+        else
+            info "Graph already exists — skipping init"
+        fi
+    fi
 
     echo ""
     success "Trace ${VERSION} installed!"
     echo ""
     echo "  Next steps:"
-    echo "    cd your-project"
-    echo "    trace init"
-    echo "    trace push --type plan --summary 'Starting session' --by you"
+    echo "    Restart Claude Code to load the trace MCP server"
+    echo "    Then in any project: trace push --type plan --summary 'Starting session' --by you"
     echo ""
     echo "  Docs: https://github.com/${REPO}#readme"
     echo ""
