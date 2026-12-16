@@ -125,7 +125,7 @@ fn update_last_active(graph: &str) {
 // ── Types ────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, ValueEnum)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 enum NodeType {
     Code,
     Decision,
@@ -136,8 +136,11 @@ enum NodeType {
     Handoff,
     // v0.3 extended types
     Safeguard,
+    #[value(name = "plan_change",   alias = "plan-change")]
     PlanChange,
+    #[value(name = "context_limit", alias = "context-limit")]
     ContextLimit,
+    #[value(name = "model_switch",  alias = "model-switch")]
     ModelSwitch,
     Human,
     Benchmark,
@@ -154,9 +157,9 @@ impl fmt::Display for NodeType {
             Self::Plan         => "plan",
             Self::Handoff      => "handoff",
             Self::Safeguard    => "safeguard",
-            Self::PlanChange   => "plan-change",
-            Self::ContextLimit => "context-limit",
-            Self::ModelSwitch  => "model-switch",
+            Self::PlanChange   => "plan_change",
+            Self::ContextLimit => "context_limit",
+            Self::ModelSwitch  => "model_switch",
             Self::Human        => "human",
             Self::Benchmark    => "benchmark",
         };
@@ -256,6 +259,9 @@ enum Commands {
     Init {
         #[arg(long)]
         project: String,
+        /// Overwrite an existing graph (deletes all nodes)
+        #[arg(long)]
+        force: bool,
     },
     /// Push a new node to the graph
     Push {
@@ -302,6 +308,19 @@ enum Commands {
         /// Destination Claude instance ID
         #[arg(long)]
         to: String,
+    },
+    /// Remove a single node and its references from the graph
+    Delete {
+        node_id: String,
+    },
+    /// Wipe all nodes from the graph (requires --confirm)
+    Reset {
+        /// Preserve project name, agents list, and node counter
+        #[arg(long)]
+        keep_meta: bool,
+        /// Required safety flag to prevent accidental use
+        #[arg(long)]
+        confirm: bool,
     },
     /// Export the graph as readable text
     Export {
@@ -356,10 +375,11 @@ fn find_graph_path() -> PathBuf {
 }
 
 fn migrate_graph_types(content: &str) -> String {
+    // Normalize old hyphen-form type names to canonical snake_case
     content
-        .replace("\"context_limit\"", "\"context-limit\"")
-        .replace("\"model_switch\"",  "\"model-switch\"")
-        .replace("\"plan_change\"",   "\"plan-change\"")
+        .replace("\"context-limit\"", "\"context_limit\"")
+        .replace("\"model-switch\"",  "\"model_switch\"")
+        .replace("\"plan-change\"",   "\"plan_change\"")
 }
 
 fn load_graph(path: &Path) -> Result<Graph> {
@@ -420,13 +440,18 @@ fn node_id(counter: u64) -> String {
 
 // ── Commands ──────────────────────────────────────────────────────────────────
 
-fn cmd_init(project: &str, path: &Path) -> Result<()> {
+fn cmd_init(project: &str, path: &Path, force: bool) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("Failed to create directory {}", parent.display()))?;
     }
     if path.exists() {
-        bail!("{} already exists. Delete it first to reinitialize.", path.display());
+        if force {
+            fs::remove_file(path)
+                .with_context(|| format!("Failed to remove {}", path.display()))?;
+        } else {
+            bail!("{} already exists. Use --force to reinitialize.", path.display());
+        }
     }
     let graph = Graph {
         meta: GraphMeta {
@@ -780,6 +805,48 @@ fn cmd_handoff(from_claude: &str, to_claude: &str, path: &Path) -> Result<()> {
         println!("Transferred: {}", transferred.join(", "));
     }
 
+    Ok(())
+}
+
+fn cmd_delete(node_id: &str, path: &Path) -> Result<()> {
+    let mut graph = load_graph(path)?;
+    let node = graph.nodes.remove(node_id)
+        .with_context(|| format!("Node '{}' not found", node_id))?;
+    // Remove all references to this node from other nodes' connects lists
+    for n in graph.nodes.values_mut() {
+        n.connects.retain(|c| c != node_id);
+    }
+    save_graph(&graph, path)?;
+    println!("Deleted {}: {}", node_id, node.summary);
+    Ok(())
+}
+
+fn cmd_reset(keep_meta: bool, confirm: bool, path: &Path) -> Result<()> {
+    if !confirm {
+        bail!("Pass --confirm to reset. This cannot be undone.");
+    }
+    let mut graph = load_graph(path)?;
+    let removed = graph.nodes.len();
+    let project = graph.meta.project.clone();
+    if keep_meta {
+        graph.nodes.clear();
+        graph.meta.node_counter = 0;
+        save_graph(&graph, path)?;
+        println!("Reset graph: {} ({} nodes removed, meta preserved)", project, removed);
+    } else {
+        let new_graph = Graph {
+            meta: GraphMeta {
+                project: project.clone(),
+                created: now_iso(),
+                claudes: vec![],
+                node_counter: 0,
+                schema_version: "1".to_string(),
+            },
+            nodes: HashMap::new(),
+        };
+        save_graph(&new_graph, path)?;
+        println!("Reset graph: {} ({} nodes removed)", project, removed);
+    }
     Ok(())
 }
 
@@ -1255,7 +1322,7 @@ fn main() -> Result<()> {
     let path = find_graph_path();
 
     match cli.command {
-        Commands::Init { project } => cmd_init(&project, &path),
+        Commands::Init { project, force } => cmd_init(&project, &path, force),
         Commands::Push {
             r#type,
             summary,
@@ -1273,6 +1340,8 @@ fn main() -> Result<()> {
         Commands::Status => cmd_status(&path),
         Commands::List => cmd_list(&path),
         Commands::Handoff { from, to } => cmd_handoff(&from, &to, &path),
+        Commands::Delete { node_id } => cmd_delete(&node_id, &path),
+        Commands::Reset { keep_meta, confirm } => cmd_reset(keep_meta, confirm, &path),
         Commands::Export { format } => cmd_export(&format, &path),
         Commands::Serve { port, host } => cmd_serve(port, &host, &path),
         Commands::Score { task, top } => cmd_score(&task, top, &path),
