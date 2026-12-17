@@ -374,9 +374,15 @@ func planLimitNotes() string {
 	projectCount := 0
 	projPath := filepath.Join(home, ".trace", "projects.json")
 	if data, err := os.ReadFile(projPath); err == nil {
-		var projects []any
-		if json.Unmarshal(data, &projects) == nil {
-			projectCount = len(projects)
+		// The registry is {"projects": [...]}; accept a bare array too.
+		var reg struct {
+			Projects []any `json:"projects"`
+		}
+		var bare []any
+		if json.Unmarshal(data, &reg) == nil {
+			projectCount = len(reg.Projects)
+		} else if json.Unmarshal(data, &bare) == nil {
+			projectCount = len(bare)
 		}
 	}
 
