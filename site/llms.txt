@@ -1,0 +1,28 @@
+# Trace
+
+> A local knowledge graph that coding agents write to. Every decision, error and handoff becomes a node in `.trace/graph.json` inside the repo, so the next session starts with what the last one learned.
+
+## Set up (for an agent)
+
+1. Install: `curl -fsSL https://usetrace.dev/install.sh | bash` (macOS, Linux; Intel and ARM)
+2. In the repo root: `trace init --project "$(basename "$PWD")"`
+3. Before a task: `trace context --task "<what you're about to do>"` — returns hot nodes (latest five) and warm nodes (best five matches)
+4. After every change: `trace push --type <type> --summary "<under 15 words>" --detail "<full explanation>" --by <your role>`
+
+Node types: code, decision, research, error, discovery, plan, plan_change, handoff, safeguard, human, benchmark, model_switch, context_limit. Push a `safeguard` node whenever you refuse something or hit a policy limit.
+
+At a context limit: push a `handoff` node with state, next steps and blockers, then `trace handoff --from <you> --to <next>`.
+
+## Other commands
+
+- `trace request --query "<keywords>"` — top five fuzzy matches
+- `trace pull <node_id>` — full detail for one node
+- `trace list`, `trace status`, `trace export --format markdown`
+
+## Plans
+
+- Free: 1 project, up to 500 nodes per graph
+- Pro: $9/month, unlimited projects and nodes
+- Team: $19/seat/month, shared graphs
+
+Graphs never leave the machine. Contact: hello@usetrace.dev

@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trace — memory for your coding agents</title>
+  <meta name="description" content="Every decision, error and handoff your coding agents make becomes a node in a local graph. The next session starts with what the last one learned.">
+  <meta name="theme-color" content="#0a0a0a">
+  <script>document.documentElement.classList.add("js")</script>
+  <link rel="preload" href="/assets/fonts/Inter-Regular.otf" as="font" type="font/otf" crossorigin>
+  <link rel="preload" href="/assets/fonts/Inter-SemiBold.otf" as="font" type="font/otf" crossorigin>
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="Trace for agents">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cg stroke='%23f5f5f5' stroke-width='2' fill='none'%3E%3Cpath d='M10 21 16 10l6 11z'/%3E%3C/g%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='10' cy='21' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='22' cy='21' r='3' fill='%23ef4444'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="wordmark" href="/" aria-label="Trace home">
+      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 13 9 4.5 13.5 13z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="9" cy="4.5" r="2" fill="currentColor"/><circle cx="4.5" cy="13" r="2" fill="currentColor"/><circle cx="13.5" cy="13" r="2" fill="#ef4444"/></svg>
+      TRACE
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#app">The app</a>
+      <a href="#local">Local</a>
+      <a href="/pricing/">Pricing</a>
+    </nav>
+    <div class="nav-right">
+      <a class="btn ghost sm hide-sm" href="/signin/">Sign in</a>
+      <a class="btn solid sm" href="/signup/">Get started</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="frame">
+
+    <!-- ── Hero ─────────────────────────────────────────── -->
+    <section class="hero">
+      <div class="hero-copy">
+        <span class="eyebrow reveal"><span class="idx">v0.1</span> For Claude Code and any agent that can run a command</span>
+        <h1 class="display reveal" data-delay="1">Your agents forget.<br>Trace remembers.</h1>
+        <p class="lead reveal" data-delay="2">Every decision, error and handoff your coding agents make becomes a node in a graph inside your repo. The next session starts with what the last one learned.</p>
+        <div class="hero-actions reveal" data-delay="3">
+          <div class="cmd">
+            <span class="prompt">$</span>
+            <code id="install-cmd">curl -fsSL https://usetrace.dev/install.sh | bash</code>
+            <button class="copy" data-copy-from="#install-cmd" aria-label="Copy install command">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5H5"/></svg>
+              <span>Copy</span>
+            </button>
+          </div>
+          <button class="btn lg" data-copy-from="#agent-prompt" title="Copies a setup prompt you can paste into Claude Code">
+            <span>Paste to your agent</span>
+          </button>
+        </div>
+        <p class="hero-note reveal" data-delay="3"><span>Free for one project</span><span>Works offline</span><span>macOS and Linux</span></p>
+      </div>
+
+      <!-- Live demo: agents push, the graph grows. Synthetic data. -->
+      <div class="demo reveal" data-delay="2" aria-label="Demo: three agents pushing nodes into one graph">
+        <div class="term">
+          <div class="term-bar"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>~/acme-web</span></div>
+          <div class="term-body" id="term" aria-live="off"></div>
+        </div>
+        <div class="graph-pane">
+          <div class="canvas-bar"><span>.trace/graph.json</span><span class="live"><i></i><span id="node-count">0 nodes</span></span></div>
+          <canvas id="graph" aria-hidden="true"></canvas>
+          <div class="legend" aria-hidden="true"><span><b>●</b> agent</span><span><b>○</b> node</span><span style="color:#f87171">● safeguard</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Problem ──────────────────────────────────────── -->
+    <section class="pad rule" id="why">
+      <div class="section-head">
+        <span class="eyebrow reveal"><span class="idx">01</span> The problem</span>
+        <h2 class="h2 reveal" data-delay="1">A notes file can't keep up with three agents.</h2>
+        <p class="lead reveal" data-delay="2">Agents lose everything when a session ends. The usual fix is one shared markdown file that each of them rewrites and reads in full. Trace keeps the same knowledge as small, linked nodes and hands each session only the ones its task needs.</p>
+      </div>
+      <div class="compare reveal" data-delay="1">
+        <div class="without">
+          <div><span class="eyebrow">A shared notes file</span></div>
+          <div class="big">Everything<small>every session</small></div>
+          <ul>
+            <li>What gets read <b>The whole file</b></li>
+            <li>Who decided what <b>Lost in edits</b></li>
+            <li>Two agents at once <b>Last write wins</b></li>
+            <li>A refused request <b>Easy to miss</b></li>
+          </ul>
+        </div>
+        <div>
+          <div><span class="eyebrow">Trace</span></div>
+          <div class="big">Ten nodes<small>picked for the task</small></div>
+          <ul>
+            <li>What gets read <b>Hot and warm nodes, ranked</b></li>
+            <li>Who decided what <b>Every node has an author</b></li>
+            <li>Two agents at once <b>Both push, nothing lost</b></li>
+            <li>A refused request <b>Red, always on top</b></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── How it works ─────────────────────────────────── -->
+    <section class="pad rule" id="how">
+      <div class="section-head">
+        <span class="eyebrow reveal"><span class="idx">02</span> How it works</span>
+        <h2 class="h2 reveal" data-delay="1">Three commands. Your agents run two of them.</h2>
+      </div>
+      <div class="steps">
+        <div class="step reveal">
+          <span class="n">01 — once per repo</span>
+          <h3 class="h3">Start a graph</h3>
+          <p>Creates <span class="mono">.trace/graph.json</span> next to your code. The installer adds the protocol to CLAUDE.md and registers the MCP server, so your agents know what to do.</p>
+          <div class="snippet"><span class="k">trace init</span> --project acme-web</div>
+        </div>
+        <div class="step reveal" data-delay="1">
+          <span class="n">02 — after every change</span>
+          <h3 class="h3">Agents push what they did</h3>
+          <p>One node per decision, fix, finding or refusal, with a 15-word summary and the full detail behind it.</p>
+          <div class="snippet"><span class="k">trace push</span> --type decision \
+  --by backend \
+  --summary <span class="c">"Tokens stored hashed"</span></div>
+        </div>
+        <div class="step reveal" data-delay="2">
+          <span class="n">03 — at the start of a task</span>
+          <h3 class="h3">The next session picks it up</h3>
+          <p>Hot: the five latest nodes. Warm: the five that best match the task, scored by keywords, recency and links.</p>
+          <div class="snippet"><span class="k">trace context</span> \
+  --task <span class="c">"fix refresh race"</span>
+<span class="c">→ hot  node_013 node_012 …
+→ warm node_004 node_005 …</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── The app ──────────────────────────────────────── -->
+    <section class="pad rule" id="app">
+      <div class="section-head">
+        <span class="eyebrow reveal"><span class="idx">03</span> The app</span>
+        <h2 class="h2 reveal" data-delay="1">Watch the work happen.</h2>
+        <p class="lead reveal" data-delay="2">A desktop app that draws the graph as agents write it. Each agent is a hub; its nodes gather around it. See who is working on what, and what they refused to do.</p>
+      </div>
+      <figure class="shot reveal" style="margin:0">
+        <img src="/assets/app-graph.png" width="1600" height="1000" loading="lazy" alt="The Trace desktop app: a project sidebar listing three agents, one safeguard and recent nodes, next to a black canvas where about forty white nodes cluster around three agent hubs, with three red nodes.">
+      </figure>
+      <div class="shot-caption">
+        <div class="reveal"><h3 class="h3">Live</h3><p>New nodes appear as they're pushed. No refresh, no server; the app watches the file.</p></div>
+        <div class="reveal" data-delay="1"><h3 class="h3">Safeguards in red</h3><p>When an agent refuses something, it pushes a safeguard. Those never fade into the crowd.</p></div>
+        <div class="reveal" data-delay="2"><h3 class="h3">Every project in one place</h3><p>Switch between repos, filter by node type or agent, and rebind every shortcut.</p></div>
+      </div>
+    </section>
+
+    <!-- ── Node types ───────────────────────────────────── -->
+    <section class="pad rule" id="types">
+      <div class="section-head">
+        <span class="eyebrow reveal"><span class="idx">04</span> Thirteen node types</span>
+        <h2 class="h2 reveal" data-delay="1">Not notes. A record.</h2>
+        <p class="lead reveal" data-delay="2">Each node says what kind of thing happened, so the graph can be searched and filtered like a log, and read like a story.</p>
+      </div>
+      <div class="types reveal">
+        <div class="type"><code>code</code><span>A change, an edit, an implementation step</span></div>
+        <div class="type"><code>decision</code><span>An architectural or design call</span></div>
+        <div class="type"><code>research</code><span>Something investigated in the codebase</span></div>
+        <div class="type"><code>error</code><span>A bug or a failure that happened</span></div>
+        <div class="type"><code>discovery</code><span>A surprise worth remembering</span></div>
+        <div class="type"><code>plan</code><span>A spec or the next steps</span></div>
+        <div class="type"><code>plan_change</code><span>A plan that turned</span></div>
+        <div class="type"><code>handoff</code><span>Where one agent stopped, for the next</span></div>
+        <div class="type safe"><code>safeguard</code><span>A refusal or a policy limit. Always visible</span></div>
+        <div class="type"><code>human</code><span>A person stepped in or decided</span></div>
+        <div class="type"><code>benchmark</code><span>A measurement and its result</span></div>
+        <div class="type"><code>model_switch</code><span>A different model took over</span></div>
+        <div class="type"><code>context_limit</code><span>A session ran out of room</span></div>
+      </div>
+    </section>
+
+    <!-- ── Local ────────────────────────────────────────── -->
+    <section class="pad rule" id="local">
+      <div class="split">
+        <div class="section-head" style="margin-bottom:0">
+          <span class="eyebrow reveal"><span class="idx">05</span> Local first</span>
+          <h2 class="h2 reveal" data-delay="1">Your code's history stays with your code.</h2>
+          <p class="lead reveal" data-delay="2">The graph is a JSON file in your repo. Commit it, diff it, delete it. Trace has no server that stores graphs; an account is only for buying a plan.</p>
+        </div>
+        <ul class="facts reveal" data-delay="1">
+          <li><span>Storage</span><span><span class="mono">.trace/graph.json</span>, next to your code</span></li>
+          <li><span>Network</span><span>None. The CLI, the app and the MCP server all work offline</span></li>
+          <li><span>Format</span><span>Plain JSON. Readable, diffable, yours</span></li>
+          <li><span>Agents</span><span>An MCP server for Claude Code; a CLI for everything else</span></li>
+          <li><span>Platforms</span><span>macOS and Linux, Intel and ARM</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ── Pricing teaser ───────────────────────────────── -->
+    <section class="pad rule" id="pricing">
+      <div class="section-head">
+        <span class="eyebrow reveal"><span class="idx">06</span> Pricing</span>
+        <h2 class="h2 reveal" data-delay="1">Free for one project. $9 for all of them.</h2>
+      </div>
+      <div class="plans reveal">
+        <div class="plan">
+          <div class="plan-name">Free</div>
+          <div class="price"><b>$0</b></div>
+          <p>One project, to try it on real work.</p>
+          <ul><li>1 project</li><li>Up to 500 nodes</li><li>CLI, app and MCP server</li></ul>
+          <a class="btn block" href="/signup/?plan=free">Start free</a>
+        </div>
+        <div class="plan featured">
+          <div class="plan-name">Pro <span class="tag">Recommended</span></div>
+          <div class="price"><b>$9</b><span>per month</span></div>
+          <p>For one developer and as many agents as you run.</p>
+          <ul><li>Unlimited projects</li><li>Unlimited nodes</li><li>Everything in Free</li></ul>
+          <a class="btn solid block" href="/signup/?plan=pro">Get Pro <span class="arrow">→</span></a>
+        </div>
+        <div class="plan">
+          <div class="plan-name">Team</div>
+          <div class="price"><b>$19</b><span>per seat / month</span></div>
+          <p>One graph for everyone working on the repo.</p>
+          <ul><li>Shared graphs</li><li>Seats on one invoice</li><li>Everything in Pro</li></ul>
+          <a class="btn block" href="/signup/?plan=team">Start with Team</a>
+        </div>
+      </div>
+      <p class="footnote reveal"><a class="textlink underline" href="/pricing/">Compare plans</a> · Something else in mind? <a class="textlink underline" href="mailto:hello@usetrace.dev">hello@usetrace.dev</a></p>
+    </section>
+
+    <!-- ── CTA ──────────────────────────────────────────── -->
+    <section class="pad rule">
+      <div class="cta">
+        <h2 class="h2 reveal">Give the next session a memory.</h2>
+        <div class="cmd reveal" data-delay="1">
+          <span class="prompt">$</span>
+          <code id="install-cmd-2">curl -fsSL https://usetrace.dev/install.sh | bash</code>
+          <button class="copy" data-copy-from="#install-cmd-2" aria-label="Copy install command">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5H5"/></svg>
+            <span>Copy</span>
+          </button>
+        </div>
+        <div class="row reveal" data-delay="2">
+          <a class="btn solid lg" href="/signup/">Create an account <span class="arrow">→</span></a>
+          <a class="btn ghost lg" href="/pricing/">See pricing</a>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="wordmark">TRACE</span>
+    <a href="/pricing/">Pricing</a>
+    <a href="/signin/">Sign in</a>
+    <a href="/llms.txt">For agents</a>
+    <a href="mailto:hello@usetrace.dev">hello@usetrace.dev</a>
+    <span class="spacer"></span>
+    <span>© 2026 Trace</span>
+  </div>
+</footer>
+
+<!-- Copied by "Paste to your agent". -->
+<pre id="agent-prompt" hidden>Set up Trace in this repo (https://usetrace.dev). Trace is a local knowledge graph that coding agents write to.
+
+1. Install it: curl -fsSL https://usetrace.dev/install.sh | bash
+2. In the repo root: trace init --project "$(basename "$PWD")"
+3. From now on, follow the Trace protocol in CLAUDE.md:
+   - before a task: trace context --task "&lt;what you're about to do&gt;"
+   - after every change: trace push --type &lt;code|decision|error|...&gt; --summary "&lt;under 15 words&gt;" --detail "&lt;full explanation&gt;" --by &lt;your role&gt;
+4. Run trace status and tell me how many nodes the graph has.</pre>
+
+<script src="/assets/graph.js" defer></script>
+<script src="/assets/site.js" defer></script>
+</body>
+</html>

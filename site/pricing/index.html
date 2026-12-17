@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pricing — Trace</title>
+  <meta name="description" content="Free for one project. Pro is $9 a month for unlimited projects and nodes. Team is $19 per seat for shared graphs.">
+  <meta name="theme-color" content="#0a0a0a">
+  <script>document.documentElement.classList.add("js")</script>
+  <link rel="preload" href="/assets/fonts/Inter-Regular.otf" as="font" type="font/otf" crossorigin>
+  <link rel="preload" href="/assets/fonts/Inter-SemiBold.otf" as="font" type="font/otf" crossorigin>
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cg stroke='%23f5f5f5' stroke-width='2' fill='none'%3E%3Cpath d='M10 21 16 10l6 11z'/%3E%3C/g%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='10' cy='21' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='22' cy='21' r='3' fill='%23ef4444'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="wordmark" href="/" aria-label="Trace home">
+      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 13 9 4.5 13.5 13z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="9" cy="4.5" r="2" fill="currentColor"/><circle cx="4.5" cy="13" r="2" fill="currentColor"/><circle cx="13.5" cy="13" r="2" fill="#ef4444"/></svg>
+      TRACE
+    </a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="/#how">How it works</a>
+      <a href="/#app">The app</a>
+      <a href="/#local">Local</a>
+      <a href="/pricing/" aria-current="page">Pricing</a>
+    </nav>
+    <div class="nav-right">
+      <a class="btn ghost sm hide-sm" href="/signin/">Sign in</a>
+      <a class="btn solid sm" href="/signup/">Get started</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="frame">
+
+    <section class="hero" style="padding-bottom: clamp(48px, 7vw, 80px)">
+      <div class="hero-copy">
+        <span class="eyebrow reveal">Pricing</span>
+        <h1 class="display reveal" data-delay="1">Pay for projects,<br>not for agents.</h1>
+        <p class="lead reveal" data-delay="2">Every plan runs as many agents as you like, on your machine. Start free on one project; move to Pro when you want Trace in all of them.</p>
+      </div>
+    </section>
+
+    <section class="rule" style="padding: clamp(40px, 6vw, 64px) clamp(20px, 4vw, 56px)">
+      <div class="plans reveal">
+        <div class="plan">
+          <div class="plan-name">Free</div>
+          <div class="price"><b>$0</b><span>forever</span></div>
+          <p>One project, to try it on real work. No account needed.</p>
+          <ul>
+            <li>1 project</li>
+            <li>Up to 500 nodes per graph</li>
+            <li>CLI, desktop app and MCP server</li>
+            <li>Unlimited agents</li>
+            <li class="no">Shared graphs</li>
+          </ul>
+          <a class="btn block" href="/signup/?plan=free">Start free</a>
+        </div>
+        <div class="plan featured">
+          <div class="plan-name">Pro <span class="tag">Recommended</span></div>
+          <div class="price"><b>$9</b><span>per month</span></div>
+          <p>For one developer, across every repo they work in.</p>
+          <ul>
+            <li>Unlimited projects</li>
+            <li>Unlimited nodes</li>
+            <li>CLI, desktop app and MCP server</li>
+            <li>Unlimited agents</li>
+            <li class="no">Shared graphs</li>
+          </ul>
+          <a class="btn solid block" href="/signup/?plan=pro">Get Pro <span class="arrow">→</span></a>
+        </div>
+        <div class="plan">
+          <div class="plan-name">Team</div>
+          <div class="price"><b>$19</b><span>per seat / month</span></div>
+          <p>One graph for everyone working on the same code.</p>
+          <ul>
+            <li>Everything in Pro</li>
+            <li>Shared graphs</li>
+            <li>Seats on one invoice</li>
+            <li>Priority email support</li>
+            <li>A seat is a person; agents are free</li>
+          </ul>
+          <a class="btn block" href="/signup/?plan=team">Start with Team</a>
+        </div>
+      </div>
+      <p class="footnote reveal">Prices in US dollars, billed monthly. Taxes may apply. Need something else, like invoicing or a larger team? <a class="textlink underline" href="mailto:hello@usetrace.dev">hello@usetrace.dev</a></p>
+    </section>
+
+    <section class="pad rule" id="compare">
+      <div class="section-head">
+        <h2 class="h2 reveal">Compare plans</h2>
+      </div>
+      <div class="table-wrap reveal">
+        <table class="matrix">
+          <thead><tr><th scope="col"><span class="sr-only">Feature</span></th><th scope="col">Free</th><th scope="col">Pro</th><th scope="col">Team</th></tr></thead>
+          <tbody>
+            <tr class="group"><th colspan="4" scope="colgroup">Graphs</th></tr>
+            <tr><th scope="row">Projects</th><td>1</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr><th scope="row">Nodes per graph</th><td>500</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr><th scope="row">Agents per graph</th><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr><th scope="row">All 13 node types, safeguards included</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Shared graphs across people</th><td class="dim">—</td><td class="dim">—</td><td>Yes</td></tr>
+            <tr class="group"><th colspan="4" scope="colgroup">Tools</th></tr>
+            <tr><th scope="row">trace CLI</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">MCP server for Claude Code</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Desktop app with live graph</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr class="group"><th colspan="4" scope="colgroup">Data</th></tr>
+            <tr><th scope="row">Graphs stored in your repo</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Works offline</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Export to Markdown</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr class="group"><th colspan="4" scope="colgroup">Account</th></tr>
+            <tr><th scope="row">Account required</th><td>No</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Billing</th><td class="dim">—</td><td>Monthly</td><td>Monthly, per seat</td></tr>
+            <tr><th scope="row">Support</th><td>Email</td><td>Email</td><td>Priority email</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="pad rule" id="faq">
+      <div class="split">
+        <div class="section-head" style="margin-bottom:0">
+          <h2 class="h2 reveal">Questions</h2>
+          <p class="lead reveal" data-delay="1">Anything else, write to <a class="textlink underline" href="mailto:hello@usetrace.dev">hello@usetrace.dev</a>. A person answers.</p>
+        </div>
+        <div class="faq reveal" data-delay="1">
+          <details>
+            <summary>What counts as a project?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>One graph: a <code>.trace</code> folder in a repo, created by <code>trace init</code> or by adding the folder in the app. Removing a project from the list frees its slot; the graph file stays where it is.</p></div>
+          </details>
+          <details>
+            <summary>What happens at 500 nodes on Free?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>Your agent gets a note when a graph passes 450 nodes, and the app marks graphs over 500. Nothing is ever deleted.</p></div>
+          </details>
+          <details>
+            <summary>Does my code or graph leave my machine?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>No. The graph is a JSON file in your repo, and the CLI, app and MCP server work offline. Trace has no server that stores graphs. Your account only holds your email and your plan.</p></div>
+          </details>
+          <details>
+            <summary>Do I need an account for Free?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>No. Install it and start. You only need an account to buy Pro or Team.</p></div>
+          </details>
+          <details>
+            <summary>Which agents work with Trace?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>Claude Code uses the MCP server and the protocol in <code>CLAUDE.md</code>. Any other agent that can run shell commands can use the <code>trace</code> CLI directly.</p></div>
+          </details>
+          <details>
+            <summary>How do seats work on Team?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>A seat is one person. Agents don't count, however many each person runs. Add or remove seats at any time; the next invoice follows.</p></div>
+          </details>
+          <details>
+            <summary>Can I cancel?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>Yes, any time, effective at the end of the month you've paid for. Your graphs are files in your repos, so they stay with you.</p></div>
+          </details>
+          <details>
+            <summary>Which systems are supported?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>macOS and Linux, on Intel and ARM.</p></div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="pad rule">
+      <div class="cta">
+        <h2 class="h2 reveal">Start on one project today.</h2>
+        <div class="row reveal" data-delay="1">
+          <a class="btn solid lg" href="/signup/">Create an account <span class="arrow">→</span></a>
+          <a class="btn ghost lg" href="/#how">How it works</a>
+        </div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="wordmark">TRACE</span>
+    <a href="/">Home</a>
+    <a href="/signin/">Sign in</a>
+    <a href="/llms.txt">For agents</a>
+    <a href="mailto:hello@usetrace.dev">hello@usetrace.dev</a>
+    <span class="spacer"></span>
+    <span>© 2026 Trace</span>
+  </div>
+</footer>
+
+<script src="/assets/site.js" defer></script>
+</body>
+</html>
