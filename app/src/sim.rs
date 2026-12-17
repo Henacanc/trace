@@ -84,7 +84,7 @@ impl ForceSimulation {
         for (i, node) in self.nodes.iter_mut().enumerate() {
             if node.fixed { continue; }
             node.vel += forces[i];
-            node.vel += (Vec2::ZERO - node.pos) * 0.015 * alpha;
+            node.vel += (Vec2::ZERO - node.pos) * 0.00008; // gentle anti-drift only
             node.vel *= 0.65;
             let spd = node.vel.length();
             if spd > 30.0 { node.vel = node.vel / spd * 30.0; } // prevent runaway
