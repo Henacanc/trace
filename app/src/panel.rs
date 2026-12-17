@@ -999,10 +999,17 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
         });
 
     if summary_edit.is_some() || detail_edit {
-        if let Some(ref graph) = app.graph {
-            if let Err(e) = graph::save(&app.graph_path, graph) {
-                eprintln!("[trace-app] detail save: {e}");
-            }
+        // Apply just this node's text to a fresh read, so concurrent pushes survive.
+        let edited = app.graph.as_ref().and_then(|g| g.nodes.get(&node_id)).cloned();
+        if let Some(edited) = edited {
+            let res = graph::update(&app.graph_path, |g| {
+                if let Some(n) = g.nodes.get_mut(&edited.id) {
+                    n.summary = edited.summary.clone();
+                    n.detail = edited.detail.clone();
+                    n.updated_at = edited.updated_at.clone();
+                }
+            });
+            if let Err(e) = res { eprintln!("[trace-app] detail save: {e}"); }
         }
     }
     if let Some(nid) = select_node { app.selected = Some(nid); }
@@ -1012,9 +1019,11 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
             for n in graph.nodes.values_mut() {
                 n.connects.retain(|id| id != &node_id);
             }
-            if let Err(e) = graph::save(&app.graph_path, graph) {
-                eprintln!("[trace-app] delete save: {e}");
-            }
+            let res = graph::update(&app.graph_path, |g| {
+                g.nodes.remove(&node_id);
+                for n in g.nodes.values_mut() { n.connects.retain(|id| id != &node_id); }
+            });
+            if let Err(e) = res { eprintln!("[trace-app] delete save: {e}"); }
         }
         app.selected = None;
         app.sim.nodes.retain(|n| n.id != node_id);

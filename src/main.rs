@@ -400,6 +400,42 @@ fn load_graph(path: &Path) -> Result<Graph> {
         .with_context(|| format!("Failed to parse {}", path.display()))
 }
 
+/// Held from load to save by every command that changes the graph, so agents pushing at
+/// the same moment can't overwrite each other's nodes. It's a lock file next to the graph;
+/// one left behind by a crashed process (older than 30 s) is taken over.
+struct GraphLock { path: PathBuf }
+
+impl GraphLock {
+    fn acquire(graph: &Path) -> Result<Self> {
+        use std::time::{Duration, Instant};
+        let path = graph.with_file_name(".graph.lock");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut f) => {
+                    let _ = write!(f, "{}", std::process::id());
+                    return Ok(Self { path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&path).and_then(|m| m.modified()).ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > Duration::from_secs(30));
+                    if stale { let _ = fs::remove_file(&path); continue; }
+                    if Instant::now() > deadline {
+                        bail!("{} is held by another trace command. If none is running, delete that file.", path.display());
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => return Err(e).with_context(|| format!("Failed to create {}", path.display())),
+            }
+        }
+    }
+}
+
+impl Drop for GraphLock {
+    fn drop(&mut self) { let _ = fs::remove_file(&self.path); }
+}
+
 fn save_graph(graph: &Graph, path: &Path) -> Result<()> {
     let content = serde_json::to_string_pretty(graph)?;
     let pid = std::process::id();
@@ -519,6 +555,7 @@ fn cmd_push(
         eprintln!("Warning: summary exceeds 15 words ({} words)", word_count);
     }
 
+    let _lock = GraphLock::acquire(path)?;
     let mut graph = load_graph(path)?;
 
     for conn in &connects {
@@ -753,6 +790,7 @@ fn cmd_list(path: &Path) -> Result<()> {
 }
 
 fn cmd_handoff(from_claude: &str, to_claude: &str, path: &Path) -> Result<()> {
+    let _lock = GraphLock::acquire(path)?;
     let mut graph = load_graph(path)?;
     let now = now_iso();
 
@@ -812,6 +850,7 @@ fn cmd_handoff(from_claude: &str, to_claude: &str, path: &Path) -> Result<()> {
 }
 
 fn cmd_delete(node_id: &str, path: &Path) -> Result<()> {
+    let _lock = GraphLock::acquire(path)?;
     let mut graph = load_graph(path)?;
     let node = graph.nodes.remove(node_id)
         .with_context(|| format!("Node '{}' not found", node_id))?;
@@ -828,6 +867,7 @@ fn cmd_reset(keep_meta: bool, confirm: bool, path: &Path) -> Result<()> {
     if !confirm {
         bail!("Pass --confirm to reset. This cannot be undone.");
     }
+    let _lock = GraphLock::acquire(path)?;
     let mut graph = load_graph(path)?;
     let removed = graph.nodes.len();
     let project = graph.meta.project.clone();
@@ -1041,6 +1081,7 @@ fn route_push(request: &mut tiny_http::Request, path: &Path) -> Result<String> {
         req.by
     };
 
+    let _lock = GraphLock::acquire(path)?;
     let mut graph = load_graph(path)?;
     for conn in &req.connects {
         if !graph.nodes.contains_key(conn) {

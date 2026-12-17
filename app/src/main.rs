@@ -334,8 +334,9 @@ impl TraceApp {
             Ok(g)  => g,
         };
         if graph::ensure_root_nodes(&mut new_graph) {
-            if let Err(e) = graph::save(&self.graph_path, &new_graph) {
-                eprintln!("[trace-app] save error: {e}");
+            match graph::update(&self.graph_path, |g| { graph::ensure_root_nodes(g); }) {
+                Ok(saved) => new_graph = saved,
+                Err(e) => eprintln!("[trace-app] save error: {e}"),
             }
         }
         let bl = graph::back_links(&new_graph);

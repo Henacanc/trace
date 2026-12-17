@@ -198,10 +198,63 @@ pub fn load(path: &Path) -> Result<Graph, String> {
     serde_json::from_str(&text).map_err(|e| format!("cannot parse graph: {e}"))
 }
 
+/// Write the whole graph. Atomic (temp file + rename) so a reader never sees half a file.
+/// Callers that change an existing graph should use `update`, which also takes the lock.
 pub fn save(path: &Path, graph: &Graph) -> Result<(), String> {
     let json = serde_json::to_string_pretty(graph)
         .map_err(|e| format!("cannot serialize graph: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("cannot save {}: {e}", path.display()))
+    let tmp = path.with_file_name(format!(".graph.app.{}.tmp", std::process::id()));
+    fs::write(&tmp, json).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("cannot save {}: {e}", path.display())
+    })
+}
+
+/// Change the graph on disk: lock, re-read, apply `change`, save. Working on a fresh read
+/// means nodes agents pushed since the app last loaded are kept. Returns the saved graph.
+pub fn update(path: &Path, change: impl FnOnce(&mut Graph)) -> Result<Graph, String> {
+    let _lock = GraphLock::acquire(path)?;
+    let mut graph = load(path)?;
+    change(&mut graph);
+    save(path, &graph)?;
+    Ok(graph)
+}
+
+/// Same lock file as the `trace` CLI uses (`.graph.lock` next to the graph), with the same
+/// rules: wait up to 10 s, and take over a lock older than 30 s (a crashed process).
+struct GraphLock { path: std::path::PathBuf }
+
+impl GraphLock {
+    fn acquire(graph: &Path) -> Result<Self, String> {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        let path = graph.with_file_name(".graph.lock");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(mut f) => {
+                    let _ = write!(f, "{}", std::process::id());
+                    return Ok(Self { path });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&path).and_then(|m| m.modified()).ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > Duration::from_secs(30));
+                    if stale { let _ = fs::remove_file(&path); continue; }
+                    if Instant::now() > deadline {
+                        return Err(format!("{} is held by another trace command", path.display()));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => return Err(format!("cannot create {}: {e}", path.display())),
+            }
+        }
+    }
+}
+
+impl Drop for GraphLock {
+    fn drop(&mut self) { let _ = fs::remove_file(&self.path); }
 }
 
 /// Ensure each agent in meta.claudes has a root node wired to their nodes.
@@ -411,6 +464,47 @@ fn desaturate(color: Color32, factor: f32) -> Color32 {
 mod tests {
     use super::*;
     use chrono::{Duration, Utc};
+
+    fn temp_graph(tag: &str, nodes: Vec<Node>) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("trace-app-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("graph.json");
+        fs::write(&path, serde_json::to_string(&make_graph(nodes)).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn update_keeps_nodes_written_since_the_app_loaded() {
+        let path = temp_graph("keep", vec![make_node("node_001", vec![])]);
+        // An agent pushes node_002 after the app loaded the file.
+        let mut on_disk = load(&path).unwrap();
+        on_disk.nodes.insert("node_002".into(), make_node("node_002", vec![]));
+        fs::write(&path, serde_json::to_string(&on_disk).unwrap()).unwrap();
+        // The app edits node_001.
+        let after = update(&path, |g| {
+            if let Some(n) = g.nodes.get_mut("node_001") { n.summary = "edited".into(); }
+        }).unwrap();
+        let reread = load(&path).unwrap();
+        assert!(reread.nodes.contains_key("node_002"), "the agent's push was lost");
+        assert_eq!(reread.nodes["node_001"].summary, "edited");
+        assert_eq!(after.nodes.len(), 2);
+        assert!(!path.with_file_name(".graph.lock").exists());
+    }
+
+    #[test]
+    fn update_waits_for_a_cli_holding_the_lock() {
+        let path = temp_graph("wait", vec![make_node("node_001", vec![])]);
+        let lock = path.with_file_name(".graph.lock");
+        fs::write(&lock, "12345").unwrap();
+        let l2 = lock.clone();
+        let t = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(120)); fs::remove_file(l2).unwrap(); });
+        let start = std::time::Instant::now();
+        update(&path, |g| { g.nodes.remove("node_001"); }).unwrap();
+        assert!(start.elapsed() >= std::time::Duration::from_millis(100), "did not wait for the lock");
+        t.join().unwrap();
+        assert!(load(&path).unwrap().nodes.is_empty());
+    }
 
     fn make_node(id: &str, connects: Vec<String>) -> Node {
         Node {
