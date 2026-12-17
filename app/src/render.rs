@@ -366,11 +366,11 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
     }
     if response.drag_started() { app.drag_node = drag_start; }
     if drag_done {
-        // Zero velocity so the node doesn't fly away after release
+        // Keep fixed=true so the node stays where the user placed it; clear velocity
         if let Some(ref id) = app.drag_node {
             if let Some(n) = app.sim.nodes.iter_mut().find(|n| &n.id == id) {
                 n.vel   = Vec2::ZERO;
-                n.fixed = false;
+                n.fixed = true;
             }
         }
         app.drag_node = None;

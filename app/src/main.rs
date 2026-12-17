@@ -600,8 +600,9 @@ impl eframe::App for TraceApp {
         let detail_target = if self.selected.is_some() { 1.0_f32 } else { 0.0_f32 };
         self.panel_t += (detail_target - self.panel_t) * LERP;
 
-        let near_top  = self.cursor_pos.map(|p| p.y < 52.0).unwrap_or(false);
-        let near_left = self.cursor_pos.map(|p| p.x < 48.0).unwrap_or(false);
+        let dragging   = self.drag_node.is_some();
+        let near_top  = !dragging && self.cursor_pos.map(|p| p.y < 52.0).unwrap_or(false);
+        let near_left = !dragging && self.cursor_pos.map(|p| p.x < 48.0).unwrap_or(false);
         if near_top  { self.filter_bar_t = (self.filter_bar_t + 0.08).min(1.0); }
         else         { self.filter_bar_t = (self.filter_bar_t - 0.08).max(0.0); }
         if near_left { self.sidebar_t    = (self.sidebar_t    + 0.08).min(1.0); }
