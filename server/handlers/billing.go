@@ -1,0 +1,241 @@
+package handlers
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/stripe/stripe-go/v76/webhook"
+
+	"trace-server/billing"
+	"trace-server/db"
+	"trace-server/httpx"
+	"trace-server/middleware"
+	"trace-server/models"
+)
+
+// maxWebhookBody is larger than MaxBody: Stripe events carry whole objects.
+const maxWebhookBody = 256 << 10
+
+// Checkout starts Stripe Checkout for Pro. Free needs nothing; Enterprise is sold by
+// email and Team isn't on sale yet.
+func (s *Server) Checkout(w http.ResponseWriter, r *http.Request) {
+	user, _, _ := middleware.UserFrom(r.Context())
+	var in struct {
+		Plan string `json:"plan"`
+	}
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	switch in.Plan {
+	case "free":
+		httpx.JSON(w, http.StatusOK, map[string]any{})
+		return
+	case "pro":
+	case "enterprise":
+		httpx.Error(w, http.StatusBadRequest, "Enterprise is set up by email. Write to hello@usetrace.dev.")
+		return
+	case "team":
+		httpx.Error(w, http.StatusBadRequest, "Team is coming soon. Write to hello@usetrace.dev to hear when it's ready.")
+		return
+	default:
+		httpx.Error(w, http.StatusBadRequest, "Choose Free or Pro.")
+		return
+	}
+	if user.Plan != models.PlanFree {
+		httpx.Error(w, http.StatusConflict, "You're already on "+planName(user.Plan)+". Manage billing from your account.")
+		return
+	}
+	url, err := s.Pay.CheckoutURL(r.Context(), billing.Checkout{
+		UserID: user.ID, Email: user.Email, CustomerID: user.StripeCustomerID, PriceID: s.Cfg.StripePricePro,
+		SuccessURL: s.Cfg.SiteOrigin + "/signup/?step=done&plan=pro",
+		CancelURL:  s.Cfg.SiteOrigin + "/signup/?step=plan",
+	})
+	if err != nil {
+		httpx.LogError("checkout", err)
+		httpx.Error(w, http.StatusBadGateway, "Payment is unavailable right now. Try again in a minute.")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]string{"url": url})
+}
+
+// Portal opens Stripe's billing portal, where people change cards, see invoices and cancel.
+func (s *Server) Portal(w http.ResponseWriter, r *http.Request) {
+	user, _, _ := middleware.UserFrom(r.Context())
+	if user.StripeCustomerID == "" {
+		httpx.Error(w, http.StatusBadRequest, "There's no billing on this account yet.")
+		return
+	}
+	url, err := s.Pay.PortalURL(r.Context(), user.StripeCustomerID, s.Cfg.SiteOrigin+"/")
+	if err != nil {
+		httpx.LogError("portal", err)
+		httpx.Error(w, http.StatusBadGateway, "Billing is unavailable right now. Try again in a minute.")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]string{"url": url})
+}
+
+func planName(p models.Plan) string {
+	switch p {
+	case models.PlanPro:
+		return "Pro"
+	case models.PlanEnterprise:
+		return "Enterprise"
+	}
+	return "Free"
+}
+
+// stripeRef is an id that Stripe sends either as "id" or, when expanded, as {"id": …}.
+type stripeRef string
+
+func (r *stripeRef) UnmarshalJSON(b []byte) error {
+	if bytes.Equal(b, []byte("null")) {
+		*r = ""
+		return nil
+	}
+	var id string
+	if json.Unmarshal(b, &id) == nil {
+		*r = stripeRef(id)
+		return nil
+	}
+	var obj struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(b, &obj); err != nil {
+		return err
+	}
+	*r = stripeRef(obj.ID)
+	return nil
+}
+
+// Our own small views of Stripe objects, so a newer account API version can't silently
+// zero a field the SDK's structs expect elsewhere.
+type checkoutSession struct {
+	Mode              string    `json:"mode"`
+	PaymentStatus     string    `json:"payment_status"`
+	ClientReferenceID string    `json:"client_reference_id"`
+	Customer          stripeRef `json:"customer"`
+	Subscription      stripeRef `json:"subscription"`
+}
+
+type subscription struct {
+	ID       string    `json:"id"`
+	Customer stripeRef `json:"customer"`
+	Status   string    `json:"status"`
+	Metadata struct {
+		UserID string `json:"user_id"` // set by our Checkout (subscription_data.metadata)
+	} `json:"metadata"`
+	CurrentPeriodEnd int64 `json:"current_period_end"` // API versions before 2025-03-31
+	Items            struct {
+		Data []struct {
+			CurrentPeriodEnd int64 `json:"current_period_end"` // API versions from 2025-03-31
+		} `json:"data"`
+	} `json:"items"`
+}
+
+func (sub subscription) periodEnd() *time.Time {
+	end := sub.CurrentPeriodEnd
+	for _, it := range sub.Items.Data {
+		if it.CurrentPeriodEnd > end {
+			end = it.CurrentPeriodEnd
+		}
+	}
+	if end == 0 {
+		return nil
+	}
+	t := time.Unix(end, 0).UTC()
+	return &t
+}
+
+// active says whether a subscription in this status keeps Pro. past_due keeps it while
+// Stripe retries the card.
+func (sub subscription) active() bool {
+	switch sub.Status {
+	case "active", "trialing", "past_due":
+		return true
+	}
+	return false
+}
+
+// Webhook applies Stripe events. Each event id is applied once; a failure answers 500
+// so Stripe retries it.
+func (s *Server) Webhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWebhookBody))
+	if err != nil {
+		httpx.Error(w, http.StatusRequestEntityTooLarge, "Request too large.")
+		return
+	}
+	event, err := webhook.ConstructEventWithOptions(body, r.Header.Get("Stripe-Signature"), s.Cfg.StripeWebhookSecret,
+		webhook.ConstructEventOptions{IgnoreAPIVersionMismatch: true})
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, "Bad Stripe signature.")
+		return
+	}
+	created := time.Unix(event.Created, 0)
+
+	switch event.Type {
+	case "checkout.session.completed":
+		var cs checkoutSession
+		if err := json.Unmarshal(event.Data.Raw, &cs); err != nil {
+			httpx.Error(w, http.StatusBadRequest, "Unreadable checkout session.")
+			return
+		}
+		if cs.Mode != "subscription" || cs.PaymentStatus == "unpaid" || cs.ClientReferenceID == "" {
+			log.Printf("webhook %s: checkout not for a paid subscription, ignored", event.ID)
+			break
+		}
+		s.completeCheckout(w, r, event.ID, cs)
+		return
+
+	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted":
+		var sub subscription
+		if err := json.Unmarshal(event.Data.Raw, &sub); err != nil {
+			httpx.Error(w, http.StatusBadRequest, "Unreadable subscription.")
+			return
+		}
+		active := sub.active() && event.Type != "customer.subscription.deleted"
+		err := s.Store.SyncSubscription(r.Context(), event.ID, created, string(sub.Customer), sub.ID, sub.Metadata.UserID, active, sub.periodEnd())
+		if err != nil && !errors.Is(err, db.ErrDuplicateEvent) {
+			httpx.Internal(w, "sync subscription", err)
+			return
+		}
+
+	case "invoice.payment_failed":
+		// Stripe retries the charge and emails the customer; the subscription events
+		// that follow change the plan if it finally fails.
+		log.Printf("webhook %s: invoice payment failed", event.ID)
+	}
+	httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
+}
+
+func (s *Server) completeCheckout(w http.ResponseWriter, r *http.Request, eventID string, cs checkoutSession) {
+	res, err := s.Store.CompleteCheckout(r.Context(), eventID, cs.ClientReferenceID, string(cs.Customer), string(cs.Subscription),
+		s.sign(models.PlanPro))
+	switch {
+	case errors.Is(err, db.ErrDuplicateEvent):
+		httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
+		return
+	case errors.Is(err, db.ErrUnknownUser):
+		// Retrying won't help; answer 200 and leave it for a person to look at.
+		log.Printf("webhook %s: checkout for unknown user %q, ignored", eventID, cs.ClientReferenceID)
+		httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
+		return
+	case err != nil:
+		httpx.Internal(w, "complete checkout", err)
+		return
+	}
+	if err := s.Mail.SendLicense(r.Context(), res.Email, res.Key); err != nil {
+		// Un-record the event so Stripe's retry sends the (same) key again.
+		httpx.LogError("send license", err)
+		if ferr := s.Store.ForgetEvent(r.Context(), eventID); ferr != nil {
+			httpx.LogError("forget event", ferr)
+		}
+		httpx.Error(w, http.StatusInternalServerError, "License email failed; retry.")
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
+}

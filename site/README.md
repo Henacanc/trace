@@ -24,24 +24,29 @@ Pages use root-relative paths, so serve `site/` as the web root.
   `curl -fsSL https://usetrace.dev/install.sh | bash`. Copy the repo's `install.sh` to the
   site root at deploy time.
 - **Connect accounts.** Until `authEndpoint` is set in `assets/config.js`, sign-up and sign-in run
-  as a labelled preview: all screens work, nothing is sent, and a badge says so. The API needs:
+  as a labelled preview: all screens work, nothing is sent, and a badge says so. Point it at the
+  Go server in `server/` (see `server/README.md`). The site calls:
 
   | Route | Body | Returns |
   |---|---|---|
-  | `POST /auth/email/start` | `{ email, intent: "signup" \| "signin" }` | 2xx; emails a 6-digit code |
-  | `POST /auth/email/verify` | `{ email, code }` | 2xx and a session cookie |
-  | `GET  /auth/oauth/{github\|google}?intent=&return_to=` | | redirect to the provider, then back to `return_to` |
-  | `POST /billing/checkout` | `{ plan: "free" \| "pro" }` | `{ url }` for a hosted checkout, or `{}` for Free |
+  | `POST /auth/signup` | `{ email, intent: "signup" \| "signin" }` | `{ ok }`; emails a 6-digit code |
+  | `POST /auth/verify` | `{ email, code }` | `{ user, new_user }` and an HttpOnly session cookie |
+  | `POST /billing/checkout` | `{ plan: "free" \| "pro" }` | `{ url }` for Stripe Checkout, or `{}` for Free |
 
   Errors: any non-2xx with `{ "error": "message shown to the person" }`.
-  Requests use `credentials: "include"`, so allow the site's origin with credentials (CORS).
-  After checkout, send people back to `/signup/?step=done&plan=pro`, and email them their license key.
+  Host the API on the same site as the pages (e.g. `api.usetrace.dev` next to `usetrace.dev`):
+  the session cookie is `SameSite=Lax`, so a different domain would never receive it.
+  Set the server's `SITE_ORIGIN` to the pages' exact origin for CORS.
+  GitHub and Google sign-in are hidden (`hidden` on `.oauth` and `.divider`) until the server
+  has OAuth; `assets/auth.js` still has the redirect code for `/auth/oauth/{provider}`.
 - **Ship the desktop app.** The pages present the app as part of every plan, but
   `.github/workflows/release.yml` builds only `trace` and `trace-mcp`, and the committed
   `install.sh` installs only those two. Build `trace-app` for both platforms and install it.
-- **License keys (decided: pasted into Settings).** The pages tell Pro buyers to paste a key
-  into the app under Settings → About → Plan. That field and the key check are not built yet;
-  the app and `trace-mcp` read `plan` from `~/.trace/config.json`, which the key should set.
+- **License keys (pasted into Settings).** The app checks a pasted key offline under
+  Settings → About → Plan and sets `plan` in `~/.trace/config.json` (read by `trace-mcp` too).
+  Release builds need the public key from the server's `make keygen`: put it in
+  `PUBLIC_KEY` in `app/src/license.rs`, or build with `TRACE_LICENSE_PUBLIC_KEY=...`.
+  Without it the app answers that it can't check keys.
 - **Team is "Coming soon".** Shown as a row under the plans and disabled in sign-up. Shared
   graphs are not built; graphs are local files.
 - **Enterprise is by email** (hello@usetrace.dev, subject "Trace Enterprise"). The card promises

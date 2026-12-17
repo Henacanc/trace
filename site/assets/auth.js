@@ -109,7 +109,7 @@
     const btn = $("button[type=submit]", emailForm);
     busy(btn, true, "Sending code…");
     try {
-      await api("/auth/email/start", { email, intent: FLOW });
+      await api("/auth/signup", { email, intent: FLOW });
       state.email = email;
       $$("[data-email]").forEach((el) => (el.textContent = email));
       show("code");
@@ -153,7 +153,7 @@
     status.hidden = false;
     cells.forEach((c) => (c.disabled = true));
     try {
-      await api("/auth/email/verify", { email: state.email, code: code() });
+      await api("/auth/verify", { email: state.email, code: code() });
       show(FLOW === "signup" ? "plan" : "done");
     } catch (err) {
       fieldError(codeField, err.message);
@@ -179,7 +179,7 @@
     tick(); timer = setInterval(tick, 1000);
   }
   $("#resend").addEventListener("click", async () => {
-    try { await api("/auth/email/start", { email: state.email, intent: FLOW }); startResendTimer(); }
+    try { await api("/auth/signup", { email: state.email, intent: FLOW }); startResendTimer(); }
     catch (err) { fieldError(codeField, err.message); }
   });
 

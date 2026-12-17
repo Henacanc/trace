@@ -466,7 +466,7 @@ fn reset_button(ui: &mut Ui, visible: bool) -> egui::Response {
 
 // ── About ─────────────────────────────────────────────────────────────────────
 
-fn page_about(ui: &mut Ui, config: &AppConfig, projects: usize) {
+fn page_about(ui: &mut Ui, config: &mut AppConfig, projects: usize) {
     let raw_plan = config.extra.get("plan").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
     let is_free = raw_plan.is_empty() || raw_plan == "free";
     let plan_name = if is_free { "Free".to_string() } else {
@@ -497,6 +497,8 @@ fn page_about(ui: &mut Ui, config: &AppConfig, projects: usize) {
     if action_row(ui, &headline, &detail, if is_free { "See plans" } else { "Manage plan" }, None) {
         ui.ctx().open_url(egui::OpenUrl::new_tab("https://usetrace.dev/pricing"));
     }
+    ui.add_space(18.0);
+    license_section(ui, config, crate::license::PUBLIC_KEY);
 
     divider(ui);
     section_label(ui, "Your data");
@@ -522,6 +524,54 @@ fn page_about(ui: &mut Ui, config: &AppConfig, projects: usize) {
         let text = diagnostics(&plan_name, projects);
         ui.ctx().output_mut(|o| o.copied_text = text);
     }
+}
+
+/// What the license row is showing between frames: the text being typed and the last error.
+#[derive(Clone, Default)]
+struct LicenseInput { text: String, error: Option<String> }
+
+/// Paste a key to turn on Pro or Enterprise; checked here with `public_key`, nothing is sent.
+fn license_section(ui: &mut Ui, config: &mut AppConfig, public_key: &str) {
+    use crate::license;
+    let id = egui::Id::new("settings_license_input");
+    if let Some(lic) = license::stored_with(config, public_key) {
+        let plan = match lic.plan { license::LicensePlan::Pro => "Pro", license::LicensePlan::Enterprise => "Enterprise" };
+        let short = format!("{}…{}", &lic.key[..15], &lic.key[lic.key.len() - 8..]);
+        if action_row(ui, "License key", &format!("{short} · {plan}, checked on this computer."), "Remove", None) {
+            license::deactivate(config);
+        }
+        return;
+    }
+
+    let mut st: LicenseInput = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+    ui.label(RichText::new("License key").font(FontId::proportional(15.0)).color(TX1));
+    ui.add_space(4.0);
+    help(ui, "Paste the key from your purchase email. It's checked on this computer; nothing is sent.");
+    ui.add_space(10.0);
+    let w = ui.available_width();
+    let mut submit = false;
+    ui.horizontal(|ui| {
+        let field = ui.add(egui::TextEdit::singleline(&mut st.text)
+            .hint_text("TRACE-…")
+            .font(FontId::monospace(12.5))
+            .desired_width(w - 112.0)
+            .margin(vec2(10.0, 7.0)));
+        if field.changed() { st.error = None; }
+        submit |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(8.0);
+        submit |= small_button(ui, "Activate", !st.text.trim().is_empty()).clicked();
+    });
+    if submit && !st.text.trim().is_empty() {
+        match license::activate_with(config, &st.text, public_key) {
+            Ok(_) => st = LicenseInput::default(),
+            Err(e) => st.error = Some(e.to_string()),
+        }
+    }
+    if let Some(err) = &st.error {
+        ui.add_space(8.0);
+        ui.label(RichText::new(err).font(FontId::proportional(13.0)).color(crate::design::RED));
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, st));
 }
 
 fn diagnostics(plan: &str, projects: usize) -> String {
@@ -692,6 +742,26 @@ mod tests {
 
     fn recording(ctx: &egui::Context) -> Option<keymap::Action> {
         ctx.data(|d| d.get_temp::<KeyState>(egui::Id::new("settings_keys"))).and_then(|k| k.capturing)
+    }
+
+    fn license_frame(ctx: &egui::Context, config: &mut AppConfig, public_key: &str) {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| license_section(ui, config, public_key));
+        });
+    }
+
+    const VECTOR_PUB: &str = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=";
+    const VECTOR_PRO: &str = "TRACE-AEAACAQD-AQCQMBYI-BEFAWDAN-BYHQCAAA-AAAGSQYF-QDH7W4IP-ZGIMEYDN-SRPE7B4I-MQQJNLHG-QSMM25UM-OCSOUZDO-ACDV23YP-F32CNOK5-5XNVGU36-G5UUFVPB-5WLIJU5S-SLVCNTWR-R7NZTGIE";
+
+    #[test]
+    fn license_row_draws_with_and_without_a_key() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default();
+        license_frame(&ctx, &mut cfg, VECTOR_PUB); // paste field
+        license_frame(&ctx, &mut cfg, "");         // build without a public key
+        crate::license::activate_with(&mut cfg, VECTOR_PRO, VECTOR_PUB).unwrap();
+        license_frame(&ctx, &mut cfg, VECTOR_PUB); // licensed row with the shortened key
+        assert_eq!(cfg.extra["plan"], "pro", "drawing must not change the plan");
     }
 
     #[test]

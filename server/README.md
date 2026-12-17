@@ -1,0 +1,99 @@
+# trace-server
+
+Accounts, billing and license keys for Trace. Go, PostgreSQL, Stripe, Resend.
+
+```sh
+make test-db      # throwaway Postgres 16 in Docker on 127.0.0.1:55432
+make test         # every test, against that database
+make keygen       # a new license signing key pair
+make build        # bin/trace-server
+make migrate      # apply migrations to $DATABASE_URL and exit
+make run          # build, load .env, serve
+```
+
+The server applies migrations itself at startup, so `make migrate` is only for running them
+ahead of a deploy.
+
+## Configuration
+
+All variables are required except those with a default. A missing or invalid value stops
+startup with one message listing every problem.
+
+| Variable | |
+|---|---|
+| `DATABASE_URL` | `postgres://…` |
+| `JWT_SECRET` | 32+ random bytes. Signs sessions and keys the sign-in code hashes. Rotating it signs everyone out |
+| `STRIPE_SECRET_KEY` | `sk_live_…` / `sk_test_…` |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_…` of the webhook endpoint below |
+| `STRIPE_PRICE_PRO` | Price ID of the $9/month Pro subscription |
+| `RESEND_API_KEY` | `re_…` |
+| `EMAIL_FROM` | default `Trace <hello@usetrace.dev>`; the domain must be verified in Resend |
+| `ADMIN_SECRET` | 24+ characters, sent as `X-Admin-Secret` |
+| `LICENSE_SIGNING_KEY` | from `make keygen`. Keep secret; changing it invalidates every key already sent |
+| `SITE_ORIGIN` | the website's exact origin, e.g. `https://usetrace.dev`. The only CORS origin; also the base of Stripe's return URLs |
+| `ADDR` | default `:8787` |
+| `TRUST_PROXY` | `true` behind a reverse proxy, to rate-limit by the `X-Forwarded-For` entry the proxy adds |
+
+`make keygen` also prints `LICENSE_PUBLIC_KEY`: the app embeds it to check keys offline.
+
+## Deploying
+
+- Serve the API on the same site as the pages (e.g. `api.usetrace.dev`). The session cookie is
+  `HttpOnly; SameSite=Lax`, and `Secure` unless `SITE_ORIGIN` is `http://localhost…`.
+- In Stripe, add a webhook endpoint `https://<api>/billing/webhook` with the events
+  `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
+  `customer.subscription.deleted` and `invoice.payment_failed`. Turn on the customer portal.
+- Rate limits are kept in memory, per process. With several instances, each has its own budget.
+- `GET /healthz` answers 200 while the database is reachable.
+
+## API
+
+Errors are always `{ "error": "message a person can read" }`. Bodies are JSON, at most 64 KB.
+Signed-in routes take the session cookie (website) or `Authorization: Bearer <token>` (app, CLI).
+
+| Route | Auth | Body → reply |
+|---|---|---|
+| `POST /auth/signup` | | `{ email, intent? }` → `{ ok }`; emails a 6-digit code. 3 per address per 10 min (429) |
+| `POST /auth/verify` | | `{ email, code, want_token? }` → `{ user, new_user, expires_at, token? }` and the cookie. Codes expire in 10 min; 5 wrong tries lock the code |
+| `GET /auth/me` | user | `{ user }` |
+| `POST /auth/logout` | | ends the session if any; always clears the cookie |
+| `POST /billing/checkout` | user | `{ plan: "free" \| "pro" }` → `{ url }` (Stripe Checkout) or `{}` for Free |
+| `POST /billing/portal` | user | → `{ url }` of Stripe's billing portal |
+| `POST /billing/webhook` | Stripe signature | Stripe events; each event id is applied once |
+| `POST /license/activate` | the key | `{ license_key }` → `{ plan, email, activated_at, renews_at }` |
+| `GET /license/validate` | the key | `X-License-Key` header → `{ valid: true, plan, renews_at }` or `{ valid: false, reason: "invalid" \| "revoked" \| "expired" }` |
+| `POST /license/revoke` | user | `{ license_key }` of your own key → `{ revoked, replacement_sent }`; a new key is emailed while you pay |
+| `GET /admin/users` | admin | `?q=&limit=&offset=` → `{ users, total }` |
+| `GET /admin/stats` | admin | user and license counts, `mrr_estimate_usd` |
+| `POST /admin/users/{id}/plan` | admin | `{ plan }`; a paid plan without a live key gets one by email |
+| `POST /admin/license/revoke` | admin | `{ license_key }`; no replacement |
+
+`/auth/*` allows 20 requests per IP per minute.
+
+## Known limits
+
+- Two Checkout pages opened before either is paid (Back from Stripe, or two tabs) can both be
+  paid. The second payment's subscription replaces the first in the database, and the first
+  keeps billing until it is cancelled in Stripe. Watch for customers with two active
+  subscriptions until checkout refuses a second open session.
+
+## License keys
+
+`TRACE-` followed by base32 in groups of 8: version, license id, plan, issue time and an
+Ed25519 signature over them. Pasted keys may differ in case, spaces and dashes. The app can
+check the signature offline with `LICENSE_PUBLIC_KEY`; `/license/validate` adds what only the
+server knows (revoked, subscription ended).
+
+## Layout
+
+```
+main.go            startup, migrations, graceful shutdown, hourly cleanup
+config/            environment
+db/                pool, embedded migrations, every query (store*.go), dbtest helper
+models/            users, plans, license key format
+middleware/        sessions (JWT + jti in `sessions`), admin secret, CORS, rate limit, logging
+handlers/          the routes above
+billing/           Stripe Checkout and portal
+mail/              Resend: sign-in code and license emails
+cmd/keygen/        `make keygen`
+```

@@ -3,6 +3,7 @@ mod design;
 mod graph;
 mod home;
 mod keymap;
+mod license;
 mod icons;
 mod panel;
 mod render;
