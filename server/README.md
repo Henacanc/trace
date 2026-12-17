@@ -30,20 +30,25 @@ startup with one message listing every problem.
 | `EMAIL_FROM` | default `Trace <hello@usetrace.dev>`; the domain must be verified in Resend |
 | `ADMIN_SECRET` | 24+ characters, sent as `X-Admin-Secret` |
 | `LICENSE_SIGNING_KEY` | from `make keygen`. Keep secret; changing it invalidates every key already sent |
-| `SITE_ORIGIN` | the website's exact origin, e.g. `https://usetrace.dev`. The only CORS origin; also the base of Stripe's return URLs |
-| `ADDR` | default `:8787` |
-| `TRUST_PROXY` | `true` behind a reverse proxy, to rate-limit by the `X-Forwarded-For` entry the proxy adds |
+| `SITE_ORIGIN` | the website's exact origin, e.g. `https://usetrace.dev`: https, no path. The only CORS origin; also the base of Stripe's return URLs. Plain `http://` is accepted only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`) |
+| `ADDR` | default `127.0.0.1:8787` (put a TLS proxy in front; set `0.0.0.0:8787` only if clients reach the server directly, and then leave `TRUST_PROXY` off) |
+| `TRUST_PROXY` | `true` (or `1`) behind a reverse proxy, to rate-limit by the last `X-Forwarded-For` value (the one the proxy adds). The header only counts on connections from loopback or a private network, where the proxy sits; anything other than `true`/`1`/`false`/`0` stops the server at startup |
 
 `make keygen` also prints `LICENSE_PUBLIC_KEY`: the app embeds it to check keys offline.
 
 ## Deploying
 
 - Serve the API on the same site as the pages (e.g. `api.usetrace.dev`). The session cookie is
-  `HttpOnly; SameSite=Lax`, and `Secure` unless `SITE_ORIGIN` is `http://localhost…`.
+  `HttpOnly; SameSite=Strict`, and `Secure` unless `SITE_ORIGIN` is plain-http loopback.
+  The site and API must share a registrable domain (`usetrace.dev` / `api.usetrace.dev`).
 - In Stripe, add a webhook endpoint `https://<api>/billing/webhook` with the events
   `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
   `customer.subscription.deleted` and `invoice.payment_failed`. Turn on the customer portal.
-- Rate limits are kept in memory, per process. With several instances, each has its own budget.
+  Each event only names the subscription: the server reads its current state from Stripe
+  (`STRIPE_SECRET_KEY` needs read access to subscriptions) and grants Pro only for an active,
+  trialing or past-due subscription to `STRIPE_PRICE_PRO`. Late or reordered events can't undo
+  a cancellation, and a Payment Link for another price on the same account never gives Pro.
+- Rate limits (per client address): `/auth/*` 20 a minute; `/billing` (not the webhook), `/license` and `/admin` 60 a minute. They are kept in memory, per process. With several instances, each has its own budget.
 - `GET /healthz` answers 200 while the database is reachable.
 
 ## API
@@ -52,7 +57,9 @@ Session tokens are HS256 JWTs. Besides `sub`, `jti`, `iat` and `exp` they carry 
 `plan` and `user_id` for the app to read; the server itself always takes the plan from the
 database.
 
-Errors are always `{ "error": "message a person can read" }`. Bodies are JSON, at most 64 KB.
+Errors are always `{ "error": "message a person can read" }`. Bodies are JSON, at most 64 KB;
+every POST must send `Content-Type: application/json` (anything else gets 415), so a form on
+another site can't drive the API.
 Signed-in routes take the session cookie (website) or `Authorization: Bearer <token>` (app, CLI).
 
 | Route | Auth | Body → reply |
@@ -60,7 +67,8 @@ Signed-in routes take the session cookie (website) or `Authorization: Bearer <to
 | `POST /auth/signup` | | `{ email, intent? }` → `{ ok }`; emails a 6-digit code. 3 per address per 10 min (429) |
 | `POST /auth/verify` | | `{ email, code, want_token? }` → `{ user, new_user, expires_at, token? }` and the cookie. Codes expire in 10 min; 5 wrong tries lock the code |
 | `GET /auth/me` | user | `{ user }` |
-| `POST /auth/refresh` | user | → `{ user, expires_at, token? }`: a new 30-day session whose token has the current plan; the old session ends. Bearer callers get `token`, cookie callers a new cookie |
+| `POST /auth/refresh` | user | → `{ user, expires_at, token? }`: a new 30-day session whose token has the current plan; the old session ends. Bearer callers get `token`, cookie callers a new cookie. Single-use (a second refresh of the same session gets 401), and refused 90 days after the original sign-in |
+| `POST /auth/logout-all` | user | ends every session of this user (all devices); clears the cookie |
 | `POST /auth/logout` | | ends the session if any; always clears the cookie |
 | `POST /billing/checkout` | user | `{ plan: "free" \| "pro" }` → `{ url }` (Stripe Checkout) or `{}` for Free |
 | `POST /billing/portal` | user | → `{ url }` of Stripe's billing portal |
@@ -73,7 +81,9 @@ Signed-in routes take the session cookie (website) or `Authorization: Bearer <to
 | `POST /admin/users/{id}/plan` | admin | `{ plan }`; a paid plan without a live key gets one by email |
 | `POST /admin/license/revoke` | admin | `{ license_key }`; no replacement |
 
-`/auth/*` allows 20 requests per IP per minute.
+`/auth/*` allows 20 requests per client per minute. A client is an IPv4 address or an
+IPv6 /64. Wrong sign-in codes: 5 per code, 10 a day per email from one client, 50 a day
+per email in total.
 
 ## Known limits
 

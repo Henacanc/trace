@@ -1,6 +1,11 @@
 package handlers
 
 import (
+	"fmt"
+	"net/http/httptest"
+	"sync"
+	"trace-server/middleware"
+
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -196,5 +201,120 @@ func TestRefreshWithCookieNeverPutsTheTokenInTheBody(t *testing.T) {
 	}
 	if nc := r.cookie(); nc == nil || nc.Value == c.Value || !nc.HttpOnly {
 		t.Fatalf("want a new HttpOnly cookie, got %+v", nc)
+	}
+}
+
+// Session fixation: a session id the client brings (planted cookie, or the attacker's own
+// valid session) never becomes the victim's session. Verify always mints a new one.
+func TestVerifyNeverAdoptsTheSessionTheClientBrings(t *testing.T) {
+	e := newEnv(t)
+	attacker := e.signIn("mallory@example.com")
+	for _, planted := range []string{"chosen-by-attacker", attacker} {
+		e.do("POST", "/auth/signup", map[string]any{"email": "victim@example.com"})
+		code := e.mail.codes["victim@example.com"]
+		r := e.do("POST", "/auth/verify", map[string]any{"email": "victim@example.com", "code": code},
+			"Cookie", "trace_session="+planted).want(t, 200)
+		c := r.cookie()
+		if c == nil || c.Value == planted || c.Value == "" {
+			t.Fatalf("verify kept the client's session %q", planted)
+		}
+		if me := e.do("GET", "/auth/me", nil, "Cookie", "trace_session="+c.Value).want(t, 200); me.body["user"].(map[string]any)["email"] != "victim@example.com" {
+			t.Fatalf("new cookie is not the victim's: %s", me.Body)
+		}
+	}
+	// The attacker's own session still belongs to the attacker.
+	me := e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+attacker).want(t, 200)
+	if me.body["user"].(map[string]any)["email"] != "mallory@example.com" {
+		t.Fatalf("attacker session now resolves to %s", me.Body)
+	}
+}
+
+// Two refreshes racing with the same token: only one may mint a new session.
+func TestRefreshIsSingleUse(t *testing.T) {
+	e := newEnv(t)
+	old := e.signIn("a@example.com")
+	var wg sync.WaitGroup
+	codes := make([]int, 8)
+	for i := range codes {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			req := httptest.NewRequest("POST", "/auth/refresh", nil)
+			req.Header.Set("Authorization", "Bearer "+old)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			e.h.ServeHTTP(rec, req)
+			codes[i] = rec.Code
+		}(i)
+	}
+	wg.Wait()
+	ok := 0
+	for _, c := range codes {
+		if c == 200 {
+			ok++
+		}
+	}
+	var live int
+	e.store.Pool().QueryRow(context.Background(), `SELECT count(*) FROM sessions`).Scan(&live) //nolint:errcheck
+	if ok != 1 || live != 1 {
+		t.Fatalf("%d refreshes succeeded (%v), %d sessions live; want 1 and 1", ok, codes, live)
+	}
+}
+
+// Refreshing slides the 30-day expiry, but never past 90 days from the real sign-in.
+func TestRefreshEndsNinetyDaysAfterSignIn(t *testing.T) {
+	e := newEnv(t)
+	tok := e.signIn("a@example.com")
+	tok = e.do("POST", "/auth/refresh", nil, "Authorization", "Bearer "+tok).want(t, 200).body["token"].(string)
+	e.store.Pool().Exec(context.Background(), `UPDATE sessions SET signed_in_at = signed_in_at - interval '91 days'`) //nolint:errcheck
+	e.do("POST", "/auth/refresh", nil, "Authorization", "Bearer "+tok).want(t, 401)
+}
+
+func TestLogoutEverywhere(t *testing.T) {
+	e := newEnv(t)
+	a := e.signIn("a@example.com")
+	b := e.signIn("a@example.com")
+	other := e.signIn("z@example.com")
+	e.do("POST", "/auth/logout-all", nil, "Authorization", "Bearer "+a).want(t, 200)
+	e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+a).want(t, 401)
+	e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+b).want(t, 401)
+	e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+other).want(t, 200)
+	e.do("POST", "/auth/logout-all", nil).want(t, 401)
+}
+
+// The 90-day limit holds for every request, not only refresh: a session refreshed on
+// day 89 doesn't live to day 119.
+func TestSessionsEndNinetyDaysAfterSignIn(t *testing.T) {
+	e := newEnv(t)
+	tok := e.signIn("a@example.com")
+	e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+tok).want(t, 200)
+	e.store.Pool().Exec(context.Background(), `UPDATE sessions SET signed_in_at = now() - interval '91 days'`) //nolint:errcheck
+	e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+tok).want(t, 401)
+}
+
+// "Sign out everywhere" racing a refresh must leave no live session either way round.
+func TestLogoutAllWinsOverAConcurrentRefresh(t *testing.T) {
+	e := newEnv(t)
+	e.srv.AuthLimit = middleware.NewRateLimit(100000, time.Minute, false)
+	e.h = e.srv.Routes()
+	post := func(path, tok string) {
+		req := httptest.NewRequest("POST", path, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		e.h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	for i := 0; i < 30; i++ {
+		mail := fmt.Sprintf("r%d@example.com", i)
+		a, b := e.signIn(mail), e.signIn(mail)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); post("/auth/refresh", a) }()
+		go func() { defer wg.Done(); post("/auth/logout-all", b) }()
+		wg.Wait()
+		var live int
+		e.store.Pool().QueryRow(context.Background(), `SELECT count(*) FROM sessions`).Scan(&live) //nolint:errcheck
+		if live != 0 {
+			t.Fatalf("round %d: %d sessions survived sign-out everywhere", i, live)
+		}
 	}
 }

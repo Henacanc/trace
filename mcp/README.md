@@ -26,7 +26,7 @@ make build        # produces ./trace-mcp
 make install      # copies to /usr/local/bin/trace-mcp
 ```
 
-Requires Go 1.21+. No external dependencies.
+Builds with Go 1.21+; use Go 1.26.12 or newer (go.mod pins that toolchain) so known standard-library vulnerabilities are fixed. No external dependencies.
 
 ## Configuration
 

@@ -3,12 +3,14 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 )
 
 // Config holds every setting the server needs. Secrets are never logged.
 type Config struct {
-	Addr                string // ADDR, default ":8787"
+	Addr                string // ADDR, default "127.0.0.1:8787" (behind a proxy on the same host)
 	DatabaseURL         string // DATABASE_URL
 	JWTSecret           []byte // JWT_SECRET, at least 32 bytes
 	StripeSecretKey     string // STRIPE_SECRET_KEY
@@ -20,7 +22,7 @@ type Config struct {
 	LicenseSigningKey   string // LICENSE_SIGNING_KEY: base64 Ed25519 seed from `make keygen`
 	SiteOrigin          string // SITE_ORIGIN: the only origin allowed by CORS, e.g. https://usetrace.dev
 	SecureCookies       bool   // false only when SITE_ORIGIN is http://localhost…
-	TrustProxy          bool   // TRUST_PROXY=true: take the client IP from X-Forwarded-For
+	TrustProxy          bool   // TRUST_PROXY=true|1: take the client IP from X-Forwarded-For set by a proxy on loopback or a private network
 }
 
 // Load reads the configuration with getenv (os.Getenv in production).
@@ -39,16 +41,17 @@ func Load(getenv func(string) string) (Config, error) {
 		AdminSecret:         get("ADMIN_SECRET"),
 		LicenseSigningKey:   get("LICENSE_SIGNING_KEY"),
 		SiteOrigin:          strings.TrimRight(get("SITE_ORIGIN"), "/"),
-		TrustProxy:          get("TRUST_PROXY") == "true",
 	}
+	trustProxy, trustErr := parseBool(get("TRUST_PROXY"))
+	c.TrustProxy = trustProxy
 	if c.Addr == "" {
-		c.Addr = ":8787"
+		c.Addr = "127.0.0.1:8787"
 	}
 	if c.EmailFrom == "" {
 		c.EmailFrom = "Trace <hello@usetrace.dev>"
 	}
-	c.SecureCookies = !strings.HasPrefix(c.SiteOrigin, "http://localhost") &&
-		!strings.HasPrefix(c.SiteOrigin, "http://127.0.0.1")
+	secure, originErr := checkOrigin(c.SiteOrigin)
+	c.SecureCookies = secure
 
 	var problems []string
 	required := []struct {
@@ -66,6 +69,12 @@ func Load(getenv func(string) string) (Config, error) {
 			problems = append(problems, r.name+" is not set")
 		}
 	}
+	if c.SiteOrigin != "" && originErr != nil {
+		problems = append(problems, originErr.Error())
+	}
+	if trustErr != nil {
+		problems = append(problems, "TRUST_PROXY must be true or false")
+	}
 	if n := len(c.JWTSecret); n > 0 && n < 32 {
 		problems = append(problems, "JWT_SECRET must be at least 32 characters")
 	}
@@ -76,4 +85,37 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("config: %s", strings.Join(problems, "; "))
 	}
 	return c, nil
+}
+
+// checkOrigin accepts SITE_ORIGIN as a bare origin (scheme://host[:port]): https, or plain
+// http only for a loopback host (local development). It reports whether cookies must be
+// Secure, which is everywhere but plain-http loopback.
+func checkOrigin(origin string) (secure bool, err error) {
+	bad := fmt.Errorf("SITE_ORIGIN must be an origin like https://usetrace.dev (http only for localhost)")
+	u, perr := url.Parse(origin)
+	if perr != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return true, bad
+	}
+	switch u.Scheme {
+	case "https":
+		return true, nil
+	case "http":
+		host := u.Hostname()
+		if host == "localhost" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback() {
+			return false, nil
+		}
+	}
+	return true, bad
+}
+
+// parseBool accepts true/1 and false/0 (any case), and empty as false. Anything else is an
+// error: "yes" silently meaning false is how a proxy setting ends up off in production.
+func parseBool(v string) (bool, error) {
+	switch strings.ToLower(v) {
+	case "", "false", "0":
+		return false, nil
+	case "true", "1":
+		return true, nil
+	}
+	return false, fmt.Errorf("not a boolean: %q", v)
 }

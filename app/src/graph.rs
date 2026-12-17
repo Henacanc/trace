@@ -174,7 +174,7 @@ pub struct GraphMeta {
     pub schema_version: String,
     // v2 additions
     #[serde(default)]
-    pub agents: HashMap<String, AgentMeta>,
+    pub agents: std::collections::BTreeMap<String, AgentMeta>,
     #[serde(default)]
     pub total_safeguards: u32,
     #[serde(default)]
@@ -186,7 +186,7 @@ fn default_schema_version() -> String { "1".to_string() }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Graph {
     pub meta: GraphMeta,
-    pub nodes: HashMap<String, Node>,
+    pub nodes: std::collections::BTreeMap<String, Node>,
 }
 
 // ── Who wrote a node ───────────────────────────────────────────────────────
@@ -225,9 +225,22 @@ pub fn agent_model(node: &Node) -> Option<String> {
 
 // ── File I/O ───────────────────────────────────────────────────────────────
 
+/// Largest graph.json read (the CLI uses the same limit). A graph can come from a cloned
+/// repository; a huge one must not exhaust memory on every reload.
+pub const MAX_GRAPH_BYTES: u64 = 256 << 20;
+
 pub fn load(path: &Path) -> Result<Graph, String> {
-    let text = fs::read_to_string(path)
+    use std::io::Read;
+    let file = fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if file.metadata().map(|m| m.len()).unwrap_or(0) > MAX_GRAPH_BYTES {
+        return Err(format!("{} is too large (over {} MiB)", path.display(), MAX_GRAPH_BYTES >> 20));
+    }
+    let mut text = String::new();
+    file.take(MAX_GRAPH_BYTES + 1).read_to_string(&mut text)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if text.len() as u64 > MAX_GRAPH_BYTES {
+        return Err(format!("{} is too large (over {} MiB)", path.display(), MAX_GRAPH_BYTES >> 20));
+    }
     serde_json::from_str(&text).map_err(|e| format!("cannot parse graph: {e}"))
 }
 
@@ -236,12 +249,7 @@ pub fn load(path: &Path) -> Result<Graph, String> {
 pub fn save(path: &Path, graph: &Graph) -> Result<(), String> {
     let json = serde_json::to_string_pretty(graph)
         .map_err(|e| format!("cannot serialize graph: {e}"))?;
-    let tmp = path.with_file_name(format!(".graph.app.{}.tmp", std::process::id()));
-    fs::write(&tmp, json).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("cannot save {}: {e}", path.display())
-    })
+    crate::files::write_atomic(path, json.as_bytes(), None)
 }
 
 /// Change the graph on disk: lock, re-read, apply `change`, save. Working on a fresh read
@@ -254,40 +262,48 @@ pub fn update(path: &Path, change: impl FnOnce(&mut Graph)) -> Result<Graph, Str
     Ok(graph)
 }
 
-/// Same lock file as the `trace` CLI uses (`.graph.lock` next to the graph), with the same
-/// rules: wait up to 10 s, and take over a lock older than 30 s (a crashed process).
-struct GraphLock { path: std::path::PathBuf }
+/// Same lock as the `trace` CLI: an OS file lock (flock/LockFileEx) on `.graph.lock` next
+/// to the graph, waited for up to 10 s. The kernel drops it when its holder exits, so a
+/// crashed process never leaves it stuck, and the file itself is never deleted (deleting
+/// it could pull it out from under the next holder).
+struct GraphLock;
 
 impl GraphLock {
-    fn acquire(graph: &Path) -> Result<Self, String> {
-        use std::io::Write;
+    fn acquire(graph: &Path) -> Result<FileLock, String> { FileLock::acquire(&graph.with_file_name(".graph.lock")) }
+}
+
+/// An OS lock on `path` (created if missing, never deleted), held until dropped.
+pub(crate) struct FileLock { _file: fs::File }
+
+impl FileLock {
+    pub(crate) fn acquire(path: &Path) -> Result<Self, String> {
         use std::time::{Duration, Instant};
-        let path = graph.with_file_name(".graph.lock");
+        let path = path.to_path_buf();
+        let mut opts = fs::OpenOptions::new();
+        opts.read(true).write(true).create(true).truncate(false);
+        // Never follow a link a cloned repo planted at .trace/.graph.lock (it would create
+        // a file wherever it points), and never block opening a FIFO.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        let file = opts.open(&path)
+            .and_then(|f| if f.metadata()?.is_file() { Ok(f) } else {
+                Err(std::io::Error::other("not a regular file"))
+            })
+            .map_err(|e| format!("cannot open lock {}: {e}", path.display()))?;
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut f) => {
-                    let _ = write!(f, "{}", std::process::id());
-                    return Ok(Self { path });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = fs::metadata(&path).and_then(|m| m.modified()).ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age > Duration::from_secs(30));
-                    if stale { let _ = fs::remove_file(&path); continue; }
-                    if Instant::now() > deadline {
-                        return Err(format!("{} is held by another trace command", path.display()));
-                    }
+            match file.try_lock() {
+                Ok(()) => return Ok(FileLock { _file: file }),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(e) => return Err(format!("cannot create {}: {e}", path.display())),
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(format!("{} is held by another trace command", path.display()));
+                }
+                Err(fs::TryLockError::Error(e)) => return Err(format!("cannot lock {}: {e}", path.display())),
             }
         }
     }
-}
-
-impl Drop for GraphLock {
-    fn drop(&mut self) { let _ = fs::remove_file(&self.path); }
 }
 
 /// Ensure each agent in meta.claudes has a root node wired to their nodes.
@@ -327,10 +343,12 @@ pub fn ensure_root_nodes(graph: &mut Graph) -> bool {
             });
             changed = true;
         }
-        let children = nodes_by_claude.get(name).cloned().unwrap_or_default();
-        let root = graph.nodes.get_mut(&root_id).unwrap();
+        let mut children = nodes_by_claude.get(name).cloned().unwrap_or_default();
+        children.sort(); // not HashMap order: the same graph always saves the same way
+        let Some(root) = graph.nodes.get_mut(&root_id) else { continue };
+        let mut have: std::collections::HashSet<String> = root.connects.iter().cloned().collect();
         for child_id in children {
-            if !root.connects.contains(&child_id) {
+            if have.insert(child_id.clone()) {
                 root.connects.push(child_id);
                 changed = true;
             }
@@ -526,21 +544,126 @@ mod tests {
         assert!(reread.nodes.contains_key("node_002"), "the agent's push was lost");
         assert_eq!(reread.nodes["node_001"].summary, "edited");
         assert_eq!(after.nodes.len(), 2);
-        assert!(!path.with_file_name(".graph.lock").exists());
+    }
+
+    /// Runs `f` on a thread and fails if it hasn't finished within `secs` (a spin or hang).
+    fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let _ = tx.send(f()); });
+        rx.recv_timeout(std::time::Duration::from_secs(secs)).expect("did not finish: spinning or hung")
     }
 
     #[test]
     fn update_waits_for_a_cli_holding_the_lock() {
         let path = temp_graph("wait", vec![make_node("node_001", vec![])]);
-        let lock = path.with_file_name(".graph.lock");
-        fs::write(&lock, "12345").unwrap();
-        let l2 = lock.clone();
-        let t = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(120)); fs::remove_file(l2).unwrap(); });
+        let lock = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .open(path.with_file_name(".graph.lock")).unwrap();
+        lock.lock().unwrap(); // another process (the CLI) holds it
+        let t = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(120)); drop(lock); });
         let start = std::time::Instant::now();
         update(&path, |g| { g.nodes.remove("node_001"); }).unwrap();
         assert!(start.elapsed() >= std::time::Duration::from_millis(100), "did not wait for the lock");
         t.join().unwrap();
         assert!(load(&path).unwrap().nodes.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_never_writes_through_a_planted_temp_symlink() {
+        let path = temp_graph("symlink", vec![make_node("node_001", vec![])]);
+        let victim = path.with_file_name("victim.txt");
+        fs::write(&victim, "precious").unwrap();
+        // A cloned repo controls .trace/; it can plant links at the app's temp names.
+        let pid = std::process::id();
+        for name in [format!(".graph.app.{pid}.tmp"), format!(".graph.{pid}.tmp")] {
+            std::os::unix::fs::symlink(&victim, path.with_file_name(name)).unwrap();
+        }
+        let g = load(&path).unwrap();
+        save(&path, &g).unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "precious");
+        assert!(load(&path).is_ok());
+    }
+
+    #[test]
+    fn a_lock_left_by_a_dead_process_is_free_at_once() {
+        // An old lock file (any age, any content) is just a file: no one holds it.
+        let path = temp_graph("dead", vec![make_node("node_001", vec![])]);
+        fs::write(path.with_file_name(".graph.lock"), "99999").unwrap();
+        within(2, move || update(&path, |g| { g.nodes.clear(); }).unwrap());
+    }
+
+    #[test]
+    fn a_lock_path_that_is_a_directory_fails_instead_of_spinning() {
+        // A cloned repo can ship .trace/.graph.lock as a directory; it must not freeze the app.
+        let path = temp_graph("dir", vec![make_node("node_001", vec![])]);
+        let lock = path.with_file_name(".graph.lock");
+        fs::create_dir_all(lock.join("x")).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::open(&lock).unwrap().set_modified(old).unwrap();
+        let res = within(5, move || update(&path, |_| {}));
+        assert!(res.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_path_that_is_a_symlink_is_refused() {
+        let path = temp_graph("locklink", vec![make_node("node_001", vec![])]);
+        let target = path.with_file_name("created-elsewhere");
+        std::os::unix::fs::symlink(&target, path.with_file_name(".graph.lock")).unwrap();
+        assert!(update(&path, |_| {}).is_err());
+        assert!(!target.exists(), "the lock followed a planted symlink");
+    }
+
+    #[test]
+    fn root_nodes_for_a_huge_graph_are_quick_and_in_order() {
+        let mut g = load(&temp_graph("roots", vec![])).unwrap();
+        g.meta.claudes = vec!["claude-A".into()];
+        for i in (0..20_000).rev() {
+            let n = make_node(&format!("node_{i:05}"), vec![]);
+            g.nodes.insert(n.id.clone(), n);
+        }
+        let start = std::time::Instant::now();
+        assert!(ensure_root_nodes(&mut g));
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "took {:?}", start.elapsed());
+        let connects = &g.nodes["root_claude-A"].connects;
+        assert_eq!(connects.len(), 20_000);
+        assert!(connects.windows(2).all(|w| w[0] < w[1]), "root connects must not follow HashMap order");
+        assert!(!ensure_root_nodes(&mut g), "a second pass changes nothing");
+    }
+
+    #[test]
+    fn save_writes_nodes_in_id_order() {
+        let nodes: Vec<Node> = (1..=12).rev().map(|i| make_node(&format!("node_{i:03}"), vec![])).collect();
+        let path = temp_graph("order", nodes);
+        let g = load(&path).unwrap();
+        save(&path, &g).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let at: Vec<usize> = (1..=12).map(|i| text.find(&format!("\"node_{i:03}\": {{")).unwrap()).collect();
+        assert!(at.windows(2).all(|w| w[0] < w[1]), "nodes saved in HashMap order");
+    }
+
+    #[test]
+    fn an_oversized_graph_is_refused_before_reading_it() {
+        let path = temp_graph("huge", vec![]);
+        fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(MAX_GRAPH_BYTES + 1).unwrap(); // sparse
+        let start = std::time::Instant::now();
+        let err = load(&path).unwrap_err();
+        assert!(err.contains("too large"), "{err}");
+        assert!(start.elapsed() < std::time::Duration::from_millis(200), "read it anyway: {:?}", start.elapsed());
+    }
+
+    #[test]
+    fn unlocking_never_deletes_a_lock_someone_else_holds() {
+        let path = temp_graph("keep-lock", vec![make_node("node_001", vec![])]);
+        update(&path, |_| {}).unwrap();
+        // After we are done, another process can lock the same file (we left it in place).
+        let other = fs::OpenOptions::new().read(true).write(true).open(path.with_file_name(".graph.lock")).unwrap();
+        // Briefly busy is fine: a child another test forks shares our descriptor until its exec.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while other.try_lock().is_err() {
+            assert!(std::time::Instant::now() < deadline, "the lock stayed held after update returned");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     fn make_node(id: &str, connects: Vec<String>) -> Node {
@@ -572,11 +695,11 @@ mod tests {
                 claudes: vec!["claude-A".to_string()],
                 node_counter: nodes.len() as u64,
                 schema_version: "2".to_string(),
-                agents: HashMap::new(),
+                agents: Default::default(),
                 total_safeguards: 0,
                 plan_count: 0,
             },
-            nodes: map,
+            nodes: map.into_iter().collect(),
         }
     }
 

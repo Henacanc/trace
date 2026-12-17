@@ -138,10 +138,10 @@ func TestAdminSecret(t *testing.T) {
 
 func TestSessionCookieIsHttpOnly(t *testing.T) {
 	c := SessionCookie("tok", time.Now().Add(time.Hour), true)
-	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Name != CookieName {
+	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Name != CookieName {
 		t.Fatalf("cookie attributes wrong: %+v", c)
 	}
-	if cl := ClearCookie(true); cl.MaxAge >= 0 || cl.Name != CookieName {
+	if cl := ClearCookie(true); cl.MaxAge >= 0 || cl.Name != CookieName || cl.SameSite != http.SameSiteStrictMode || !cl.HttpOnly {
 		t.Fatalf("clear cookie should expire it: %+v", cl)
 	}
 }
@@ -182,5 +182,60 @@ func TestTokenVector(t *testing.T) {
 	}
 	if tok != tokenVector {
 		t.Fatalf("token format changed; update app/src/account.rs too:\n%s", tok)
+	}
+}
+
+// Tokens that are well-formed but must never be accepted: algorithm confusion, missing
+// or wrong registered claims. Each is signed with the real secret where a key applies.
+func TestParseRejectsAlgorithmConfusionAndMissingClaims(t *testing.T) {
+	now := time.Now()
+	good := jwt.RegisteredClaims{Issuer: "trace", Subject: "u1", ID: "j1",
+		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour))}
+	sign := func(m jwt.SigningMethod, c jwt.Claims, key any) string {
+		s, err := jwt.NewWithClaims(m, c).SignedString(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	noExp, wrongIss, noJTI, noSub := good, good, good, good
+	noExp.ExpiresAt = nil
+	wrongIss.Issuer = "someone-else"
+	noJTI.ID = ""
+	noSub.Subject = ""
+	cases := map[string]string{
+		"alg none":           sign(jwt.SigningMethodNone, good, jwt.UnsafeAllowNoneSignatureType),
+		"HS384, same secret": sign(jwt.SigningMethodHS384, good, secret),
+		"HS512, same secret": sign(jwt.SigningMethodHS512, good, secret),
+		"no exp":             sign(jwt.SigningMethodHS256, noExp, secret),
+		"wrong issuer":       sign(jwt.SigningMethodHS256, wrongIss, secret),
+		"no jti":             sign(jwt.SigningMethodHS256, noJTI, secret),
+		"no sub":             sign(jwt.SigningMethodHS256, noSub, secret),
+		"garbage":            "a.b.c",
+	}
+	tokens := Tokens{Secret: secret}
+	if _, _, err := tokens.Parse(sign(jwt.SigningMethodHS256, good, secret)); err != nil {
+		t.Fatalf("control token rejected: %v", err)
+	}
+	for name, tok := range cases {
+		if uid, _, err := tokens.Parse(tok); err == nil {
+			t.Errorf("%s: accepted as %q", name, uid)
+		}
+	}
+}
+
+// A Tokens built without a usable secret (zero value, short key) must refuse to sign and
+// to accept anything, instead of using an empty or guessable HMAC key.
+func TestTokensRefuseAWeakSecret(t *testing.T) {
+	for _, s := range [][]byte{nil, []byte(""), []byte("short")} {
+		weak := Tokens{Secret: s}
+		if tok, _, err := weak.Issue(models.User{ID: "u1"}, "j1"); err == nil {
+			t.Errorf("secret %q: issued %q", s, tok)
+		}
+		forged, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Issuer: "trace", Subject: "u1", ID: "j1",
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}).SignedString(s)
+		if _, _, err := weak.Parse(forged); err == nil {
+			t.Errorf("secret %q: accepted a token signed with it", s)
+		}
 	}
 }

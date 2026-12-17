@@ -134,7 +134,14 @@ impl Default for AddForm {
 
 impl AddForm {
     fn set_folder(&mut self, folder: &Path) {
-        self.folder = folder.to_string_lossy().into_owned();
+        // The path goes into projects.json and a `trace init` run; a lossy copy (with U+FFFD
+        // in place of bytes) would name a different folder (LOSSYSTR-002).
+        let Some(folder) = folder.to_str() else {
+            self.folder.clear();
+            self.error = Some("That folder's name isn't valid text. Rename it, or choose another folder.".into());
+            return;
+        };
+        self.folder = folder.to_string();
         self.folder_changed();
     }
     fn folder_changed(&mut self) {
@@ -796,7 +803,8 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
             parent: f.parent.clone(), claude_rules: f.claude_rules,
         };
         let bin = ap::find_trace_bin(env.trace_bin);
-        match ap::create_project(&req, projects, env.plan, &bin, &crate::registry_path()) {
+        match crate::registry_path().ok_or_else(|| "HOME isn't set, so the project can't be listed".to_string())
+            .and_then(|reg| ap::create_project(&req, projects, env.plan, &bin, &reg)) {
             Ok(graph) => {
                 *action = HomeAction::Created(graph);
                 state.form = AddForm::default();
@@ -1144,3 +1152,18 @@ fn spaced_text(p: &Painter, pos: Pos2, text: &str, font: FontId, color: Color32,
 
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_name_that_is_not_utf8_is_refused_not_mangled() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut form = AddForm::default();
+        form.set_folder(Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9")));
+        assert!(form.folder.is_empty(), "stored a lossy path: {}", form.folder);
+        assert!(form.error.is_some());
+    }
+}

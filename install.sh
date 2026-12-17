@@ -5,10 +5,9 @@ REPO="henacanc/trace"
 VERSION="${TRACE_VERSION:-latest}"
 INSTALL_DIR="${TRACE_INSTALL_DIR:-$HOME/.local/bin}"
 
-# Local build paths (used as fallback when no GitHub releases are available)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LOCAL_TRACE_APP="${SCRIPT_DIR}/target/release/trace-app"
-LOCAL_TRACE_MCP="${SCRIPT_DIR}/mcp/trace-mcp"
+# Where releases are downloaded from. Only for testing a mirror; leave unset.
+RELEASE_BASE="${TRACE_RELEASE_BASE:-https://github.com/${REPO}/releases}"
+API_LATEST="${TRACE_API_LATEST:-https://api.github.com/repos/${REPO}/releases/latest}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; RESET='\033[0m'
 info()    { echo -e "${CYAN}[trace]${RESET} $*"; }
@@ -16,7 +15,7 @@ success() { echo -e "${GREEN}[trace] ✓${RESET} $*"; }
 warn()    { echo -e "${YELLOW}[trace]${RESET} $*"; }
 die()     { echo -e "${RED}[trace] ✗${RESET} $*" >&2; exit 1; }
 
-# ── Detect OS + arch ──────────────────────────────────────────────────────
+# ── Detect OS + arch (names match the release assets) ─────────────────────
 
 detect_platform() {
     local os arch
@@ -27,7 +26,7 @@ detect_platform() {
     esac
     case "$(uname -m)" in
         x86_64|amd64)  arch="amd64" ;;
-        aarch64|arm64) arch="arm64" ;;
+        aarch64|arm64) arch="aarch64" ;;
         *)             die "Unsupported arch: $(uname -m)" ;;
     esac
     echo "${os}-${arch}"
@@ -38,7 +37,7 @@ detect_platform() {
 download() {
     local url="$1" dest="$2"
     if command -v curl &>/dev/null; then
-        curl -fsSL "$url" -o "$dest"
+        curl -fsSL --proto '=https,http' "$url" -o "$dest"
     elif command -v wget &>/dev/null; then
         wget -qO "$dest" "$url"
     else
@@ -46,107 +45,64 @@ download() {
     fi
 }
 
-# ── Resolve latest version tag ────────────────────────────────────────────
-# Sets USE_LOCAL=true if no GitHub release exists yet.
+sha256_of() {
+    if command -v sha256sum &>/dev/null; then
+        sha256sum "$1" | cut -d' ' -f1
+    elif command -v shasum &>/dev/null; then
+        shasum -a 256 "$1" | cut -d' ' -f1
+    else
+        die "sha256sum or shasum is required to verify the download"
+    fi
+}
 
-USE_LOCAL=false
+# ── Resolve the release tag ───────────────────────────────────────────────
 
 resolve_version() {
     if [[ "$VERSION" != "latest" ]]; then
         info "Installing Trace ${VERSION}"
         return
     fi
-
-    local url="https://api.github.com/repos/${REPO}/releases/latest"
     local tag
-    # Suppress errors; grep/sed failure (no match) is expected when no releases exist
-    tag=$(download "$url" - 2>/dev/null \
+    tag=$(download "$API_LATEST" - 2>/dev/null \
         | grep '"tag_name"' \
         | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/' || true)
-
-    if [[ -n "$tag" ]]; then
-        VERSION="$tag"
-        info "Installing Trace ${VERSION} from GitHub releases"
-    else
-        warn "No GitHub releases found for ${REPO}."
-        warn "Falling back to local build in: ${SCRIPT_DIR}"
-        USE_LOCAL=true
-        VERSION="local"
-    fi
+    [[ "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]] || die "Could not find a Trace release. To build from source, see https://github.com/${REPO}#readme"
+    VERSION="$tag"
+    info "Installing Trace ${VERSION} from GitHub releases"
 }
 
-# ── Install binaries ──────────────────────────────────────────────────────
+# ── Install binaries: download, verify against SHA256SUMS, then move ─────
+# Never installs anything that was not downloaded and checked here (no local fallbacks:
+# under `curl | bash` "local" would mean whatever is in the current directory).
 
 install_binaries() {
     local platform="$1"
-
+    local base="${RELEASE_BASE}/download/${VERSION}"
     mkdir -p "$INSTALL_DIR" || die "Cannot create install dir: ${INSTALL_DIR}"
 
-    if [[ "$USE_LOCAL" == "true" ]]; then
-        _install_from_local
-    else
-        _install_from_github "$platform"
-    fi
-}
+    TMP_DIR=$(mktemp -d)
+    trap 'rm -rf "${TMP_DIR:-}"' EXIT
 
-_install_from_local() {
-    # Map: installed-name → local-source-path
-    declare -A LOCAL_SRCS=(
-        ["trace-app"]="$LOCAL_TRACE_APP"
-        ["trace-mcp"]="$LOCAL_TRACE_MCP"
-    )
-    local all_ok=true
+    info "Downloading SHA256SUMS…"
+    download "${base}/SHA256SUMS" "${TMP_DIR}/SHA256SUMS" || die "Could not download SHA256SUMS for ${VERSION}"
 
-    for bin in trace-app trace-mcp; do
-        local src="${LOCAL_SRCS[$bin]}"
-        if [[ -f "$src" && -x "$src" ]]; then
-            cp "$src" "${INSTALL_DIR}/${bin}"
-            chmod +x "${INSTALL_DIR}/${bin}"
-            success "Installed ${INSTALL_DIR}/${bin} (from local build)"
-        else
-            echo -e "${RED}[trace] ✗${RESET} Local binary not found or not executable: ${src}" >&2
-            if [[ "$bin" == "trace-app" ]]; then
-                echo "  Build it with:  cd ${SCRIPT_DIR} && cargo build --release" >&2
-            else
-                echo "  Build it with:  cd ${SCRIPT_DIR}/mcp && go build -o trace-mcp ." >&2
-            fi
-            all_ok=false
-        fi
-    done
-
-    [[ "$all_ok" == "true" ]] || die "One or more local binaries are missing. Build them first."
-}
-
-_install_from_github() {
-    local platform="$1"
-    local base_url="https://github.com/${REPO}/releases/download/${VERSION}"
-
-    for bin in trace-app trace-mcp; do
-        local asset="${bin}-${platform}"
-        local tmp
-        tmp=$(mktemp)
+    # Download and verify everything first, so a failure installs nothing.
+    local pair asset want got
+    local pairs=("trace:trace-${platform}" "trace-mcp:trace-mcp-${platform}")
+    for pair in "${pairs[@]}"; do
+        asset="${pair#*:}"
         info "Downloading ${asset}…"
-        if download "${base_url}/${asset}" "$tmp" 2>/dev/null; then
-            chmod +x "$tmp"
-            mv "$tmp" "${INSTALL_DIR}/${bin}"
-            success "Installed ${INSTALL_DIR}/${bin}"
-        else
-            rm -f "$tmp"
-            warn "Download failed for ${asset} — trying local build fallback"
-            local local_src
-            if [[ "$bin" == "trace-app" ]]; then
-                local_src="$LOCAL_TRACE_APP"
-            else
-                local_src="$LOCAL_TRACE_MCP"
-            fi
-            if [[ -f "$local_src" && -x "$local_src" ]]; then
-                cp "$local_src" "${INSTALL_DIR}/${bin}"
-                chmod +x "${INSTALL_DIR}/${bin}"
-                success "Installed ${INSTALL_DIR}/${bin} (from local build)"
-            else
-                die "Cannot install ${bin}: download failed and no local build at ${local_src}"
-            fi
-        fi
+        download "${base}/${asset}" "${TMP_DIR}/${asset}" || die "Download failed for ${asset}"
+        want=$(awk -v a="$asset" '$2 == a || $2 == "*"a {print $1}' "${TMP_DIR}/SHA256SUMS")
+        got=$(sha256_of "${TMP_DIR}/${asset}")
+        [[ -n "$want" ]] || die "${asset} is not listed in SHA256SUMS; refusing to install it"
+        [[ "$want" == "$got" ]] || die "Checksum mismatch for ${asset}; refusing to install it"
+    done
+    for pair in "${pairs[@]}"; do
+        asset="${pair#*:}"
+        chmod +x "${TMP_DIR}/${asset}"
+        mv -f "${TMP_DIR}/${asset}" "${INSTALL_DIR}/${pair%%:*}"
+        success "Installed ${INSTALL_DIR}/${pair%%:*}"
     done
 }
 
@@ -166,28 +122,28 @@ ensure_path() {
 
 CLAUDE_MD_BLOCK='# Trace Protocol
 
-**YOU MUST run trace-app push after every action. This is not optional.**
+**YOU MUST run trace push after every action. This is not optional.**
 
-You are in a Trace-enabled session. The `trace-app` binary is in your PATH.
+You are in a Trace-enabled session. The `trace` binary is in your PATH.
 `graph.json` lives in the project root. Never read it directly — use the commands below.
 
 ## Session start
 
 ```
-trace-app status
-trace-app context --task "<what you'\''re about to do>"
+trace status
+trace context --task "<what you'\''re about to do>"
 ```
 
 ## Before starting any task
 
 ```
-trace-app context --task "<specific task description>"
+trace context --task "<specific task description>"
 ```
 
 ## After EVERY action that changes anything
 
 ```
-trace-app push \
+trace push \
   --type <code|decision|research|error|discovery|plan|handoff> \
   --summary "<max 15 words>" \
   --detail "<full explanation>" \
@@ -198,10 +154,10 @@ trace-app push \
 ## Finding specific information
 
 ```
-trace-app request --query "<keywords>"
-trace-app score   --task  "<description>"
-trace-app pull <node_id>
-trace-app list
+trace request --query "<keywords>"
+trace score   --task  "<description>"
+trace pull <node_id>
+trace list
 ```
 
 ## Rules
@@ -285,7 +241,7 @@ PYEOF
 
 configure_claude_code_mcp() {
     local mcp_bin="${INSTALL_DIR}/trace-mcp"
-    local trace_bin="${INSTALL_DIR}/trace-app"
+    local trace_bin="${INSTALL_DIR}/trace"
     local config_path="$HOME/.claude/settings.json"
 
     if [[ ! -d "$HOME/.claude" ]]; then
@@ -300,7 +256,7 @@ configure_claude_code_mcp() {
 
 configure_mcp() {
     local mcp_bin="${INSTALL_DIR}/trace-mcp"
-    local trace_bin="${INSTALL_DIR}/trace-app"
+    local trace_bin="${INSTALL_DIR}/trace"
     local config_path
 
     case "$(uname -s)" in
@@ -346,10 +302,10 @@ main() {
             local project_name
             project_name=$(basename "$(git rev-parse --show-toplevel)")
             info "Initializing graph for project '${project_name}'"
-            if "${INSTALL_DIR}/trace-app" init --project "$project_name" 2>/dev/null; then
+            if "${INSTALL_DIR}/trace" init --project "$project_name" 2>/dev/null; then
                 success "Graph initialized at .trace/graph.json"
             else
-                warn "trace-app init returned non-zero — may not support this sub-command yet"
+                warn "trace init failed; run it yourself in the project"
             fi
         else
             info "Graph already exists — skipping init ✓"
@@ -361,8 +317,9 @@ main() {
     echo ""
     echo "  Next steps:"
     echo "    Restart Claude Code to load the trace MCP server"
-    echo "    Then in any project: trace-app push --type plan --summary 'Starting session' --by you"
+    echo "    Then in any project: trace push --type plan --summary 'Starting session' --by you"
     echo ""
+    echo "  The desktop app (trace-app) is not in the release yet; build it with cargo build --release -p trace-app."
     echo "  Docs: https://github.com/${REPO}#readme"
     echo ""
 }

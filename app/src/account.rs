@@ -38,11 +38,52 @@ pub enum RefreshError {
 }
 
 /// The server to talk to: `TRACE_API_URL`, then `account_api` in the config, then production.
+/// Only https is used, or plain http to this machine (local testing): anything else would
+/// send the session token across the network unencrypted, so it falls back to production.
 pub fn api_base(config: &AppConfig) -> String {
-    let pick = std::env::var("TRACE_API_URL").ok().filter(|v| !v.trim().is_empty())
-        .or_else(|| Some(config.account_api.clone()).filter(|v| !v.trim().is_empty()))
-        .unwrap_or_else(|| DEFAULT_API.to_string());
-    pick.trim().trim_end_matches('/').to_string()
+    let env = std::env::var("TRACE_API_URL").unwrap_or_default();
+    let chosen = [env.as_str(), config.account_api.as_str()].into_iter()
+        .map(|v| v.trim().trim_end_matches('/'))
+        .find(|v| !v.is_empty());
+    match chosen {
+        Some(v) if safe_base(v) => v.to_string(),
+        Some(v) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            let v = v.to_string();
+            WARNED.call_once(move || eprintln!(
+                "[trace-app] ignoring account server {v}: only https, or http to this machine; using {DEFAULT_API}"));
+            DEFAULT_API.to_string()
+        }
+        None => DEFAULT_API.to_string(),
+    }
+}
+
+/// Where the stored token was issued. Refresh and logout go there, never to a server
+/// configured later (which would receive the token).
+const SERVER_KEY: &str = "account_server";
+
+/// The server the stored token belongs to.
+pub fn token_server(config: &AppConfig) -> String {
+    config.extra.get(SERVER_KEY).and_then(|v| v.as_str()).filter(|s| safe_base(s))
+        .map(str::to_string).unwrap_or_else(|| api_base(config))
+}
+
+fn safe_base(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else { return false };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') { return false; }
+    match scheme {
+        "https" => true,
+        "http" => {
+            let host = if let Some(v6) = authority.strip_prefix('[') {
+                v6.split(']').next().unwrap_or("")
+            } else {
+                authority.rsplit_once(':').map_or(authority, |(h, _)| h)
+            };
+            host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        }
+        _ => false,
+    }
 }
 
 /// Reads a JWT's claims (no signature check: see the module comment).
@@ -54,8 +95,49 @@ pub fn decode_claims(token: &str) -> Option<Claims> {
     serde_json::from_slice(&raw).ok()
 }
 
-fn stored_token(config: &AppConfig) -> Option<&str> {
-    config.extra.get("auth_token").and_then(|v| v.as_str())
+/// The file key a token falls back to when there is no keyring (and older versions used).
+const FILE_KEY: &str = "auth_token";
+
+/// The session token, if signed in.
+pub fn token(config: &AppConfig) -> Option<&str> { config.session.token.as_deref() }
+fn stored_token(config: &AppConfig) -> Option<&str> { token(config) }
+
+/// At launch: read the token from the keyring, once. A token found in config.json (an older
+/// version, or no keyring last time) is moved into the keyring when it takes it. Returns
+/// true when config.json should be saved (to drop the token from it).
+///
+/// A keyring that can't be read (locked, no Secret Service) leaves the session unknown, not
+/// signed out: the plan stays as it is, and Settings says why.
+pub fn load_token(config: &mut AppConfig) -> bool {
+    if let Some(t) = config.extra.get(FILE_KEY).and_then(|v| v.as_str()).map(str::to_string) {
+        config.session.token = Some(t);
+        return keep_token(config);
+    }
+    match config.session.store.get() {
+        Ok(t) => { config.session.token = t; config.session.note = None; }
+        Err(e) => {
+            config.session.token = None;
+            config.session.note = Some(format!("Couldn't read your sign-in from the system keyring ({e}). Unlock it and restart Trace, or sign in again."));
+        }
+    }
+    false
+}
+
+/// Puts the current token in the keyring, or, with none available, in config.json (0600),
+/// noting that in Settings. Returns true when config.json lost the token.
+fn keep_token(config: &mut AppConfig) -> bool {
+    let Some(t) = config.session.token.clone() else { return false };
+    match config.session.store.set(&t) {
+        Ok(()) => {
+            config.session.note = None;
+            config.extra.remove(FILE_KEY).is_some()
+        }
+        Err(e) => {
+            config.extra.insert(FILE_KEY.into(), t.into());
+            config.session.note = Some(format!("No system keyring is available ({e}), so your sign-in is kept in ~/.trace/config.json, readable only by you."));
+            false
+        }
+    }
 }
 
 /// The signed-in account, if the stored token is readable.
@@ -66,25 +148,36 @@ pub fn launch_action(config: &AppConfig, now: i64) -> Launch {
     match decode_claims(token) {
         None => Launch::SignOut,
         Some(c) if now >= c.exp => Launch::SignOut,
-        Some(c) if now - c.iat > REFRESH_AFTER_SECS => Launch::Refresh,
+        Some(c) if now.saturating_sub(c.iat) > REFRESH_AFTER_SECS => Launch::Refresh,
         Some(_) => Launch::Nothing,
     }
 }
 
-/// Stores a token from the server and takes the plan from it.
+/// Stores a token from the server (the one configured now) and takes the plan from it.
 pub fn sign_in_with(config: &mut AppConfig, token: &str) -> Result<Claims, String> {
+    let server = api_base(config);
+    store_session(config, token, &server)
+}
+
+fn store_session(config: &mut AppConfig, token: &str, server: &str) -> Result<Claims, String> {
     let claims = decode_claims(token)
         .filter(|c| matches!(c.plan.as_str(), "free" | "pro" | "enterprise"))
         .ok_or_else(|| "The server's answer couldn't be read. Try again in a minute.".to_string())?;
-    config.extra.insert("auth_token".into(), token.trim().into());
+    config.session.token = Some(token.trim().into());
+    keep_token(config);
     config.extra.insert("account_email".into(), claims.email.clone().into());
+    config.extra.insert(SERVER_KEY.into(), server.into());
     config.extra.insert("plan".into(), claims.plan.clone().into());
     Ok(claims)
 }
 
 /// Forgets the token and goes back to Free.
 pub fn sign_out(config: &mut AppConfig) {
-    config.extra.remove("auth_token");
+    config.session.token = None;
+    config.extra.remove(SERVER_KEY);
+    config.extra.remove(FILE_KEY);
+    config.session.note = config.session.store.delete().err()
+        .map(|e| format!("Signed out, but the system keyring wouldn't remove the old sign-in ({e})."));
     config.extra.remove("account_email");
     config.extra.insert("plan".into(), "free".into());
 }
@@ -93,7 +186,10 @@ pub fn sign_out(config: &mut AppConfig) {
 /// Offline, or an answer that can't be read, keeps the current plan.
 pub fn apply_refresh(config: &mut AppConfig, result: Result<String, RefreshError>) -> bool {
     match result {
-        Ok(token) => sign_in_with(config, &token).is_ok(),
+        Ok(token) => {
+            let server = token_server(config);
+            store_session(config, &token, &server).is_ok()
+        }
         Err(RefreshError::SignedOut) => { sign_out(config); true }
         Err(RefreshError::Unreachable) => false,
     }
@@ -123,10 +219,16 @@ impl Api {
     fn post(&self, path: &str, token: Option<&str>, body: serde_json::Value) -> Result<serde_json::Value, CallError> {
         let mut req = self.agent.post(&format!("{}{path}", self.base));
         if let Some(t) = token { req = req.set("Authorization", &format!("Bearer {t}")); }
+        // Answers are small JSON; read at most 64 KiB of one, so a broken or hostile
+        // server can't make the app buffer gigabytes.
+        fn read(resp: ureq::Response) -> Option<serde_json::Value> {
+            use std::io::Read;
+            serde_json::from_reader(resp.into_reader().take(64 * 1024)).ok()
+        }
         match req.send_json(body) {
-            Ok(resp) => resp.into_json().map_err(|_| CallError::Status(200, SERVER_TROUBLE.into())),
+            Ok(resp) => read(resp).ok_or_else(|| CallError::Status(200, SERVER_TROUBLE.into())),
             Err(ureq::Error::Status(code, resp)) => {
-                let msg = resp.into_json::<serde_json::Value>().ok()
+                let msg = read(resp)
                     .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
                     .unwrap_or_else(|| SERVER_TROUBLE.into());
                 Err(CallError::Status(code, msg))
@@ -197,13 +299,13 @@ mod tests {
 
         sign_in_with(&mut cfg, GO_TOKEN).unwrap();
         assert_eq!(cfg.extra["plan"], "pro");
-        assert_eq!(cfg.extra["auth_token"], GO_TOKEN);
+        assert_eq!(token(&cfg), Some(GO_TOKEN));
         assert_eq!(signed_in(&cfg).unwrap().email, "ada@example.com");
         assert_eq!(cfg.agent_name, "me", "other settings untouched");
 
         sign_out(&mut cfg);
         assert_eq!(cfg.extra["plan"], "free");
-        assert!(!cfg.extra.contains_key("auth_token"));
+        assert_eq!(token(&cfg), None);
         assert_eq!(signed_in(&cfg), None);
     }
 
@@ -217,6 +319,7 @@ mod tests {
         assert_eq!(launch_action(&cfg, IAT + REFRESH_AFTER_SECS + 1), Launch::Refresh);
         assert_eq!(launch_action(&cfg, EXP), Launch::SignOut, "the server would refuse it");
         cfg.extra.insert("auth_token".into(), "garbage".into());
+        load_token(&mut cfg);
         assert_eq!(launch_action(&cfg, IAT), Launch::SignOut);
     }
 
@@ -227,10 +330,32 @@ mod tests {
         assert!(!apply_refresh(&mut cfg, Err(RefreshError::Unreachable)), "nothing to save");
         assert_eq!(cfg.extra["plan"], "pro");
         assert!(!apply_refresh(&mut cfg, Ok("not a token".into())), "unreadable answer: keep what we have");
-        assert_eq!(cfg.extra["auth_token"], GO_TOKEN);
+        assert_eq!(token(&cfg), Some(GO_TOKEN));
         assert!(apply_refresh(&mut cfg, Err(RefreshError::SignedOut)));
         assert_eq!(cfg.extra["plan"], "free");
         assert!(signed_in(&cfg).is_none());
+    }
+
+    #[test]
+    fn api_base_refuses_plain_http_except_loopback() {
+        let mut cfg = AppConfig::default();
+        if std::env::var("TRACE_API_URL").is_ok() { return; }
+        for (set, want) in [
+            ("https://api.example.com", "https://api.example.com"),
+            ("http://127.0.0.1:8788", "http://127.0.0.1:8788"),
+            ("http://localhost:8788", "http://localhost:8788"),
+            ("http://[::1]:8788", "http://[::1]:8788"),
+            // The token would cross the network in cleartext: use production instead.
+            ("http://api.example.com", DEFAULT_API),
+            ("http://localhost.evil.com", DEFAULT_API),
+            ("http://127.0.0.1.nip.io", DEFAULT_API),
+            ("ftp://api.example.com", DEFAULT_API),
+            ("api.example.com", DEFAULT_API),
+            ("https://user:pw@api.example.com", DEFAULT_API),
+        ] {
+            cfg.account_api = set.into();
+            assert_eq!(api_base(&cfg), want, "{set}");
+        }
     }
 
     #[test]
@@ -315,7 +440,7 @@ mod tests {
         let mut cfg = AppConfig::default();
         let who = sign_in_with(&mut cfg, &token).unwrap();
         assert_eq!((who.email.as_str(), who.plan.as_str()), (email, "free"));
-        crate::settings::save_config_to(std::path::Path::new(&path), &cfg);
+        crate::settings::save_config_to(std::path::Path::new(&path), &cfg).unwrap();
 
         // The plan changes on the server (here: the admin override); a refresh brings it in.
         let me: serde_json::Value = ureq::get(&format!("{base}/auth/me")).set("Authorization", &format!("Bearer {token}"))
@@ -327,10 +452,133 @@ mod tests {
         assert!(apply_refresh(&mut cfg, Ok(fresh.clone())));
         assert_eq!(cfg.extra["plan"], "pro");
         assert_eq!(api.refresh(&token), Err(RefreshError::SignedOut), "the old session ended");
-        crate::settings::save_config_to(std::path::Path::new(&path), &cfg);
+        crate::settings::save_config_to(std::path::Path::new(&path), &cfg).unwrap();
 
         api.logout(&fresh);
         assert_eq!(api.refresh(&fresh), Err(RefreshError::SignedOut), "logout ended it on the server");
+    }
+
+    use crate::token::{Memory, Slot, Store};
+
+    /// Like a machine with no Secret Service, or a locked keyring.
+    struct NoKeyring;
+    impl Store for NoKeyring {
+        fn get(&self) -> Result<Option<String>, String> { Err("no keyring here".into()) }
+        fn set(&self, _: &str) -> Result<(), String> { Err("no keyring here".into()) }
+        fn delete(&self) -> Result<(), String> { Err("no keyring here".into()) }
+    }
+
+    /// The config a new launch reads back from disk, using `store`.
+    fn relaunch(cfg: &AppConfig, store: Arc<dyn Store>) -> AppConfig {
+        let mut next: AppConfig = serde_json::from_str(&serde_json::to_string(cfg).unwrap()).unwrap();
+        next.session = Slot::with_store(store);
+        next
+    }
+
+    #[test]
+    fn the_token_lives_in_the_keyring_not_in_config_json() {
+        let store = Arc::new(Memory::default());
+        let mut cfg = AppConfig { session: Slot::with_store(store.clone()), ..Default::default() };
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        assert_eq!(store.get().unwrap().as_deref(), Some(GO_TOKEN));
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(!json.contains(GO_TOKEN), "token written to config.json: {json}");
+        assert_eq!(cfg.session.note(), None);
+
+        let mut next = relaunch(&cfg, store.clone());
+        assert!(!load_token(&mut next), "nothing to rewrite");
+        assert_eq!(signed_in(&next).unwrap().email, "ada@example.com");
+        sign_out(&mut next);
+        assert_eq!(store.get().unwrap(), None, "sign-out removes it from the keyring");
+    }
+
+    #[test]
+    fn a_token_left_in_config_json_moves_to_the_keyring() {
+        let store = Arc::new(Memory::default());
+        let mut cfg: AppConfig = serde_json::from_str(&format!(r#"{{"plan":"pro","auth_token":"{GO_TOKEN}"}}"#)).unwrap();
+        cfg.session = Slot::with_store(store.clone());
+        assert!(load_token(&mut cfg), "config.json must be rewritten without the token");
+        assert!(!cfg.extra.contains_key("auth_token"));
+        assert_eq!(store.get().unwrap().as_deref(), Some(GO_TOKEN));
+        assert_eq!(signed_in(&cfg).unwrap().plan, "pro");
+    }
+
+    #[test]
+    fn without_a_keyring_the_token_stays_in_the_private_file_and_says_so() {
+        let mut cfg = AppConfig { session: Slot::with_store(Arc::new(NoKeyring)), ..Default::default() };
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        assert_eq!(cfg.extra["auth_token"], GO_TOKEN);
+        assert!(cfg.session.note().unwrap().contains("config.json"), "{:?}", cfg.session.note());
+
+        let mut next = relaunch(&cfg, Arc::new(NoKeyring));
+        load_token(&mut next);
+        assert_eq!(signed_in(&next).unwrap().email, "ada@example.com");
+        sign_out(&mut next);
+        assert!(!next.extra.contains_key("auth_token"));
+        assert_eq!(signed_in(&next), None);
+    }
+
+    #[test]
+    fn an_unreadable_keyring_at_launch_is_not_a_sign_out() {
+        let mut cfg: AppConfig = serde_json::from_str(r#"{"plan":"pro","account_email":"ada@example.com"}"#).unwrap();
+        cfg.session = Slot::with_store(Arc::new(NoKeyring));
+        assert!(!load_token(&mut cfg));
+        assert_eq!(launch_action(&cfg, IAT), Launch::Nothing);
+        assert_eq!(cfg.extra["plan"], "pro", "trace-mcp reads plan: a locked keyring must not downgrade it");
+        assert!(cfg.session.note().is_some(), "the person is told why they look signed out");
+    }
+
+    #[test]
+    fn a_token_with_an_absurd_issue_time_does_not_overflow() {
+        use base64::Engine as _;
+        let claims = r#"{"email":"a@b.c","plan":"pro","user_id":"u","iat":-9223372036854775808,"exp":9223372036854775807}"#;
+        let tok = format!("x.{}.y", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims));
+        let mut cfg = AppConfig::default();
+        sign_in_with(&mut cfg, &tok).unwrap();
+        assert_eq!(launch_action(&cfg, IAT), Launch::Refresh);
+    }
+
+    #[test]
+    fn a_huge_answer_is_refused_not_read_whole() {
+        let body: &'static str = Box::leak(format!(r#"{{"token":"{}"}}"#, "a".repeat(8 << 20)).into_boxed_str());
+        let (base, _) = fake(vec![(200, body)]);
+        assert_eq!(Api::new(&base).refresh("t"), Err(RefreshError::Unreachable));
+    }
+
+    /// The real platform keyring, across two processes (a store that only lives in memory
+    /// would pass a same-process check). Run: cargo test -p trace-app keyring_ -- --ignored
+    #[test]
+    #[ignore]
+    fn keyring_keeps_the_token_for_the_next_process() {
+        let user = format!("test-{}", std::process::id());
+        let store = crate::token::Keyring { user: user.clone() };
+        store.set("tok-across-processes").unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "account::tests::keyring_probe", "--nocapture"])
+            .env("TRACE_KEYRING_PROBE", &user).output().unwrap();
+        let _ = store.delete();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        assert_eq!(store.get().unwrap(), None);
+    }
+
+    #[test]
+    #[ignore]
+    fn keyring_probe() {
+        let Ok(user) = std::env::var("TRACE_KEYRING_PROBE") else { return };
+        let got = crate::token::Keyring { user }.get().unwrap();
+        assert_eq!(got.as_deref(), Some("tok-across-processes"));
+    }
+
+    #[test]
+    fn the_token_only_goes_back_to_the_server_that_issued_it() {
+        let mut cfg = AppConfig { account_api: "http://127.0.0.1:7001".into(), ..Default::default() };
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        cfg.account_api = "https://staging.example".into(); // pointed elsewhere later
+        assert_eq!(token_server(&cfg), "http://127.0.0.1:7001");
+        assert!(apply_refresh(&mut cfg, Ok(GO_TOKEN.into())));
+        assert_eq!(token_server(&cfg), "http://127.0.0.1:7001", "a refresh keeps the issuer");
+        sign_out(&mut cfg);
+        assert_eq!(token_server(&cfg), "https://staging.example");
     }
 
     #[test]

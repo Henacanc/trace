@@ -23,7 +23,7 @@ export TRACE_CLAUDE_ID="backend"   # set to your ROLE, not a random name
 trace push --type plan --summary "Start the auth module" \
   --detail "Build JWT auth with refresh tokens, RS256 signing"
 
-trace serve   # opens http://localhost:8765/ui/ in your browser
+trace-app     # the desktop app: see the graph live
 ```
 
 ## Commands
@@ -90,13 +90,13 @@ trace context --task "implement refresh tokens"
 
 ## Visualizer
 
-Run `trace serve` and open `http://localhost:8765/ui/`
+Run `trace-app`, the desktop app (built with `cargo build --release -p trace-app`).
 
 - Click any node for full detail and back-links
 - Filter by type, Claude instance, or status
 - Nodes glow brighter when recently updated
 - Pan and zoom the graph freely
-- Auto-refreshes every 5 seconds
+- Reloads when the graph file changes
 
 ## Environment
 
@@ -109,5 +109,5 @@ TRACE_CLAUDE_ID=aria   # your name, a persona, a project role — any string wor
 
 - Language: Rust (single binary, no runtime)
 - Storage: `graph.json` — plain JSON, human-readable
-- UI: `ui/index.html` — single file, D3.js from CDN, no build step
+- UI: `trace-app`, a native egui desktop app
 - No cloud, no database, no server, no network calls

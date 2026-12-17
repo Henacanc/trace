@@ -11,6 +11,7 @@ import (
 
 	"github.com/stripe/stripe-go/v76/webhook"
 
+	"trace-server/billing"
 	"trace-server/models"
 )
 
@@ -26,6 +27,7 @@ func (e *env) userID(tok string) string {
 // webhook posts a Stripe event signed with secret.
 func (e *env) webhook(id, typ string, created time.Time, object map[string]any, secret string) resp {
 	e.t.Helper()
+	e.pay.mirror(typ, object)
 	payload, _ := json.Marshal(map[string]any{
 		"id": id, "object": "event", "type": typ, "api_version": apiVersion,
 		"created": created.Unix(), "data": map[string]any{"object": object},
@@ -208,9 +210,98 @@ func TestWebhookBodyLimit(t *testing.T) {
 	e := newEnv(t)
 	big := fmt.Sprintf(`{"pad":"%s"}`, strings.Repeat("x", 300<<10))
 	r := httptest.NewRequest("POST", "/billing/webhook", strings.NewReader(big))
+	r.Header.Set("Content-Type", "application/json; charset=utf-8") // as Stripe sends it
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
 	if w.Code != 413 {
 		t.Fatalf("want 413, got %d", w.Code)
+	}
+}
+
+// Stripe's own record of the subscription decides the plan, not the event's (possibly
+// stale) copy: a late checkout event must not revive a cancelled subscription.
+func TestLateCheckoutEventDoesNotRevivePro(t *testing.T) {
+	e := newEnv(t)
+	tok := e.signIn("a@example.com")
+	uid := e.userID(tok)
+	e.pay.setSub(billing.Sub{ID: "sub_1", Customer: "cus_1", Status: "canceled", UserID: uid, PriceIDs: []string{"price_pro"}})
+	e.webhook("evt_late", "checkout.session.completed", e.now, checkoutObject(uid), "whsec_test").want(t, 200)
+	u := e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+tok).want(t, 200).body["user"].(map[string]any)
+	if u["plan"] != "free" || e.mail.licenses["a@example.com"] != "" {
+		t.Fatalf("a cancelled subscription became Pro: %v", u)
+	}
+}
+
+func TestSubscriptionEventsApplyStripesCurrentState(t *testing.T) {
+	e := newEnv(t)
+	tok := e.signIn("a@example.com")
+	uid := e.userID(tok)
+	e.webhook("evt_1", "checkout.session.completed", e.now, checkoutObject(uid), "whsec_test").want(t, 200)
+	// Two events in the same second; the "active" one arrives last, but Stripe says canceled.
+	e.pay.setSub(billing.Sub{ID: "sub_1", Customer: "cus_1", Status: "canceled", UserID: uid, PriceIDs: []string{"price_pro"}})
+	e.pay.frozen = true
+	at := e.now.Add(time.Minute)
+	e.webhook("evt_2", "customer.subscription.deleted", at, subObject("canceled", 0), "whsec_test").want(t, 200)
+	e.webhook("evt_3", "customer.subscription.updated", at, subObject("active", at.Add(720*time.Hour).Unix()), "whsec_test").want(t, 200)
+	if p := e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+tok).want(t, 200).body["user"].(map[string]any)["plan"]; p != "free" {
+		t.Fatalf("plan %v, want free", p)
+	}
+}
+
+func TestOnlyOurPriceGivesPro(t *testing.T) {
+	e := newEnv(t)
+	tok := e.signIn("a@example.com")
+	uid := e.userID(tok)
+	e.pay.setSub(billing.Sub{ID: "sub_1", Customer: "cus_1", Status: "active", UserID: uid, PriceIDs: []string{"price_cheap"}})
+	e.webhook("evt_1", "checkout.session.completed", e.now, checkoutObject(uid), "whsec_test").want(t, 200)
+	if p := e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+tok).want(t, 200).body["user"].(map[string]any)["plan"]; p != "free" || e.mail.licenses["a@example.com"] != "" {
+		t.Fatalf("another price gave plan %v", p)
+	}
+}
+
+func TestStripeUnreachableIsRetried(t *testing.T) {
+	e := newEnv(t)
+	uid := e.userID(e.signIn("a@example.com"))
+	e.pay.fail = true
+	e.webhook("evt_1", "checkout.session.completed", e.now, checkoutObject(uid), "whsec_test").want(t, 500)
+	e.webhook("evt_2", "customer.subscription.updated", e.now, subObject("active", 0), "whsec_test").want(t, 500)
+}
+
+func (e *env) stripeIDs(uid string) (string, string) {
+	e.t.Helper()
+	var cus, sub *string
+	e.store.Pool().QueryRow(context.Background(), `SELECT stripe_customer_id, stripe_subscription_id FROM users WHERE id = $1`, uid).Scan(&cus, &sub) //nolint:errcheck
+	deref := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	return deref(cus), deref(sub)
+}
+
+// A checkout for a subscription that doesn't pay for Pro (another price, or one not made by
+// our Checkout for this user) must not touch an existing customer's plan or Stripe ids.
+func TestForeignCheckoutLeavesAProUserAlone(t *testing.T) {
+	e := newEnv(t)
+	tok := e.signIn("a@example.com")
+	uid := e.userID(tok)
+	e.webhook("evt_1", "checkout.session.completed", e.now, checkoutObject(uid), "whsec_test").want(t, 200)
+
+	cheap := checkoutObject(uid)
+	cheap["subscription"], cheap["customer"] = "sub_2", "cus_2"
+	e.pay.setSub(billing.Sub{ID: "sub_2", Customer: "cus_2", Status: "active", UserID: uid, PriceIDs: []string{"price_cheap"}})
+	e.webhook("evt_2", "checkout.session.completed", e.now, cheap, "whsec_test").want(t, 200)
+
+	link := checkoutObject(uid) // a Payment Link: right price, but no user_id metadata from our Checkout
+	link["subscription"], link["customer"] = "sub_3", "cus_3"
+	e.pay.setSub(billing.Sub{ID: "sub_3", Customer: "cus_3", Status: "active", PriceIDs: []string{"price_pro"}})
+	e.webhook("evt_3", "checkout.session.completed", e.now, link, "whsec_test").want(t, 200)
+
+	if p := e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+tok).want(t, 200).body["user"].(map[string]any)["plan"]; p != "pro" {
+		t.Fatalf("plan %v", p)
+	}
+	if cus, sub := e.stripeIDs(uid); cus != "cus_1" || sub != "sub_1" {
+		t.Fatalf("stripe ids replaced: %s %s", cus, sub)
 	}
 }

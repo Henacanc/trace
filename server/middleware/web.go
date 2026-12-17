@@ -2,8 +2,10 @@ package middleware
 
 import (
 	"log"
+	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -36,22 +38,55 @@ func CORS(origin string) func(http.Handler) http.Handler {
 	}
 }
 
-// ClientIP is the caller's address. With trustProxy it is the last X-Forwarded-For
-// entry: the one our own proxy appended, which a client cannot forge.
+// ClientIP is the key per-client limits count by: the caller's address, with an IPv6
+// address cut to its /64 (one home or VM gets a whole /64, so per-address IPv6 limits
+// would be free to multiply). With trustProxy, and only when the connection comes from
+// loopback or a private network (where our reverse proxy sits), the address is the last
+// X-Forwarded-For value across all header lines: the one our proxy wrote. A client that
+// reaches the port directly can't pick its own key.
 func ClientIP(r *http.Request, trustProxy bool) string {
-	if trustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			if ip := strings.TrimSpace(parts[len(parts)-1]); ip != "" {
-				return ip
+	if trustProxy && fromProxy(r.RemoteAddr) {
+		if values := r.Header.Values("X-Forwarded-For"); len(values) > 0 {
+			parts := strings.Split(values[len(values)-1], ",")
+			if key, ok := limitKey(strings.Trim(strings.TrimSpace(parts[len(parts)-1]), "[]")); ok {
+				return key
 			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if key, ok := limitKey(host); ok {
+		return key
 	}
 	return host
+}
+
+// fromProxy says whether the connection comes from loopback or a private network.
+func fromProxy(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate()
+}
+
+func limitKey(raw string) (string, bool) {
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return "", false
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr.String(), true
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String(), true
 }
 
 // RateLimit allows n requests per IP per window (a fixed window per IP). It is in
@@ -74,6 +109,9 @@ type bucket struct {
 
 // NewRateLimit makes a limiter.
 func NewRateLimit(n int, window time.Duration, trustProxy bool) *RateLimit {
+	if n <= 0 || window <= 0 {
+		panic("middleware: NewRateLimit needs n > 0 and window > 0")
+	}
 	return &RateLimit{n: n, window: window, trustProxy: trustProxy, now: time.Now, hits: map[string]*bucket{}}
 }
 
@@ -164,6 +202,22 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-store")
 		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireJSON answers 415 to any POST, PUT, PATCH or DELETE whose body isn't declared
+// application/json. Browsers can't send that cross-site without a CORS preflight, which
+// only SITE_ORIGIN passes, so a form on another site can't drive these endpoints.
+func RequireJSON(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+				httpx.Error(w, http.StatusUnsupportedMediaType, "Send the request body as application/json.")
+				return
+			}
+		}
 		next.ServeHTTP(w, r)
 	})
 }

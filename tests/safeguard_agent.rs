@@ -7,7 +7,7 @@ use std::process::Command;
 
 fn trace(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_trace"));
-    c.current_dir(dir).env("HOME", dir)
+    c.current_dir(dir).env("HOME", dir.with_extension("home"))
         .env_remove("TRACE_GRAPH").env_remove("TRACE_CLAUDE_ID")
         .env_remove("TRACE_MODEL").env_remove("TRACE_EFFORT").env_remove("TRACE_PROVIDER")
         .env_remove("TRACE_SESSION_ID").env_remove("TRACE_CONTEXT_USED").env_remove("TRACE_CONTEXT_MAX");

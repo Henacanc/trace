@@ -28,6 +28,77 @@ type fakePay struct {
 	checkout *billing.Checkout
 	portal   [2]string // customer, return URL
 	fail     bool
+	subs     map[string]billing.Sub // Stripe's current record of each subscription
+	frozen   bool                   // when set, webhook() no longer mirrors events into subs
+}
+
+func (f *fakePay) setSub(s billing.Sub) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.subs == nil {
+		f.subs = map[string]billing.Sub{}
+	}
+	f.subs[s.ID] = s
+}
+
+// mirror makes fake Stripe agree with an event the test sends, the way real Stripe's
+// record matches an event delivered on time: a checkout for a subscription it has not
+// seen yet makes an active Pro one; a subscription event replaces the record.
+func (f *fakePay) mirror(typ string, obj map[string]any) {
+	f.mu.Lock()
+	frozen, known := f.frozen, f.subs != nil
+	f.mu.Unlock()
+	if frozen {
+		return
+	}
+	str := func(k string) string {
+		if m, ok := obj[k].(map[string]any); ok { // an expanded object
+			v, _ := m["id"].(string)
+			return v
+		}
+		v, _ := obj[k].(string)
+		return v
+	}
+	switch {
+	case typ == "checkout.session.completed" && str("subscription") != "":
+		if known {
+			if _, ok := f.subs[str("subscription")]; ok {
+				return
+			}
+		}
+		f.setSub(billing.Sub{ID: str("subscription"), Customer: str("customer"), Status: "active",
+			UserID: str("client_reference_id"), PriceIDs: []string{"price_pro"}})
+	case strings.HasPrefix(typ, "customer.subscription."):
+		s := billing.Sub{ID: str("id"), Customer: str("customer"), Status: str("status"), PriceIDs: []string{"price_pro"}}
+		if md, ok := obj["metadata"].(map[string]any); ok {
+			s.UserID, _ = md["user_id"].(string)
+		}
+		if items, ok := obj["items"].(map[string]any); ok {
+			for _, it := range items["data"].([]any) {
+				if end, ok := it.(map[string]any)["current_period_end"].(int64); ok && end > 0 {
+					t := time.Unix(end, 0).UTC()
+					s.PeriodEnd = &t
+				}
+			}
+		}
+		if typ == "customer.subscription.deleted" {
+			s.Status = "canceled"
+		}
+		f.setSub(s)
+	}
+}
+
+func (f *fakePay) Subscription(_ context.Context, id string) (billing.Sub, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return billing.Sub{}, errors.New("stripe down")
+	}
+	s, ok := f.subs[id]
+	if !ok {
+		return billing.Sub{}, errors.New("no such subscription")
+	}
+	return s, nil
 }
 
 func (f *fakePay) CheckoutURL(_ context.Context, c billing.Checkout) (string, error) {

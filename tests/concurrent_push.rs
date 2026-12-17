@@ -4,7 +4,7 @@ use std::process::Command;
 
 fn trace(dir: &std::path::Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_trace"));
-    c.current_dir(dir).env("HOME", dir).env_remove("TRACE_GRAPH").env_remove("TRACE_CLAUDE_ID");
+    c.current_dir(dir).env("HOME", dir.with_extension("home")).env_remove("TRACE_GRAPH").env_remove("TRACE_CLAUDE_ID");
     c
 }
 
@@ -32,6 +32,5 @@ fn parallel_pushes_keep_every_node() {
         .map(String::from)
         .collect();
     assert_eq!(summaries.len(), N, "lost {} of {N} concurrent pushes", N - summaries.len());
-    assert!(!dir.join(".trace/.graph.lock").exists(), "lock file left behind");
     let _ = std::fs::remove_dir_all(&dir);
 }

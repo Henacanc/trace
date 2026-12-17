@@ -9,6 +9,8 @@ mod panel;
 mod render;
 mod settings;
 mod sim;
+mod token;
+mod files;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -40,26 +42,24 @@ struct CanvasViewState {
     zoom:  f32,
 }
 
-fn view_state_path(graph_path: &str) -> PathBuf {
+fn view_state_path(graph_path: &str) -> Option<PathBuf> {
     // Hash the graph path to get a stable short key
     let hash = graph_path.bytes().fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".trace").join(format!("{hash:016x}")).join("view.json")
+    Some(files::trace_home()?.join(format!("{hash:016x}")).join("view.json"))
 }
 
+/// Best effort: a view that isn't saved just opens centred next time. Failures are logged.
 fn save_view_state(graph_path: &str, pan: egui::Vec2, zoom: f32) {
-    let path = view_state_path(graph_path);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
+    let Some(path) = view_state_path(graph_path) else { return };
     let state = CanvasViewState { pan_x: pan.x, pan_y: pan.y, zoom };
-    if let Ok(json) = serde_json::to_string(&state) {
-        let _ = std::fs::write(&path, json);
-    }
+    let res = path.parent().map_or(Ok(()), |p| files::create_private_dir(p).map_err(|e| e.to_string()))
+        .and_then(|_| serde_json::to_string(&state).map_err(|e| e.to_string()))
+        .and_then(|json| files::write_atomic(&path, json.as_bytes(), None));
+    if let Err(e) = res { eprintln!("[trace-app] view state: {e}"); }
 }
 
 fn load_view_state(graph_path: &str) -> Option<(egui::Vec2, f32)> {
-    let path = view_state_path(graph_path);
+    let path = view_state_path(graph_path)?;
     let json = std::fs::read_to_string(&path).ok()?;
     let state: CanvasViewState = serde_json::from_str(&json).ok()?;
     Some((egui::Vec2::new(state.pan_x, state.pan_y), state.zoom))
@@ -84,31 +84,16 @@ pub struct ProjectEntry {
     pub description: Option<String>,
 }
 
-fn registry_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".trace").join("projects.json")
-}
+fn registry_path() -> Option<PathBuf> { Some(files::trace_home()?.join("projects.json")) }
 
 fn load_registry() -> Vec<ProjectEntry> {
-    let path = registry_path();
+    let Some(path) = registry_path() else { return vec![] };
     if !path.exists() { return vec![]; }
     let s = match std::fs::read_to_string(&path) { Ok(s) => s, Err(_) => return vec![] };
     let v: serde_json::Value = match serde_json::from_str(&s) { Ok(v) => v, Err(_) => return vec![] };
     serde_json::from_value(v.get("projects").cloned().unwrap_or_default()).unwrap_or_default()
 }
 
-fn delete_from_registry(graph_path: &str) {
-    let path = registry_path();
-    if !path.exists() { return; }
-    let Ok(s) = std::fs::read_to_string(&path) else { return };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&s) else { return };
-    if let Some(arr) = v.get_mut("projects").and_then(|p| p.as_array_mut()) {
-        arr.retain(|item| item.get("graph").and_then(|g| g.as_str()) != Some(graph_path));
-    }
-    if let Ok(out) = serde_json::to_string_pretty(&v) {
-        let _ = std::fs::write(&path, out);
-    }
-}
 
 pub fn time_ago(ts: &str) -> String {
     let secs = time_ago_secs(ts);
@@ -222,7 +207,12 @@ pub struct TraceApp {
 
 impl TraceApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let config = settings::load_config();
+        let mut config = settings::load_config();
+        // The session token lives in the system keyring; read it once, here.
+        if account::load_token(&mut config) {
+            // drop a token older versions left in config.json
+            if let Err(e) = settings::save_config(&config) { eprintln!("[trace-app] settings: {e}"); }
+        }
         // TRACE_GRAPH → ./.trace in cwd → configured default → (registry fallback below)
         let cwd_graph = "./.trace/graph.json".to_string();
         let raw = std::env::var("TRACE_GRAPH").unwrap_or_else(|_| {
@@ -378,11 +368,11 @@ impl TraceApp {
             account::Launch::Nothing => {}
             account::Launch::SignOut => {
                 account::sign_out(&mut self.config);
-                settings::save_config(&self.config);
+                if let Err(e) = settings::save_config(&self.config) { eprintln!("[trace-app] settings: {e}"); }
             }
             account::Launch::Refresh => {
-                let Some(token) = self.config.extra.get("auth_token").and_then(|v| v.as_str()).map(str::to_string) else { return };
-                let api = account::Api::new(&account::api_base(&self.config));
+                let Some(token) = account::token(&self.config).map(str::to_string) else { return };
+                let api = account::Api::new(&account::token_server(&self.config));
                 let (tx, rx) = std::sync::mpsc::channel();
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
@@ -399,7 +389,7 @@ impl TraceApp {
         let Ok(result) = rx.try_recv() else { return };
         self.refresh = None;
         if account::apply_refresh(&mut self.config, result) {
-            settings::save_config(&self.config);
+            if let Err(e) = settings::save_config(&self.config) { eprintln!("[trace-app] settings: {e}"); }
         }
     }
 
@@ -602,8 +592,7 @@ impl eframe::App for TraceApp {
         if now >= self.registry_check {
             self.registry_check = now + Duration::from_secs(2);
 
-            let reg_path = registry_path();
-            let new_rm = std::fs::metadata(&reg_path).ok().and_then(|m| m.modified().ok());
+            let new_rm = registry_path().and_then(|p| std::fs::metadata(p).ok()).and_then(|m| m.modified().ok());
             if new_rm != self.registry_mtime {
                 self.registry_mtime = new_rm;
                 self.projects = load_registry();
@@ -830,11 +819,17 @@ impl eframe::App for TraceApp {
                             self.view = AppView::Project;
                         }
                         home::HomeAction::DeleteProject(gp) => {
-                            delete_from_registry(&gp);
-                            self.projects.retain(|p| p.graph != gp);
-                            self.project_graphs.remove(&gp);
-                            if self.selected_project >= self.projects.len() && !self.projects.is_empty() {
-                                self.selected_project = self.projects.len() - 1;
+                            let res = registry_path().ok_or_else(|| "HOME isn't set".to_string())
+                                .and_then(|reg| add_project::delete_from_registry(&reg, &gp));
+                            if let Err(e) = res {
+                                // Keep showing it: the registry still lists it.
+                                eprintln!("[trace-app] remove project: {e}");
+                            } else {
+                                self.projects.retain(|p| p.graph != gp);
+                                self.project_graphs.remove(&gp);
+                                if self.selected_project >= self.projects.len() && !self.projects.is_empty() {
+                                    self.selected_project = self.projects.len() - 1;
+                                }
                             }
                         }
                         home::HomeAction::None => {}

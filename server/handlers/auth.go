@@ -39,8 +39,12 @@ func normalizeEmail(raw string) (string, bool) {
 
 // codeHash is HMAC-SHA256(JWT secret, email, code): a leaked table can't be brute-forced
 // without the secret.
+// codeHash keys sign-in codes with a key derived from JWT_SECRET for this one use, so
+// the raw secret only ever signs session tokens.
 func (s *Server) codeHash(email, code string) []byte {
-	m := hmac.New(sha256.New, s.Cfg.JWTSecret)
+	k := hmac.New(sha256.New, s.Cfg.JWTSecret)
+	k.Write([]byte("trace sign-in code hash v1"))
+	m := hmac.New(sha256.New, k.Sum(nil))
 	m.Write([]byte(email + "\x00" + code))
 	return m.Sum(nil)
 }
@@ -121,12 +125,12 @@ func (s *Server) Verify(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "Enter the 6-digit code from the email.")
 		return
 	}
-	switch err := s.Store.ConsumeCode(r.Context(), email, s.codeHash(email, code), s.now()); {
+	switch err := s.Store.ConsumeCode(r.Context(), email, middleware.ClientIP(r, s.Cfg.TrustProxy), s.codeHash(email, code), s.now()); {
 	case errors.Is(err, db.ErrCodeWrong):
 		httpx.Error(w, http.StatusBadRequest, "That code isn't right. Check the email and try again.")
 		return
 	case errors.Is(err, db.ErrEmailLocked):
-		httpx.Error(w, http.StatusTooManyRequests, "Too many wrong codes for this address today. Try again tomorrow, or write to hello@usetrace.dev.")
+		httpx.Error(w, http.StatusTooManyRequests, "Too many wrong codes for this email today. Try again tomorrow, or write to hello@usetrace.dev.")
 		return
 	case errors.Is(err, db.ErrCodeLocked):
 		httpx.Error(w, http.StatusTooManyRequests, "Too many wrong tries. Request a new code.")
@@ -182,12 +186,23 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, user model
 // in the body; cookie callers (the website) get a new cookie only.
 func (s *Server) Refresh(w http.ResponseWriter, r *http.Request) {
 	user, oldJTI, _ := middleware.UserFrom(r.Context())
-	token, expires, ok := s.startSession(w, r, user)
-	if !ok {
+	jti, err := randomID()
+	if err != nil {
+		httpx.Internal(w, "session id", err)
 		return
 	}
-	if err := s.Store.DeleteSession(r.Context(), oldJTI); err != nil {
-		httpx.Internal(w, "end old session", err)
+	token, expires, err := s.Tokens.Issue(user, jti)
+	if err != nil {
+		httpx.Internal(w, "issue token", err)
+		return
+	}
+	err = s.Store.RotateSession(r.Context(), oldJTI, jti, user.ID, expires, s.now().Add(-MaxSignInAge))
+	if errors.Is(err, models.ErrNoSession) {
+		httpx.Error(w, http.StatusUnauthorized, "Sign in again.")
+		return
+	}
+	if err != nil {
+		httpx.Internal(w, "rotate session", err)
 		return
 	}
 	out := map[string]any{"user": user, "expires_at": expires}
@@ -197,6 +212,20 @@ func (s *Server) Refresh(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, middleware.SessionCookie(token, expires, s.Cfg.SecureCookies))
 	}
 	httpx.JSON(w, http.StatusOK, out)
+}
+
+// MaxSignInAge is how long refreshing can extend one sign-in; after it, sign in again.
+const MaxSignInAge = db.MaxSignInAge
+
+// LogoutAll ends every session of the signed-in user (a lost laptop, a leaked token).
+func (s *Server) LogoutAll(w http.ResponseWriter, r *http.Request) {
+	user, _, _ := middleware.UserFrom(r.Context())
+	if err := s.Store.DeleteUserSessions(r.Context(), user.ID); err != nil {
+		httpx.Internal(w, "end sessions", err)
+		return
+	}
+	http.SetCookie(w, middleware.ClearCookie(s.Cfg.SecureCookies))
+	httpx.JSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // Me returns the signed-in user.

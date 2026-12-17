@@ -11,7 +11,7 @@ import (
 func TestMigrateCreatesEveryTableOnceAndIsRepeatable(t *testing.T) {
 	pool := dbtest.New(t) // already migrated once
 	ctx := context.Background()
-	for _, table := range []string{"users", "codes", "sessions", "licenses", "stripe_events"} {
+	for _, table := range []string{"users", "codes", "code_failures", "sessions", "licenses", "stripe_events"} {
 		var ok bool
 		if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&ok); err != nil || !ok {
 			t.Fatalf("table %s missing (err %v)", table, err)

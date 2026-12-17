@@ -175,7 +175,6 @@ func (s *Server) Webhook(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "Bad Stripe signature.")
 		return
 	}
-	created := time.Unix(event.Created, 0)
 
 	switch event.Type {
 	case "checkout.session.completed":
@@ -193,12 +192,18 @@ func (s *Server) Webhook(w http.ResponseWriter, r *http.Request) {
 
 	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted":
 		var sub subscription
-		if err := json.Unmarshal(event.Data.Raw, &sub); err != nil {
+		if err := json.Unmarshal(event.Data.Raw, &sub); err != nil || sub.ID == "" {
 			httpx.Error(w, http.StatusBadRequest, "Unreadable subscription.")
 			return
 		}
-		active := sub.active() && event.Type != "customer.subscription.deleted"
-		err := s.Store.SyncSubscription(r.Context(), event.ID, created, string(sub.Customer), sub.ID, sub.Metadata.UserID, active, sub.periodEnd())
+		// The event only says which subscription changed; Stripe's current record says how.
+		live, err := s.Pay.Subscription(r.Context(), sub.ID)
+		if err != nil {
+			httpx.Internal(w, "fetch subscription", err)
+			return
+		}
+		err = s.Store.SyncSubscription(r.Context(), event.ID, s.now(), live.Customer, live.ID, live.UserID,
+			s.paysForPro(live), live.PeriodEnd)
 		if err != nil && !errors.Is(err, db.ErrDuplicateEvent) {
 			httpx.Internal(w, "sync subscription", err)
 			return
@@ -212,9 +217,36 @@ func (s *Server) Webhook(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
 }
 
+// paysForPro says whether Stripe's record of a subscription keeps Pro: a live status and
+// our Pro price (a Payment Link or a test price on the same account must not).
+func (s *Server) paysForPro(sub billing.Sub) bool {
+	switch sub.Status {
+	case "active", "trialing", "past_due": // past_due keeps Pro while Stripe retries the card
+		return sub.Has(s.Cfg.StripePricePro)
+	}
+	return false
+}
+
 func (s *Server) completeCheckout(w http.ResponseWriter, r *http.Request, eventID string, cs checkoutSession) {
+	if cs.Subscription == "" {
+		log.Printf("webhook %s: checkout without a subscription, ignored", eventID)
+		httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
+		return
+	}
+	live, err := s.Pay.Subscription(r.Context(), string(cs.Subscription))
+	if err != nil {
+		httpx.Internal(w, "fetch subscription", err)
+		return
+	}
+	if live.ID != string(cs.Subscription) || live.Customer != string(cs.Customer) || live.UserID != cs.ClientReferenceID {
+		// Not a subscription our Checkout made for this user (a Payment Link, or a
+		// client_reference_id pointing at someone else): it must not touch their account.
+		log.Printf("webhook %s: checkout subscription not made by our Checkout for this user, ignored", eventID)
+		httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
+		return
+	}
 	res, err := s.Store.CompleteCheckout(r.Context(), eventID, cs.ClientReferenceID, string(cs.Customer), string(cs.Subscription),
-		s.sign(models.PlanPro))
+		db.LiveSub{Pro: s.paysForPro(live), RenewsAt: live.PeriodEnd, At: s.now()}, s.sign(models.PlanPro))
 	switch {
 	case errors.Is(err, db.ErrDuplicateEvent):
 		httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
@@ -226,6 +258,11 @@ func (s *Server) completeCheckout(w http.ResponseWriter, r *http.Request, eventI
 		return
 	case err != nil:
 		httpx.Internal(w, "complete checkout", err)
+		return
+	}
+	if res.Key == "" { // not (or no longer) a paid Pro subscription: nothing to send
+		log.Printf("webhook %s: checkout subscription does not pay for Pro, no key sent", eventID)
+		httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
 		return
 	}
 	if err := s.Mail.SendLicense(r.Context(), res.Email, res.Key); err != nil {

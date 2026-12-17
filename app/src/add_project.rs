@@ -89,18 +89,47 @@ pub fn free_plan_blocks(plan: &str, project_count: usize) -> bool {
     (plan.is_empty() || plan.eq_ignore_ascii_case("free")) && project_count >= FREE_PROJECT_LIMIT
 }
 
+/// Opens `path` for reading without following a final symlink or blocking on a FIFO.
+fn open_plain(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let f = opts.open(path)?;
+    #[cfg(not(unix))]
+    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err(std::io::Error::other("symlink"));
+    }
+    Ok(f)
+}
+
+/// O_NOFOLLOW on a symlink fails with ELOOP (EMLINK on some BSDs).
+fn is_symlink_refusal(e: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    { matches!(e.raw_os_error(), Some(libc::ELOOP) | Some(libc::EMLINK)) }
+    #[cfg(not(unix))]
+    { e.to_string() == "symlink" }
+}
+
 /// Appends the Trace rules unless they're already there. Returns whether it wrote.
 pub fn append_claude_rules(folder: &Path) -> std::io::Result<bool> {
     let path = folder.join("CLAUDE.md");
-    // A cloned repo could ship CLAUDE.md as a symlink to e.g. ~/.bashrc; never write through one.
-    match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_symlink() => return Err(std::io::Error::other("CLAUDE.md is a symlink; not writing through it")),
-        Ok(m) if !m.is_file() => return Err(std::io::Error::other("CLAUDE.md isn't a regular file")),
-        _ => {}
-    }
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
+    // A cloned repo could ship CLAUDE.md as a symlink (to ~/.ssh/id_ed25519, say), or swap
+    // one in at any moment: never read or write through one. Open it once without following
+    // links (or blocking on a FIFO), check what the handle is, and read from that handle.
+    let existing = match open_plain(&path) {
+        Ok(mut f) => {
+            if !f.metadata()?.is_file() {
+                return Err(std::io::Error::other("CLAUDE.md isn't a regular file"));
+            }
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut f, &mut s)?;
+            s
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if is_symlink_refusal(&e) => {
+            return Err(std::io::Error::other("CLAUDE.md is a symlink; not writing through it"))
+        }
         Err(e) => return Err(e),
     };
     if existing.contains(RULES_MARKER) { return Ok(false); }
@@ -141,33 +170,54 @@ pub struct CreateRequest {
 
 pub const FREE_PLAN_MSG: &str = "Free plan includes 1 project — upgrade or remove existing";
 
-/// Adds or updates (matched by folder path) one entry in projects.json, keeping
-/// keys this app doesn't know about. Written via a temp file + rename.
-pub fn upsert_registry(reg_path: &Path, e: &ProjectEntry) -> Result<(), String> {
-    let mut root: serde_json::Value = match std::fs::read_to_string(reg_path) {
-        Ok(s) => serde_json::from_str(&s).map_err(|err| format!("projects.json is unreadable: {err}"))?,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::json!({ "projects": [] }),
-        Err(err) => return Err(format!("Couldn't read projects.json: {err}")),
-    };
-    let new = serde_json::to_value(e).map_err(|err| err.to_string())?;
+/// Reads projects.json as JSON (keeping keys this app doesn't know about). Missing is an
+/// empty registry; unreadable or invalid is an error, never an empty registry the next
+/// write would persist.
+fn read_registry_value(reg_path: &Path) -> Result<serde_json::Value, String> {
+    match std::fs::read_to_string(reg_path) {
+        Ok(s) => serde_json::from_str(&s).map_err(|err| format!("projects.json is unreadable: {err}")),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::json!({ "projects": [] })),
+        Err(err) => Err(format!("Couldn't read projects.json: {err}")),
+    }
+}
+
+/// Read-modify-write of projects.json under the lock the CLI also takes.
+fn change_registry(reg_path: &Path, change: impl FnOnce(&mut Vec<serde_json::Value>) -> Result<(), String>) -> Result<(), String> {
+    if let Some(dir) = reg_path.parent() {
+        crate::files::create_private_dir(dir).map_err(|err| format!("Couldn't create {}: {err}", dir.display()))?;
+    }
+    let _lock = crate::graph::FileLock::acquire(&reg_path.with_file_name(".projects.lock"))?;
+    let mut root = read_registry_value(reg_path)?;
     let obj = root.as_object_mut().ok_or("projects.json has an unexpected shape")?;
     let arr = obj.entry("projects").or_insert_with(|| serde_json::json!([]))
         .as_array_mut().ok_or("projects.json has an unexpected shape")?;
-    match arr.iter_mut().find(|v| v.get("path").and_then(|p| p.as_str()) == Some(e.path.as_str())) {
-        Some(existing) => {
-            if let (Some(dst), Some(src)) = (existing.as_object_mut(), new.as_object()) {
-                for (k, v) in src { dst.insert(k.clone(), v.clone()); }
-            }
-        }
-        None => arr.push(new),
-    }
-    if let Some(dir) = reg_path.parent() {
-        std::fs::create_dir_all(dir).map_err(|err| format!("Couldn't create {}: {err}", dir.display()))?;
-    }
-    let tmp = reg_path.with_extension("json.tmp");
+    change(arr)?;
     let out = serde_json::to_string_pretty(&root).map_err(|err| err.to_string())?;
-    std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, reg_path))
-        .map_err(|err| format!("Couldn't save projects.json: {err}"))
+    crate::files::write_atomic(reg_path, out.as_bytes(), None)
+}
+
+/// Adds or updates (matched by folder path) one entry in projects.json.
+pub fn upsert_registry(reg_path: &Path, e: &ProjectEntry) -> Result<(), String> {
+    let new = serde_json::to_value(e).map_err(|err| err.to_string())?;
+    change_registry(reg_path, |arr| {
+        match arr.iter_mut().find(|v| v.get("path").and_then(|p| p.as_str()) == Some(e.path.as_str())) {
+            Some(existing) => {
+                if let (Some(dst), Some(src)) = (existing.as_object_mut(), new.as_object()) {
+                    for (k, v) in src { dst.insert(k.clone(), v.clone()); }
+                }
+            }
+            None => arr.push(new),
+        }
+        Ok(())
+    })
+}
+
+/// Removes the project whose graph is `graph_path` from projects.json.
+pub fn delete_from_registry(reg_path: &Path, graph_path: &str) -> Result<(), String> {
+    change_registry(reg_path, |arr| {
+        arr.retain(|item| item.get("graph").and_then(|g| g.as_str()) != Some(graph_path));
+        Ok(())
+    })
 }
 
 /// Validates, optionally writes CLAUDE.md, runs `trace init` only when the folder
@@ -457,5 +507,81 @@ mod tests {
         r.claude_rules = true;
         create_project(&r, &[], "pro", &fake_trace(&d, true), &d.join("projects.json")).unwrap();
         assert!(std::fs::read_to_string(d.join("CLAUDE.md")).unwrap().contains("# Trace Protocol"));
+    }
+
+    /// A process that can write in the project (a cloned repo's post-checkout hook, say)
+    /// swaps CLAUDE.md for a link to a secret between the check and the read; the secret
+    /// must never be copied into CLAUDE.md.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_swapped_in_after_the_check_is_never_read() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let dir = std::env::temp_dir().join(format!("trace-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret");
+        std::fs::write(&secret, "TOP-SECRET-KEY").unwrap();
+        let (claude, stop) = (dir.join("CLAUDE.md"), Arc::new(AtomicBool::new(false)));
+        let swapper = {
+            let (claude, secret, stop, staged) = (claude.clone(), secret.clone(), stop.clone(), dir.join("staged"));
+            std::thread::spawn(move || while !stop.load(Ordering::Relaxed) {
+                let _ = std::os::unix::fs::symlink(&secret, &staged);
+                let _ = std::fs::rename(&staged, &claude); // atomically: now a link
+                let _ = std::fs::write(&staged, "notes\n");
+                let _ = std::fs::rename(&staged, &claude); // and a plain file again
+            })
+        };
+        // Read CLAUDE.md only when it is a plain file (never through the swapper's link).
+        let plain = |p: &std::path::Path| -> std::io::Result<String> {
+            use std::io::Read;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut s = String::new();
+            std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(p)?.read_to_string(&mut s)?;
+            Ok(s)
+        };
+        let mut leaked = false;
+        for _ in 0..3000 {
+            if append_claude_rules(&dir).is_ok() && plain(&claude).is_ok_and(|s| s.contains("TOP-SECRET-KEY")) {
+                leaked = true;
+                break;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        swapper.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!leaked, "the secret behind a swapped-in symlink was copied into CLAUDE.md");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_the_registry_never_writes_through_a_planted_temp_link() {
+        let dir = std::env::temp_dir().join(format!("trace-reglink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (reg, victim) = (dir.join("projects.json"), dir.join("victim"));
+        std::fs::write(&victim, "keep").unwrap();
+        std::os::unix::fs::symlink(&victim, reg.with_extension("json.tmp")).unwrap();
+        upsert_registry(&reg, &entry(Path::new("/a"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_a_project_keeps_the_rest_and_never_wipes_a_broken_registry() {
+        let dir = std::env::temp_dir().join(format!("trace-regdel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let reg = dir.join("projects.json");
+        std::fs::write(&reg, r##"{"projects":[{"graph":"/a/g","path":"/a"},{"graph":"/b/g","path":"/b","color":"#fff"}],"other":1}"##).unwrap();
+        delete_from_registry(&reg, "/a/g").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&reg).unwrap()).unwrap();
+        assert_eq!(v["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(v["projects"][0]["color"], "#fff");
+        assert_eq!(v["other"], 1);
+        std::fs::write(&reg, "{ broken").unwrap();
+        assert!(delete_from_registry(&reg, "/b/g").is_err());
+        assert_eq!(std::fs::read_to_string(&reg).unwrap(), "{ broken");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

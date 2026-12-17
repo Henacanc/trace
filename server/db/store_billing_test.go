@@ -30,7 +30,7 @@ func TestCompleteCheckout(t *testing.T) {
 	ctx := context.Background()
 	u, _, _ := s.UpsertUser(ctx, "a@b.c")
 
-	res, err := s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", fakeKey)
+	res, err := s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", db.LiveSub{Pro: true, At: t0}, fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,16 +49,16 @@ func TestCompleteCheckout(t *testing.T) {
 		t.Fatalf("the signed id must be the row id: key %s row %s", res.Key, keyID)
 	}
 
-	if _, err := s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", fakeKey); !errors.Is(err, db.ErrDuplicateEvent) {
+	if _, err := s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", db.LiveSub{Pro: true, At: t0}, fakeKey); !errors.Is(err, db.ErrDuplicateEvent) {
 		t.Fatalf("same event twice: want ErrDuplicateEvent, got %v", err)
 	}
-	again, err := s.CompleteCheckout(ctx, "evt_2", u.ID, "cus_1", "sub_2", fakeKey)
+	again, err := s.CompleteCheckout(ctx, "evt_2", u.ID, "cus_1", "sub_2", db.LiveSub{Pro: true, At: t0}, fakeKey)
 	if err != nil || again.Key != res.Key || again.NewKey {
 		t.Fatalf("re-subscribing should resend the same key: %+v %v", again, err)
 	}
 
 	s.Pool().Exec(ctx, `UPDATE licenses SET revoked_at = now()`) //nolint:errcheck
-	fresh, err := s.CompleteCheckout(ctx, "evt_3", u.ID, "cus_1", "sub_3", fakeKey)
+	fresh, err := s.CompleteCheckout(ctx, "evt_3", u.ID, "cus_1", "sub_3", db.LiveSub{Pro: true, At: t0}, fakeKey)
 	if err != nil || fresh.Key == res.Key || !fresh.NewKey {
 		t.Fatalf("a revoked key must not be resent: %+v %v", fresh, err)
 	}
@@ -68,7 +68,7 @@ func TestCompleteCheckoutUnknownUserIsNotRecorded(t *testing.T) {
 	s := db.NewStore(dbtest.New(t))
 	ctx := context.Background()
 	for _, id := range []string{"00000000-0000-0000-0000-000000000000", "garbage", ""} {
-		if _, err := s.CompleteCheckout(ctx, "evt_x", id, "cus_1", "sub_1", fakeKey); !errors.Is(err, db.ErrUnknownUser) {
+		if _, err := s.CompleteCheckout(ctx, "evt_x", id, "cus_1", "sub_1", db.LiveSub{Pro: true, At: t0}, fakeKey); !errors.Is(err, db.ErrUnknownUser) {
 			t.Fatalf("user %q: want ErrUnknownUser, got %v", id, err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestSyncSubscription(t *testing.T) {
 	s := db.NewStore(dbtest.New(t))
 	ctx := context.Background()
 	u, _, _ := s.UpsertUser(ctx, "a@b.c")
-	s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", fakeKey) //nolint:errcheck
+	s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", db.LiveSub{Pro: true, At: t0}, fakeKey) //nolint:errcheck
 	at := func(min int) time.Time { return t0.Add(time.Duration(min) * time.Minute) }
 
 	end := time.Date(2027, 1, 17, 0, 0, 0, 0, time.UTC)
@@ -119,7 +119,7 @@ func TestSyncSubscription(t *testing.T) {
 	}
 
 	// Events for an old subscription must not touch the current one.
-	s.CompleteCheckout(ctx, "evt_5", u.ID, "cus_1", "sub_new", fakeKey) //nolint:errcheck
+	s.CompleteCheckout(ctx, "evt_5", u.ID, "cus_1", "sub_new", db.LiveSub{Pro: true, At: at(5)}, fakeKey) //nolint:errcheck
 	if err := s.SyncSubscription(ctx, "evt_6", at(9), "cus_1", "sub_1", "", false, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestSubscriptionEventBeforeCheckoutUsesMetadataUser(t *testing.T) {
 	if plan, sub, renews := userPlan(t, s, u.ID); plan != "pro" || sub != "sub_1" || renews == nil || !renews.Equal(end) {
 		t.Fatalf("early event lost: plan %s sub %q renews %v", plan, sub, renews)
 	}
-	res, err := s.CompleteCheckout(ctx, "evt_co", u.ID, "cus_1", "sub_1", fakeKey)
+	res, err := s.CompleteCheckout(ctx, "evt_co", u.ID, "cus_1", "sub_1", db.LiveSub{Pro: true, RenewsAt: &end, At: t0}, fakeKey)
 	if err != nil || !res.NewKey {
 		t.Fatalf("checkout after the early event: %+v %v", res, err)
 	}
@@ -186,11 +186,11 @@ func TestForgetEventAllowsRetry(t *testing.T) {
 	s := db.NewStore(dbtest.New(t))
 	ctx := context.Background()
 	u, _, _ := s.UpsertUser(ctx, "a@b.c")
-	s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", fakeKey) //nolint:errcheck
+	s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", db.LiveSub{Pro: true, At: t0}, fakeKey) //nolint:errcheck
 	if err := s.ForgetEvent(ctx, "evt_1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", fakeKey); err != nil {
+	if _, err := s.CompleteCheckout(ctx, "evt_1", u.ID, "cus_1", "sub_1", db.LiveSub{Pro: true, At: t0}, fakeKey); err != nil {
 		t.Fatalf("after ForgetEvent the event should apply again: %v", err)
 	}
 }

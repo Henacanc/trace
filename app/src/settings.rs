@@ -37,6 +37,9 @@ pub struct AppConfig {
     /// Keys owned by other tools (e.g. `plan`, read by trace-mcp); kept intact on save.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+    /// The session token, kept in the system keyring (never serialized); see token.rs.
+    #[serde(skip)]
+    pub session: crate::token::Slot,
 }
 
 fn default_provider()  -> String { "Anthropic".to_string() }
@@ -58,44 +61,54 @@ impl Default for AppConfig {
             account_api:         String::new(),
             keymap:              Default::default(),
             extra:               serde_json::Map::new(),
+            session:             Default::default(),
         }
     }
 }
 
-pub fn config_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".trace").join("config.json")
-}
+/// ~/.trace/config.json; None when HOME isn't an absolute path.
+pub fn config_path() -> Option<PathBuf> { Some(crate::files::trace_home()?.join("config.json")) }
 
 pub fn load_config() -> AppConfig {
-    let path = config_path();
-    std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    match config_path() { Some(path) => load_config_from(&path), None => AppConfig::default() }
 }
 
-pub fn save_config(config: &AppConfig) { save_config_to(&config_path(), config) }
+/// Missing means defaults. A file that exists but can't be read as settings is renamed to
+/// config.json.unreadable-<time> first: the defaults the app then saves must not silently
+/// replace the user's plan, shortcuts, or (with no keyring) sign-in.
+pub fn load_config_from(path: &std::path::Path) -> AppConfig {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return AppConfig::default(),
+        Err(e) => { eprintln!("[trace-app] settings: cannot read {}: {e}", path.display()); String::new() }
+    };
+    match serde_json::from_str(&text) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S");
+            let aside = path.with_file_name(format!("config.json.unreadable-{stamp}"));
+            match std::fs::rename(path, &aside) {
+                Ok(()) => eprintln!("[trace-app] settings: {} was unreadable ({e}); kept as {}", path.display(), aside.display()),
+                Err(re) => eprintln!("[trace-app] settings: {} is unreadable ({e}) and couldn't be kept aside: {re}", path.display()),
+            }
+            AppConfig::default()
+        }
+    }
+}
 
-/// Writes atomically (temp file + rename). The file holds the session token, so on Unix it
-/// is created readable by its owner only.
-pub fn save_config_to(path: &std::path::Path, config: &AppConfig) {
+pub fn save_config(config: &AppConfig) -> Result<(), String> {
+    let path = config_path().ok_or("HOME isn't set, so settings can't be saved")?;
+    save_config_to(&path, config)
+}
+
+/// Writes atomically (temp file + rename), readable by its owner only on Unix: with no
+/// system keyring it holds the session token.
+pub fn save_config_to(path: &std::path::Path, config: &AppConfig) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        crate::files::create_private_dir(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
     }
-    let Ok(json) = serde_json::to_string_pretty(config) else { return };
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp); // a leftover (or planted) temp file: start clean
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let written = opts.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, json.as_bytes()));
-    if written.is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    } else {
-        let _ = std::fs::remove_file(&tmp);
-    }
+    let json = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    crate::files::write_atomic(path, json.as_bytes(), Some(0o600))
 }
 
 // ── UI state (kept in egui temp memory) ───────────────────────────────────────
@@ -212,8 +225,17 @@ pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig, projects: usi
                                 Page::Keyboard => page_keyboard(ui, config),
                                 Page::About    => page_about(ui, config, projects),
                             }
+                            let err_id = egui::Id::new("settings_save_error");
                             if serde_json::to_string(&*config).unwrap_or_default() != before {
-                                save_config(config);
+                                let res = save_config(config);
+                                ui.ctx().data_mut(|d| match res {
+                                    Ok(()) => { d.remove::<String>(err_id); }
+                                    Err(e) => d.insert_temp(err_id, e),
+                                });
+                            }
+                            if let Some(e) = ui.ctx().data(|d| d.get_temp::<String>(err_id)) {
+                                ui.add_space(8.0);
+                                ui.colored_label(egui::Color32::from_rgb(0xe5, 0x48, 0x4d), e);
                             }
                             ui.add_space(24.0);
                         });
@@ -517,7 +539,7 @@ fn page_about(ui: &mut Ui, config: &mut AppConfig, projects: usize) {
     divider(ui);
     section_label(ui, "Your data");
     ui.add_space(12.0);
-    let data_dir = config_path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let data_dir = config_path().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_default();
     if action_row(ui, "Stays on this computer",
         &format!("Each graph lives in its project's .trace folder. App settings and the project list are in {}. Nothing is uploaded.",
             tilde(&data_dir.display().to_string())),
@@ -596,14 +618,18 @@ fn account_section(ui: &mut Ui, config: &mut AppConfig) {
 }
 
 fn account_section_with(ui: &mut Ui, config: &mut AppConfig, api: &str) {
+    if let Some(note) = config.session.note() {
+        ui.label(egui::RichText::new(note).small().weak());
+        ui.add_space(4.0);
+    }
     if let Some(who) = crate::account::signed_in(config) {
         let plan = match who.plan.as_str() { "pro" => "Pro", "enterprise" => "Enterprise", _ => "Free" };
         if action_row(ui, &format!("Signed in as {}", who.email),
             &format!("{plan} plan. Plan changes on the website reach this app within a week, or right away if you sign out and back in."),
             "Sign out", None)
         {
-            if let Some(token) = config.extra.get("auth_token").and_then(|v| v.as_str()).map(str::to_string) {
-                let api = crate::account::Api::new(api);
+            if let Some(token) = crate::account::token(config).map(str::to_string) {
+                let api = crate::account::Api::new(&crate::account::token_server(config));
                 std::thread::spawn(move || api.logout(&token));
             }
             crate::account::sign_out(config);
@@ -899,6 +925,32 @@ mod tests {
         assert_eq!(cfg.extra["plan"], "pro", "drawing changes nothing");
     }
 
+    #[test]
+    fn a_config_that_cannot_be_read_is_kept_aside_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("trace-cfg-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"plan":"pro","agent_name": 5}"#).unwrap(); // wrong type
+        let cfg = load_config_from(&path);
+        assert_eq!(cfg.agent_name, "", "defaults to work with");
+        save_config_to(&path, &cfg).unwrap();
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("config.json.unreadable"))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(kept, vec![r#"{"plan":"pro","agent_name": 5}"#.to_string()], "the user's file was lost");
+    }
+
+    #[test]
+    fn a_failed_save_is_reported() {
+        let file = std::env::temp_dir().join(format!("trace-cfg-file-{}", std::process::id()));
+        std::fs::write(&file, "a file, not a folder").unwrap();
+        let res = save_config_to(&file.join("config.json"), &AppConfig::default());
+        std::fs::remove_file(&file).ok();
+        assert!(res.is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn saved_config_is_private_because_it_holds_the_session_token() {
@@ -907,7 +959,7 @@ mod tests {
         let path = dir.join("config.json");
         let mut cfg = AppConfig::default();
         cfg.extra.insert("auth_token".into(), "secret".into());
-        save_config_to(&path, &cfg);
+        save_config_to(&path, &cfg).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         let back: AppConfig = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         std::fs::remove_file(&path).ok();

@@ -9,7 +9,7 @@ unsafe_code = "forbid"
 name = "trace"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.74.0"
+rust-version = "1.89"
 
 [lints]
 workspace = true
@@ -29,3 +29,6 @@ tiny_http = "0.12"
 [profile.release]
 opt-level = 3
 strip = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

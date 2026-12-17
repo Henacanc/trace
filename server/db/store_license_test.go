@@ -1,6 +1,8 @@
 package db_test
 
 import (
+	"time"
+
 	"context"
 	"errors"
 	"testing"
@@ -14,7 +16,7 @@ func paidUser(t *testing.T, s *db.Store, email string) (models.User, string) {
 	t.Helper()
 	ctx := context.Background()
 	u, _, _ := s.UpsertUser(ctx, email)
-	res, err := s.CompleteCheckout(ctx, "evt_"+email, u.ID, "cus_"+email, "sub_"+email, fakeKey)
+	res, err := s.CompleteCheckout(ctx, "evt_"+email, u.ID, "cus_"+email, "sub_"+email, db.LiveSub{Pro: true, At: time.Now()}, fakeKey)
 	if err != nil {
 		t.Fatal(err)
 	}

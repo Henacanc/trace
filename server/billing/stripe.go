@@ -4,6 +4,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/stripe/stripe-go/v76"
 	"github.com/stripe/stripe-go/v76/client"
@@ -66,4 +67,52 @@ func (s *Stripe) PortalURL(ctx context.Context, customerID, returnURL string) (s
 		return "", fmt.Errorf("stripe portal: %w", err)
 	}
 	return sess.URL, nil
+}
+
+// Sub is Stripe's current record of a subscription.
+type Sub struct {
+	ID        string
+	Customer  string
+	Status    string
+	UserID    string   // metadata user_id, set by our Checkout
+	PriceIDs  []string // the prices it bills
+	PeriodEnd *time.Time
+}
+
+// Has says whether the subscription bills price.
+func (s Sub) Has(price string) bool {
+	for _, p := range s.PriceIDs {
+		if p != "" && p == price {
+			return true
+		}
+	}
+	return false
+}
+
+// Subscription fetches a subscription's current state. Webhooks use it instead of the
+// event's copy, because Stripe delivers events late and out of order.
+func (s *Stripe) Subscription(ctx context.Context, id string) (Sub, error) {
+	p := &stripe.SubscriptionParams{}
+	p.Context = ctx
+	sub, err := s.api.Subscriptions.Get(id, p)
+	if err != nil {
+		return Sub{}, fmt.Errorf("stripe subscription: %w", err)
+	}
+	out := Sub{ID: sub.ID, Status: string(sub.Status), UserID: sub.Metadata["user_id"]}
+	if sub.Customer != nil {
+		out.Customer = sub.Customer.ID
+	}
+	end := sub.CurrentPeriodEnd
+	if sub.Items != nil {
+		for _, it := range sub.Items.Data {
+			if it.Price != nil {
+				out.PriceIDs = append(out.PriceIDs, it.Price.ID)
+			}
+		}
+	}
+	if end > 0 {
+		t := time.Unix(end, 0).UTC()
+		out.PeriodEnd = &t
+	}
+	return out, nil
 }

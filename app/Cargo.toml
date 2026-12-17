@@ -2,7 +2,7 @@
 name = "trace-app"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.74.0"
+rust-version = "1.89"
 
 [lints]
 workspace = true
@@ -12,6 +12,7 @@ name = "trace-app"
 path = "src/main.rs"
 
 [dependencies]
+keyring = "4.2"
 egui      = "0.28"
 eframe    = { version = "0.28", features = ["default_fonts"] }
 serde     = { version = "1", features = ["derive"] }
@@ -28,3 +29,6 @@ tiny_http = "0.12" # fake account server in tests
 
 [features]
 tray = ["dep:tray-icon"]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

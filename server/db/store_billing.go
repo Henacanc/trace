@@ -49,7 +49,14 @@ type CheckoutResult struct {
 // CompleteCheckout applies a paid checkout in one transaction: records the event, moves
 // the user to Pro (Enterprise stays), stores the Stripe ids, and returns the user's
 // live license key, minting one with sign if there is none.
-func (s *Store) CompleteCheckout(ctx context.Context, eventID, userID, customerID, subID string,
+// LiveSub is Stripe's current view of a checkout's subscription, fetched at At.
+type LiveSub struct {
+	Pro      bool // it pays for Pro right now
+	RenewsAt *time.Time
+	At       time.Time
+}
+
+func (s *Store) CompleteCheckout(ctx context.Context, eventID, userID, customerID, subID string, live LiveSub,
 	sign func(id [16]byte) string) (CheckoutResult, error) {
 	if !isUUID(userID) {
 		return CheckoutResult{}, ErrUnknownUser
@@ -64,10 +71,21 @@ func (s *Store) CompleteCheckout(ctx context.Context, eventID, userID, customerI
 	}
 
 	var res CheckoutResult
+	if !live.Pro { // recorded, but a subscription that doesn't pay for Pro changes nothing
+		return res, tx.Commit(ctx)
+	}
 	err = tx.QueryRow(ctx, `
-		UPDATE users SET plan = CASE WHEN plan = 'enterprise' THEN plan ELSE 'pro' END,
-			stripe_customer_id = $2, stripe_subscription_id = $3, updated_at = now()
-		WHERE id = $1 RETURNING email`, userID, customerID, subID).Scan(&res.Email)
+		UPDATE users SET
+			plan = CASE WHEN plan = 'enterprise' THEN plan
+				WHEN stripe_synced_at > $4 THEN plan -- a fresher view already applied
+				ELSE 'pro' END,
+			plan_renews_at = CASE WHEN plan = 'enterprise' OR stripe_synced_at > $4 THEN plan_renews_at
+				ELSE $5::timestamptz END,
+			stripe_customer_id = CASE WHEN stripe_synced_at > $4 THEN stripe_customer_id ELSE $2 END,
+			stripe_subscription_id = CASE WHEN stripe_synced_at > $4 THEN stripe_subscription_id ELSE $3 END,
+			stripe_synced_at = greatest(stripe_synced_at, $4),
+			updated_at = now()
+		WHERE id = $1 RETURNING email`, userID, customerID, subID, live.At, live.RenewsAt).Scan(&res.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CheckoutResult{}, ErrUnknownUser
 	}
@@ -87,7 +105,7 @@ func (s *Store) CompleteCheckout(ctx context.Context, eventID, userID, customerI
 	return res, tx.Commit(ctx)
 }
 
-// SyncSubscription applies a subscription event created at eventAt. active keeps (or
+// SyncSubscription applies Stripe's view of a subscription as fetched at eventAt. active keeps (or
 // puts) the user on Pro until renewsAt; inactive drops them to Free.
 //
 // It touches the user whose current subscription is subID. Because Stripe often sends

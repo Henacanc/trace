@@ -132,3 +132,84 @@ func TestRecoverTurnsPanicInto500(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
+
+// Limits key on what one client can't cheaply multiply: an IPv6 /64 (one home or VM gets
+// a whole /64) counts as one address; IPv4 stays per address.
+func TestClientIPGroupsIPv6BySlash64(t *testing.T) {
+	ip := func(remote string, xff ...string) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		for _, v := range xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		return ClientIP(r, len(xff) > 0)
+	}
+	a, b := ip("[2001:db8:1:2::1]:443"), ip("[2001:db8:1:2:ffff:ffff:ffff:ffff]:443")
+	if a != b || a != "2001:db8:1:2::/64" {
+		t.Fatalf("same /64 must share a key: %q vs %q", a, b)
+	}
+	if ip("[2001:db8:1:3::1]:443") == a {
+		t.Fatal("different /64s must not share a key")
+	}
+	if got := ip("10.0.0.2:443", "2001:db8:9:9::5"); got != "2001:db8:9:9::/64" {
+		t.Fatalf("via proxy: %q", got)
+	}
+	if got := ip("10.0.0.2:443", "[::ffff:5.5.5.5]"); got != "10.0.0.2" && got != "5.5.5.5" {
+		t.Fatalf("mapped/odd forms: %q", got)
+	}
+	if got := ip("203.0.113.9:443"); got != "203.0.113.9" {
+		t.Fatalf("IPv4: %q", got)
+	}
+}
+
+// A proxy may add its own X-Forwarded-For header line instead of appending to the
+// client's: the last value across all lines is still the one the proxy wrote.
+func TestClientIPUsesTheLastForwardedLine(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.0.0.2:443"
+	r.Header.Add("X-Forwarded-For", "6.6.6.6")
+	r.Header.Add("X-Forwarded-For", "5.5.5.5")
+	if got := ClientIP(r, true); got != "5.5.5.5" {
+		t.Fatalf("got %s, want the proxy's 5.5.5.5", got)
+	}
+	r.Header.Set("X-Forwarded-For", "not-an-ip")
+	if got := ClientIP(r, true); got != "10.0.0.2" {
+		t.Fatalf("unparseable forwarded value must not become a free key: %s", got)
+	}
+}
+
+func TestNewRateLimitRejectsNonsense(t *testing.T) {
+	for _, c := range []struct {
+		n int
+		w time.Duration
+	}{{0, time.Minute}, {-1, time.Minute}, {5, 0}, {5, -time.Second}} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("NewRateLimit(%d, %v) accepted", c.n, c.w)
+				}
+			}()
+			NewRateLimit(c.n, c.w, false)
+		}()
+	}
+}
+
+// With TRUST_PROXY on, a client that reaches the server directly (the port is exposed, or
+// a VM has a public address next to its proxy) writes its own X-Forwarded-For. Only a
+// connection from loopback or a private network is a proxy whose header counts.
+func TestClientIPIgnoresForwardedForFromThePublicInternet(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "203.0.113.7:51000"
+	r.Header.Set("X-Forwarded-For", "1.2.3.4")
+	if got := ClientIP(r, true); got != "203.0.113.7" {
+		t.Fatalf("a direct client chose its own key: %s", got)
+	}
+	r.RemoteAddr = "127.0.0.1:51000"
+	if got := ClientIP(r, true); got != "1.2.3.4" {
+		t.Fatalf("local proxy: %s", got)
+	}
+	r.RemoteAddr = "[fd00::1]:51000"
+	if got := ClientIP(r, true); got != "1.2.3.4" {
+		t.Fatalf("private-network proxy: %s", got)
+	}
+}

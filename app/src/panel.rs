@@ -920,14 +920,15 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
             let in_links: Vec<String> = app.back_links.get(node_id.as_str())
                 .cloned().unwrap_or_default();
 
-            if !out_links.is_empty() || !in_links.is_empty() {
+            // back_links can be stale when the graph failed to load (None): show no links.
+            let (out_links, in_links) = if app.graph.is_some() { (out_links, in_links) } else { (vec![], vec![]) };
+            if let Some(graph) = app.graph.as_ref().filter(|_| !out_links.is_empty() || !in_links.is_empty()) {
                 egui::Frame::none().inner_margin(pad).show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     if !out_links.is_empty() {
                         section_label(ui, "CONNECTS TO");
                         for id in &out_links {
-                            if let Some(nid) = link_row_clickable(ui, id,
-                                app.graph.as_ref().unwrap())
+                            if let Some(nid) = link_row_clickable(ui, id, graph)
                             {
                                 select_node = Some(nid);
                             }
@@ -937,8 +938,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
                     if !in_links.is_empty() {
                         section_label(ui, "REFERENCED BY");
                         for id in &in_links {
-                            if let Some(nid) = link_row_clickable(ui, id,
-                                app.graph.as_ref().unwrap())
+                            if let Some(nid) = link_row_clickable(ui, id, graph)
                             {
                                 select_node = Some(nid);
                             }
@@ -1007,7 +1007,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
             if let Err(e) = res { eprintln!("[trace-app] delete save: {e}"); }
         }
         app.selected = None;
-        app.sim.nodes.retain(|n| n.id != node_id);
+        app.sim.remove_node(&node_id);
         if let Some(ref graph) = app.graph {
             app.back_links = graph::back_links(graph);
         }

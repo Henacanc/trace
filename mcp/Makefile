@@ -1,10 +1,11 @@
 .PHONY: build install clean
 
 build:
-	go build -o synapse-mcp .
+	go build -trimpath -o trace-mcp .
 
 install: build
-	cp synapse-mcp /usr/local/bin/synapse-mcp
+	install -m 0755 trace-mcp /usr/local/bin/trace-mcp
 
 clean:
-	rm -f synapse-mcp
+	go clean
+	$(RM) trace-mcp

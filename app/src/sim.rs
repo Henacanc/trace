@@ -41,6 +41,9 @@ impl ForceSimulation {
 
     /// Advance physics one step. Alpha decays to MIN_ALPHA; sim runs forever with gentle drift.
     pub fn step(&mut self) {
+        // The forces below compare every pair of nodes. Past this many the layout stays as
+        // placed (radial or scattered): a graph from a cloned repo can't freeze the UI.
+        if self.nodes.len() > MAX_SIMULATED { return; }
         self.tick = self.tick.wrapping_add(1);
         self.alpha *= 0.98;
         if self.alpha < MIN_ALPHA { self.alpha = MIN_ALPHA; } // floor: never freeze
@@ -115,8 +118,9 @@ impl ForceSimulation {
     /// Add new unfrozen nodes; existing nodes keep their fixed state.
     /// Rebuilds the edge list to include any edges involving the new nodes.
     pub fn add_nodes(&mut self, new_ids: &[String]) {
+        let mut have: std::collections::HashSet<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
         for id in new_ids {
-            if !self.nodes.iter().any(|n| &n.id == id) {
+            if have.insert(id.clone()) {
                 self.nodes.push(SimNode {
                     id: id.clone(),
                     pos: scatter_pos(id),
@@ -126,6 +130,18 @@ impl ForceSimulation {
                 });
             }
         }
+    }
+
+    /// Remove a node and its edges, renumbering the rest. Removing from `nodes` alone
+    /// leaves `edges` pointing past the end (a crash on the next step).
+    pub fn remove_node(&mut self, id: &str) {
+        let Some(gone) = self.nodes.iter().position(|n| n.id == id) else { return };
+        self.nodes.remove(gone);
+        let shift = |k: usize| if k > gone { k - 1 } else { k };
+        self.edges = self.edges.iter()
+            .filter(|&&(i, j)| i != gone && j != gone)
+            .map(|&(i, j)| (shift(i), shift(j)))
+            .collect();
     }
 
     /// Rebuild edge index from a fresh edge-pair list (call after add_nodes).
@@ -145,12 +161,13 @@ fn scatter_pos(id: &str) -> Vec2 {
     Vec2::new(x, y)
 }
 
+/// The most nodes the force simulation moves; larger graphs keep their initial layout.
+pub const MAX_SIMULATED: usize = 1500;
+
 fn build_edges(nodes: &[SimNode], pairs: &[(String, String)]) -> Vec<(usize, usize)> {
-    pairs.iter().filter_map(|(src, tgt)| {
-        let i = nodes.iter().position(|n| &n.id == src)?;
-        let j = nodes.iter().position(|n| &n.id == tgt)?;
-        Some((i, j))
-    }).collect()
+    let index: std::collections::HashMap<&str, usize> =
+        nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+    pairs.iter().filter_map(|(src, tgt)| Some((*index.get(src.as_str())?, *index.get(tgt.as_str())?))).collect()
 }
 
 /// Deterministic hash-based noise in [-1, 1] — no external RNG needed.
@@ -164,6 +181,32 @@ fn tiny_noise(tick: u64, idx: usize, axis: u64) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    /// A graph from a cloned repo can be huge; the UI thread must stay responsive.
+    #[test]
+    fn a_huge_graph_never_freezes_the_ui() {
+        let ids: Vec<String> = (0..20_000).map(|i| format!("node_{i:05}")).collect();
+        let pairs: Vec<(String, String)> = ids.windows(2).map(|w| (w[1].clone(), w[0].clone())).collect();
+        let start = Instant::now();
+        let mut sim = ForceSimulation::new(&ids, &pairs);
+        for _ in 0..5 { sim.step(); }
+        assert_eq!(sim.edges.len(), pairs.len());
+        assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
+    }
+
+    #[test]
+    fn removing_a_node_keeps_the_other_edges_pointing_at_the_right_nodes() {
+        let ids: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        let pairs = vec![("b".to_string(), "c".to_string()), ("a".to_string(), "c".to_string())];
+        let mut sim = ForceSimulation::new(&ids, &pairs);
+        sim.remove_node("a");
+        for _ in 0..5 { sim.step(); } // used to index past the end after a delete
+        let named: Vec<(String, String)> = sim.edges.iter()
+            .map(|&(i, j)| (sim.nodes[i].id.clone(), sim.nodes[j].id.clone())).collect();
+        assert_eq!(named, vec![("b".to_string(), "c".to_string())]);
+    }
+
     use super::*;
 
     #[test]

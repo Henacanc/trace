@@ -20,7 +20,7 @@ const serverVersion = "0.3.0"
 var (
 	traceBin   = getenv("TRACE_BIN", "trace")
 	traceGraph string
-	activeFile   string
+	activeFile string
 )
 
 func init() {
@@ -40,30 +40,71 @@ func init() {
 	activeFile = filepath.Join(filepath.Dir(traceGraph), "active")
 }
 
-// findOrInitGraph walks up from cwd looking for .trace/graph.json (or legacy
-// graph.json). If nothing is found it auto-initialises at cwd/.trace/graph.json.
-func findOrInitGraph(cwd string) string {
-	dir := cwd
+// ownedByMe is isOwnedByMe; tests replace it.
+var ownedByMe = isOwnedByMe
+
+// isAncestor says whether dir is a strict ancestor of path.
+func isAncestor(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// findGraph walks up from cwd looking for .trace/graph.json (or legacy graph.json). It
+// stops below the home folder (~/.trace holds the registry, and nothing above home is a
+// project of this user) and skips graphs this user doesn't own.
+func findGraph(cwd, home string) (string, bool) {
+	dir, _ := filepath.Abs(cwd)
+	start := dir
+	noHome := home == "" || !filepath.IsAbs(home)
+	home = filepath.Clean(home)
 	for {
-		candidate := filepath.Join(dir, ".trace", "graph.json")
-		if _, err := os.Stat(candidate); err == nil {
-			abs, _ := filepath.Abs(candidate)
-			return abs
+		// With no home folder there is nothing to stop at: only the working folder counts.
+		if noHome && dir != start {
+			return "", false
 		}
-		legacy := filepath.Join(dir, "graph.json")
-		if _, err := os.Stat(legacy); err == nil {
-			abs, _ := filepath.Abs(legacy)
-			return abs
+		if !noHome && (dir == home || isAncestor(dir, home)) {
+			return "", false
+		}
+		for _, candidate := range []string{filepath.Join(dir, ".trace", "graph.json"), filepath.Join(dir, "graph.json")} {
+			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && ownedByMe(candidate) {
+				return candidate, true
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			break
+			return "", false
 		}
 		dir = parent
 	}
-	// Not found: auto-init
-	projectName := filepath.Base(cwd)
+}
+
+// mayInitAt says whether a new project may be created at cwd: never at the home folder
+// (that would put a graph inside the ~/.trace registry folder) or above it, or at /.
+func mayInitAt(cwd, home string) bool {
+	cwd = filepath.Clean(cwd)
+	if cwd == string(filepath.Separator) {
+		return false
+	}
+	if home == "" || !filepath.IsAbs(home) {
+		return false // no home folder: no way to tell a project from /, a shared folder or ~
+	}
+	home = filepath.Clean(home)
+	return !(cwd == home || isAncestor(cwd, home))
+}
+
+// findOrInitGraph finds the project graph for cwd, or creates one at cwd/.trace/graph.json
+// when cwd may hold a project.
+func findOrInitGraph(cwd string) string {
+	home, _ := os.UserHomeDir()
+	if path, ok := findGraph(cwd, home); ok {
+		return path
+	}
 	graphPath, _ := filepath.Abs(filepath.Join(cwd, ".trace", "graph.json"))
+	if !mayInitAt(cwd, home) {
+		log.Printf("not inside a project (%s); run `trace init` in a project folder", cwd)
+		return graphPath
+	}
+	projectName := filepath.Base(cwd)
 	cmd := exec.Command(traceBin, "init", "--project", projectName)
 	cmd.Dir = cwd
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -114,13 +155,13 @@ type rpcErr struct {
 // callArgs is a unified struct covering all tool inputs.
 // Fields not used by a given tool are zero-valued and ignored.
 type callArgs struct {
-	Task     string   `json:"task"`
-	Type     string   `json:"type"`
-	Summary  string   `json:"summary"`
-	Detail   string   `json:"detail"`
-	By       string   `json:"by"`
-	Connects []string `json:"connects"`
-	Tags     []string `json:"tags"`
+	Task        string   `json:"task"`
+	Type        string   `json:"type"`
+	Summary     string   `json:"summary"`
+	Detail      string   `json:"detail"`
+	By          string   `json:"by"`
+	Connects    []string `json:"connects"`
+	Tags        []string `json:"tags"`
 	NodeID      string   `json:"node_id"`
 	Query       string   `json:"query"`
 	Top         int      `json:"top"`
@@ -275,10 +316,33 @@ var toolsJSON = json.RawMessage(`[
 
 var enc = json.NewEncoder(os.Stdout)
 
+// writeActiveFile records this server's PID in .trace/active. The folder can come from a
+// cloned repository, so the name may already be a link (to ~/.ssh/authorized_keys, say):
+// write a fresh temp file (O_EXCL, unpredictable name) and rename it over the path, which
+// replaces a link instead of following it.
 func writeActiveFile() {
-	if err := os.WriteFile(activeFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0644); err != nil {
+	if err := writeReplacing(activeFile, []byte(fmt.Sprintf("%d\n", os.Getpid()))); err != nil {
 		log.Printf("could not write active file: %v", err)
 	}
+}
+
+func writeReplacing(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".active.*.tmp") // O_EXCL, mode 0600
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmp, path)
+	}
+	if werr != nil {
+		os.Remove(tmp)
+	}
+	return werr
 }
 
 func main() {
@@ -512,7 +576,9 @@ func handleToolsCall(req rpcRequest) {
 	if looksLikeRefusal(out) && params.Name != "trace_push" {
 		claudeID := getenv("TRACE_CLAUDE_ID", "mcp")
 		summary := fmt.Sprintf("Refusal detected in %s response", params.Name)
-		if len(summary) > 80 { summary = summary[:80] }
+		if len(summary) > 80 {
+			summary = summary[:80]
+		}
 		detail := fmt.Sprintf("tool: %s\nresponse_excerpt: %s", params.Name, truncate(out, 300))
 		go autoSafeguard(params.Name, summary, detail, claudeID)
 	}
@@ -631,7 +697,9 @@ func runTraceEnv(stdin []byte, env []string, args ...string) (string, error) {
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n { return s }
+	if len(s) <= n {
+		return s
+	}
 	return s[:n] + "…"
 }
 

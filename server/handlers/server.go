@@ -26,6 +26,7 @@ type Mailer interface {
 type Payments interface {
 	CheckoutURL(ctx context.Context, c billing.Checkout) (string, error)
 	PortalURL(ctx context.Context, customerID, returnURL string) (string, error)
+	Subscription(ctx context.Context, id string) (billing.Sub, error)
 }
 
 // Server carries everything the handlers need.
@@ -37,8 +38,10 @@ type Server struct {
 	Signer *models.Signer
 	// AuthLimit caps /auth/* per IP; nil means 20 a minute.
 	AuthLimit *middleware.RateLimit
-	Cfg       config.Config
-	Now       func() time.Time // nil means time.Now
+	// APILimit caps /billing (not the webhook), /license and /admin per IP; nil means 60 a minute.
+	APILimit *middleware.RateLimit
+	Cfg      config.Config
+	Now      func() time.Time // nil means time.Now
 }
 
 func (s *Server) now() time.Time {
@@ -51,7 +54,7 @@ func (s *Server) now() time.Time {
 // Routes returns the API router.
 func (s *Server) Routes() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.Recover, middleware.Log, middleware.SecurityHeaders, middleware.CORS(s.Cfg.SiteOrigin))
+	r.Use(middleware.Recover, middleware.Log, middleware.SecurityHeaders, middleware.CORS(s.Cfg.SiteOrigin), middleware.RequireJSON)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) { httpx.Error(w, http.StatusNotFound, "Not found.") })
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusMethodNotAllowed, "Method not allowed.")
@@ -60,6 +63,10 @@ func (s *Server) Routes() http.Handler {
 	limit := s.AuthLimit
 	if limit == nil {
 		limit = middleware.NewRateLimit(20, time.Minute, s.Cfg.TrustProxy)
+	}
+	api := s.APILimit
+	if api == nil {
+		api = middleware.NewRateLimit(60, time.Minute, s.Cfg.TrustProxy)
 	}
 
 	r.Get("/healthz", s.Health)
@@ -70,18 +77,21 @@ func (s *Server) Routes() http.Handler {
 		r.Post("/logout", s.Logout)
 		r.With(user).Get("/me", s.Me)
 		r.With(user).Post("/refresh", s.Refresh)
+		r.With(user).Post("/logout-all", s.LogoutAll)
 	})
 	r.Route("/billing", func(r chi.Router) {
-		r.With(user).Post("/checkout", s.Checkout)
-		r.With(user).Post("/portal", s.Portal)
+		r.With(api.Handler, user).Post("/checkout", s.Checkout)
+		r.With(api.Handler, user).Post("/portal", s.Portal)
 		r.Post("/webhook", s.Webhook)
 	})
 	r.Route("/license", func(r chi.Router) {
+		r.Use(api.Handler)
 		r.Post("/activate", s.Activate)
 		r.Get("/validate", s.Validate)
 		r.With(user).Post("/revoke", s.Revoke)
 	})
 	r.Route("/admin", func(r chi.Router) {
+		r.Use(api.Handler)
 		r.Use(middleware.RequireAdmin(s.Cfg.AdminSecret))
 		r.Get("/users", s.AdminUsers)
 		r.Get("/stats", s.AdminStats)

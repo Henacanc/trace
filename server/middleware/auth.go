@@ -24,6 +24,11 @@ const (
 	issuer     = "trace"
 )
 
+// MinSecretLen is the shortest signing key Tokens will use (config enforces the same).
+const MinSecretLen = 32
+
+var errWeakSecret = errors.New("middleware: token secret shorter than 32 bytes")
+
 // ErrNoSession is models.ErrNoSession, which Sessions returns for a dead session.
 var ErrNoSession = models.ErrNoSession
 
@@ -52,6 +57,9 @@ type Claims struct {
 
 // Issue signs a token for user with session id jti. It returns the token and its expiry.
 func (t Tokens) Issue(user models.User, jti string) (string, time.Time, error) {
+	if len(t.Secret) < MinSecretLen {
+		return "", time.Time{}, errWeakSecret
+	}
 	now := t.now()
 	exp := now.Add(SessionTTL)
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{
@@ -67,6 +75,9 @@ func (t Tokens) Issue(user models.User, jti string) (string, time.Time, error) {
 
 // Parse checks the signature, algorithm, issuer and expiry, and returns (userID, jti).
 func (t Tokens) Parse(token string) (string, string, error) {
+	if len(t.Secret) < MinSecretLen {
+		return "", "", ErrNoSession
+	}
 	claims := &jwt.RegisteredClaims{}
 	_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (any, error) { return t.Secret, nil },
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
@@ -147,15 +158,15 @@ func RequireAdmin(secret string) func(http.Handler) http.Handler {
 	}
 }
 
-// SessionCookie carries the token for the website: HttpOnly, Lax (site and API are
-// the same site), Secure except on localhost.
+// SessionCookie carries the token for the website: HttpOnly, SameSite=Strict (site and
+// API are the same site), Secure except on localhost.
 func SessionCookie(token string, expires time.Time, secure bool) *http.Cookie {
 	return &http.Cookie{Name: CookieName, Value: token, Path: "/", Expires: expires,
-		HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode}
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode}
 }
 
 // ClearCookie removes the session cookie.
 func ClearCookie(secure bool) *http.Cookie {
 	return &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode}
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode}
 }

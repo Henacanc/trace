@@ -1,9 +1,15 @@
 package handlers
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+	"trace-server/middleware"
 )
 
 func TestStripeRefAcceptsIDObjectOrNull(t *testing.T) {
@@ -77,5 +83,65 @@ func TestActivateKeyOfEndedSubscriptionAndUnknownKey(t *testing.T) {
 	e.do("POST", "/license/activate", map[string]any{"license_key": unknown}).want(t, 400)
 	if b := e.do("GET", "/license/validate", nil, "X-License-Key", unknown).want(t, 200).body; b["reason"] != "invalid" {
 		t.Fatalf("%v", b)
+	}
+}
+
+// CSRF defense in depth (beside SameSite=Strict and exact-origin CORS): every POST must
+// be JSON. A cross-site HTML form can only send text/plain, urlencoded or multipart
+// without a CORS preflight, which only the site's own origin passes.
+func TestPostsMustBeJSON(t *testing.T) {
+	e := newEnv(t)
+	tok := e.signIn("a@example.com")
+	paths := []string{"/auth/signup", "/auth/verify", "/auth/refresh", "/auth/logout", "/auth/logout-all", "/billing/checkout",
+		"/billing/portal", "/billing/webhook", "/license/activate", "/license/revoke"}
+	for _, ct := range []string{"text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", ""} {
+		for _, p := range paths {
+			r := httptest.NewRequest("POST", p, strings.NewReader(`{"email":"a@example.com"}`))
+			if ct != "" {
+				r.Header.Set("Content-Type", ct)
+			}
+			r.Header.Set("Cookie", "trace_session="+tok)
+			w := httptest.NewRecorder()
+			e.h.ServeHTTP(w, r)
+			if w.Code != http.StatusUnsupportedMediaType {
+				t.Errorf("POST %s as %q: want 415, got %d %s", p, ct, w.Code, w.Body)
+			}
+		}
+	}
+	// JSON with parameters is fine.
+	e.do("POST", "/auth/signup", map[string]any{"email": "b@example.com"}, "Content-Type", "application/json; charset=utf-8").want(t, 200)
+	// The session wasn't touched by any of the refused requests.
+	e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+tok).want(t, 200)
+}
+
+// The JWT signing key and the sign-in code hash key are different keys (one secret, two
+// derived uses), so nothing produced for one job can be replayed into the other.
+func TestCodeHashDoesNotUseTheJWTKeyDirectly(t *testing.T) {
+	e := newEnv(t)
+	s := e.srv
+	m := hmac.New(sha256.New, s.Cfg.JWTSecret)
+	m.Write([]byte("a@example.com\x00123456"))
+	if hmac.Equal(m.Sum(nil), s.codeHash("a@example.com", "123456")) {
+		t.Fatal("code hashes are keyed with the raw JWT secret")
+	}
+	if hmac.Equal(s.codeHash("a@example.com", "123456"), s.codeHash("a@example.com", "123457")) {
+		t.Fatal("different codes must hash differently")
+	}
+}
+
+// /billing, /license and /admin are rate limited per client too (the webhook isn't:
+// Stripe sends from many addresses and every event is signature-checked).
+func TestNonAuthRoutesAreRateLimited(t *testing.T) {
+	e := newEnv(t)
+	e.srv.APILimit = middleware.NewRateLimit(2, time.Minute, false)
+	e.h = e.srv.Routes()
+	e.do("GET", "/license/validate?key=x", nil)
+	e.do("GET", "/admin/stats", nil)
+	e.do("POST", "/billing/portal", nil).want(t, 429)
+	e.do("POST", "/license/activate", map[string]any{"key": "x"}).want(t, 429)
+	for i := 0; i < 3; i++ {
+		if r := e.do("POST", "/billing/webhook", `{}`, "Stripe-Signature", "t=1,v1=00"); r.Code == 429 {
+			t.Fatal("the Stripe webhook must not be rate limited")
+		}
 	}
 }

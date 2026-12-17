@@ -35,8 +35,16 @@ Pages use root-relative paths, so serve `site/` as the web root.
 
   Errors: any non-2xx with `{ "error": "message shown to the person" }`.
   Host the API on the same site as the pages (e.g. `api.usetrace.dev` next to `usetrace.dev`):
-  the session cookie is `SameSite=Lax`, so a different domain would never receive it.
+  the session cookie is `SameSite=Strict`, so a different domain would never receive it.
   Set the server's `SITE_ORIGIN` to the pages' exact origin for CORS.
+- **Content-Security-Policy.** Every page carries a CSP `<meta>` tag: scripts and styles only
+  from the site (plus the hash of the one-line inline script), API calls only to `'self'` and
+  `https://api.usetrace.dev`. If `authEndpoint` points anywhere else, change `connect-src` in
+  all four pages to match, or sign-in is blocked. Editing that inline script changes its hash.
+  A `<meta>` CSP can't stop framing; have the host send these headers on every page:
+  `Content-Security-Policy: frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Strict-Transport-Security: max-age=63072000; includeSubDomains`.
   GitHub and Google sign-in are hidden (`hidden` on `.oauth` and `.divider`) until the server
   has OAuth; `assets/auth.js` still has the redirect code for `/auth/oauth/{provider}`.
 - **Ship the desktop app.** The pages present the app as part of every plan, but

@@ -27,39 +27,66 @@ struct ProjectEntry {
     icon: Option<String>,    // single emoji
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
+    /// Fields another version or the app wrote; kept on rewrite.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
 struct Registry {
+    #[serde(default)]
     projects: Vec<ProjectEntry>,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
-fn registry_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".trace").join("projects.json")
+/// The home folder, when HOME is set to an absolute path. Never a fallback to the working
+/// folder: that is whatever repository the command runs in.
+fn home_dir() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    home.is_absolute().then_some(home)
 }
 
-fn read_registry() -> Registry {
-    let path = registry_path();
-    if !path.exists() {
-        return Registry::default();
+/// ~/.trace: the project registry and the app's config.
+fn trace_home() -> Option<PathBuf> { home_dir().map(|h| h.join(".trace")) }
+
+fn registry_path() -> Option<PathBuf> { trace_home().map(|d| d.join("projects.json")) }
+
+/// Creates `dir` and its missing parents; new ones are private (0700) on Unix.
+fn create_private_dir(dir: &Path) -> Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir).with_context(|| format!("Failed to create {}", dir.display()))
+}
+
+/// The registry, or an error when it exists but can't be read: an unreadable registry must
+/// never be treated as empty, or the next write would wipe it.
+fn read_registry(path: &Path) -> Result<Registry> {
+    match fs::read_to_string(path) {
+        Ok(s) => serde_json::from_str(&s)
+            .with_context(|| format!("{} isn't valid JSON; fix or remove it", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
+        Err(e) => Err(e).with_context(|| format!("Failed to read {}", path.display())),
     }
-    fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
 }
 
-fn write_registry(reg: &Registry) {
-    let path = registry_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_string_pretty(reg) {
-        let tmp = path.with_extension("tmp");
-        if fs::write(&tmp, json).is_ok() {
-            let _ = fs::rename(&tmp, &path);
+/// Read-modify-write of the registry under its lock. A registry problem never fails the
+/// command that triggered it (init, push): it is reported and the registry left as it was.
+fn with_registry(change: impl FnOnce(&mut Registry) -> bool) {
+    let run = || -> Result<()> {
+        let path = registry_path().context("HOME is not set, so the project isn't listed in ~/.trace/projects.json")?;
+        create_private_dir(path.parent().unwrap_or(Path::new("/")))?;
+        let _lock = FileLock::acquire(&path.with_file_name(".projects.lock"))?;
+        let mut reg = read_registry(&path)?;
+        if change(&mut reg) {
+            write_atomic(&path, serde_json::to_string_pretty(&reg)?.as_bytes())?;
         }
+        Ok(())
+    };
+    if let Err(e) = run() {
+        eprintln!("warning: project registry not updated: {e:#}");
     }
 }
 
@@ -68,7 +95,7 @@ fn register_project(name: &str, proj_path: &str, graph: &str) {
 }
 
 fn register_project_with_parent(name: &str, proj_path: &str, graph: &str, parent: Option<String>) {
-    let mut reg = read_registry();
+    with_registry(|reg| {
     if let Some(entry) = reg.projects.iter_mut().find(|e| e.path == proj_path) {
         entry.last_active = now_iso();
         if parent.is_some() && entry.parent.is_none() {
@@ -84,9 +111,11 @@ fn register_project_with_parent(name: &str, proj_path: &str, graph: &str, parent
             color: None,
             icon: None,
             description: None,
+            extra: Default::default(),
         });
     }
-    write_registry(&reg);
+    true
+    });
 }
 
 /// Scan immediate subdirectories of `dir` for .trace/graph.json subprojects.
@@ -118,11 +147,10 @@ fn scan_subprojects(dir: &str) {
 }
 
 fn update_last_active(graph: &str) {
-    let mut reg = read_registry();
-    if let Some(entry) = reg.projects.iter_mut().find(|e| e.graph == graph) {
-        entry.last_active = now_iso();
-        write_registry(&reg);
-    }
+    with_registry(|reg| match reg.projects.iter_mut().find(|e| e.graph == graph) {
+        Some(entry) => { entry.last_active = now_iso(); true }
+        None => false,
+    });
 }
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -233,7 +261,7 @@ fn default_schema_version() -> String {
 #[derive(Debug, Serialize, Deserialize)]
 struct Graph {
     meta: GraphMeta,
-    nodes: HashMap<String, Node>,
+    nodes: std::collections::BTreeMap<String, Node>,
 }
 
 #[derive(Serialize)]
@@ -342,6 +370,10 @@ enum Commands {
         port: u16,
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
+        /// Listen on a non-loopback address. The API has no authentication: anyone who can
+        /// reach the port can read and write the graph.
+        #[arg(long)]
+        allow_remote: bool,
     },
     /// Score nodes against a task (keyword overlap + recency + connectivity)
     Score {
@@ -363,24 +395,66 @@ enum Commands {
 /// Walk up from CWD looking for `.trace/graph.json`.
 /// Falls back to legacy `graph.json` in the same directory.
 /// Returns `CWD/.trace/graph.json` if nothing is found.
+/// The graph to use: TRACE_GRAPH when set; else the nearest .trace/graph.json (or legacy
+/// graph.json) from the working folder up, stopping below the home folder and skipping
+/// graphs another user owns; else a new one in the working folder.
 fn find_graph_path() -> PathBuf {
+    if let Some(explicit) = std::env::var_os("TRACE_GRAPH").filter(|v| !v.is_empty()) {
+        return PathBuf::from(explicit);
+    }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut dir: &Path = &cwd;
+    let home = home_dir();
+    let me = home.as_deref().and_then(owner_of);
+    find_graph_in(&cwd, home.as_deref(), me).unwrap_or_else(|| cwd.join(".trace").join("graph.json"))
+}
+
+/// The walk behind find_graph_path. The home folder and its ancestors are never searched:
+/// ~/.trace holds the registry, and nothing above home is this user's project (a graph
+/// planted in /tmp or /home would otherwise be read, and written, by every command run
+/// below it). Without a home folder only `cwd` itself is searched.
+fn find_graph_in(cwd: &Path, home: Option<&Path>, me: Option<u32>) -> Option<PathBuf> {
+    let mut dir = cwd;
     loop {
-        let new_path = dir.join(".trace").join("graph.json");
-        if new_path.exists() {
-            return new_path;
+        match home {
+            Some(h) if h.starts_with(dir) => return None,
+            None if dir != cwd => return None,
+            _ => {}
         }
-        let legacy = dir.join("graph.json");
-        if legacy.exists() {
-            return legacy;
+        for candidate in [dir.join(".trace").join("graph.json"), dir.join("graph.json")] {
+            if is_my_graph(&candidate, me) {
+                return Some(candidate);
+            }
         }
-        match dir.parent() {
-            Some(p) => dir = p,
-            None => break,
+        dir = dir.parent()?;
+    }
+}
+
+/// A regular file that, with its folder, belongs to `me` (Unix). Another user's graph in a
+/// shared folder is never picked up.
+fn is_my_graph(path: &Path, me: Option<u32>) -> bool {
+    let Ok(meta) = fs::metadata(path) else { return false };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let folder = path.parent().and_then(|p| fs::symlink_metadata(p).ok());
+        match me {
+            Some(uid) => meta.uid() == uid && folder.is_some_and(|f| f.uid() == uid),
+            None => true, // no home: only the working folder itself is searched
         }
     }
-    cwd.join(".trace").join("graph.json")
+    #[cfg(not(unix))]
+    { let _ = me; true }
+}
+
+/// Who owns `path` (the home folder stands in for "this user": no unsafe getuid needed).
+fn owner_of(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    { use std::os::unix::fs::MetadataExt; fs::metadata(path).ok().map(|m| m.uid()) }
+    #[cfg(not(unix))]
+    { let _ = path; Some(0) }
 }
 
 fn migrate_graph_types(content: &str) -> String {
@@ -399,61 +473,122 @@ fn load_graph(path: &Path) -> Result<Graph> {
             path.display()
         );
     }
-    let content = fs::read_to_string(path)
+    // A graph can come from a cloned repository: never read an arbitrarily large one.
+    const MAX_GRAPH_BYTES: u64 = 256 << 20;
+    let mut content = String::new();
+    if fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_GRAPH_BYTES {
+        bail!("{} is too large (over {} MiB)", path.display(), MAX_GRAPH_BYTES >> 20);
+    }
+    fs::File::open(path).and_then(|f| f.take(MAX_GRAPH_BYTES + 1).read_to_string(&mut content))
         .with_context(|| format!("Failed to read {}", path.display()))?;
+    if content.len() as u64 > MAX_GRAPH_BYTES {
+        bail!("{} is too large (over {} MiB)", path.display(), MAX_GRAPH_BYTES >> 20);
+    }
     let content = migrate_graph_types(&content);
     serde_json::from_str(&content)
         .with_context(|| format!("Failed to parse {}", path.display()))
 }
 
 /// Held from load to save by every command that changes the graph, so agents pushing at
-/// the same moment can't overwrite each other's nodes. It's a lock file next to the graph;
-/// one left behind by a crashed process (older than 30 s) is taken over.
-struct GraphLock { path: PathBuf }
+/// the same moment can't overwrite each other's nodes. It is an OS file lock (flock /
+/// LockFileEx) on `.graph.lock` next to the graph, shared with the desktop app. The kernel
+/// drops it when its holder exits, so a crashed process never leaves it stuck, and the file
+/// is never deleted (deleting it could pull it out from under the next holder).
+struct GraphLock;
 
 impl GraphLock {
-    fn acquire(graph: &Path) -> Result<Self> {
+    fn acquire(graph: &Path) -> Result<FileLock> { FileLock::acquire(&graph.with_file_name(".graph.lock")) }
+}
+
+/// An OS lock on `path`, held until dropped.
+struct FileLock { _file: fs::File }
+
+impl FileLock {
+    fn acquire(path: &Path) -> Result<Self> {
         use std::time::{Duration, Instant};
-        let path = graph.with_file_name(".graph.lock");
+        let path = path.to_path_buf();
+        let mut opts = fs::OpenOptions::new();
+        opts.read(true).write(true).create(true).truncate(false);
+        // Never follow a link a cloned repo planted at .trace/.graph.lock (it would create
+        // a file wherever it points), and never block opening a FIFO.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        let file = opts.open(&path)
+            .and_then(|f| if f.metadata()?.is_file() { Ok(f) } else {
+                Err(std::io::Error::other("not a regular file"))
+            })
+            .with_context(|| format!("Failed to open lock {}", path.display()))?;
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(mut f) => {
-                    let _ = write!(f, "{}", std::process::id());
-                    return Ok(Self { path });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = fs::metadata(&path).and_then(|m| m.modified()).ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age > Duration::from_secs(30));
-                    if stale { let _ = fs::remove_file(&path); continue; }
-                    if Instant::now() > deadline {
-                        bail!("{} is held by another trace command. If none is running, delete that file.", path.display());
-                    }
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(e) => return Err(e).with_context(|| format!("Failed to create {}", path.display())),
+                Err(fs::TryLockError::WouldBlock) => {
+                    bail!("{} is held by another trace command; try again", path.display())
+                }
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(e).with_context(|| format!("Failed to lock {}", path.display()))
+                }
             }
         }
     }
 }
 
-impl Drop for GraphLock {
-    fn drop(&mut self) { let _ = fs::remove_file(&self.path); }
+/// Takes the next free node id. A counter at its limit is an error (never a wrap to
+/// node_000), and an id already in the graph is skipped, so a tampered or stale counter
+/// can't make a push replace an existing node.
+fn next_node_id(graph: &mut Graph) -> Result<String> {
+    // A budget, so a runaway or hostile writer (trace serve is reachable by any local
+    // process) can't grow the graph until every load and search crawls.
+    const MAX_NODES: usize = 200_000;
+    if graph.nodes.len() >= MAX_NODES {
+        bail!("this graph already has {MAX_NODES} nodes, the most trace keeps; start a new project");
+    }
+    loop {
+        let n = graph.meta.node_counter.checked_add(1)
+            .context("node counter is at its limit; this graph can't take more nodes")?;
+        graph.meta.node_counter = n;
+        let id = node_id(n);
+        if !graph.nodes.contains_key(&id) {
+            return Ok(id);
+        }
+    }
 }
 
 fn save_graph(graph: &Graph, path: &Path) -> Result<()> {
-    let content = serde_json::to_string_pretty(graph)?;
-    let pid = std::process::id();
-    let tmp = path.with_file_name(format!(".graph.{}.tmp", pid));
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(content.as_bytes()))
-        .with_context(|| format!("Failed to write {}", tmp.display()))?;
-    fs::rename(&tmp, path)
-        .with_context(|| format!("Failed to rename {} → {}", tmp.display(), path.display()))
+    write_atomic(path, serde_json::to_string_pretty(graph)?.as_bytes())
+}
+
+/// Writes a fresh temp file next to `path` and renames it over. create_new (O_EXCL) never
+/// follows or reuses an existing path, so a link planted next to the file can't redirect
+/// the write; a clash just picks another name.
+fn write_atomic(path: &Path, content: &[u8]) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    for _ in 0..16 {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos()).unwrap_or(0);
+        let tmp = path.with_file_name(format!(".{stem}.{}.{}.{nanos:x}.tmp",
+            std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(content).and_then(|_| f.sync_all()) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e).with_context(|| format!("Failed to write {}", tmp.display()));
+                }
+                return fs::rename(&tmp, path).map_err(|e| {
+                    let _ = fs::remove_file(&tmp);
+                    anyhow::Error::new(e).context(format!("Failed to rename {} → {}", tmp.display(), path.display()))
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("Failed to write {}", tmp.display())),
+        }
+    }
+    bail!("Failed to create a temp file next to {}", path.display())
 }
 
 fn now_iso() -> String {
@@ -486,6 +621,15 @@ fn node_id(counter: u64) -> String {
 // ── Commands ──────────────────────────────────────────────────────────────────
 
 fn cmd_init(project: &str, path: &Path, force: bool) -> Result<()> {
+    // Never the home folder or above: the graph would land in ~/.trace (the registry
+    // folder), or every project below would find it.
+    let proj_dir = path.parent().and_then(Path::parent).map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+    if let (Some(home), Some(proj)) = (home_dir(), proj_dir.as_deref()) {
+        let home = home.canonicalize().unwrap_or(home);
+        if home.starts_with(proj) {
+            bail!("Not creating a project at {} (your home folder or above). Run trace init inside a project folder.", proj.display());
+        }
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("Failed to create directory {}", parent.display()))?;
@@ -506,15 +650,16 @@ fn cmd_init(project: &str, path: &Path, force: bool) -> Result<()> {
             node_counter: 0,
             schema_version: "1".to_string(),
         },
-        nodes: HashMap::new(),
+        nodes: Default::default(),
     };
     save_graph(&graph, path)?;
     let abs_graph = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let abs_proj  = abs_graph.parent()
-        .and_then(|p| p.parent())
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| ".".to_string());
-    register_project(project, &abs_proj, &abs_graph.to_string_lossy());
+    // The registry is JSON text: a non-UTF-8 path can't be listed faithfully (LOSSYSTR-001).
+    let graph_str = abs_graph.to_str()
+        .with_context(|| format!("{} isn't valid UTF-8; can't list the project", abs_graph.display()))?
+        .to_string();
+    let abs_proj = abs_graph.parent().and_then(|p| p.parent()).and_then(Path::to_str).unwrap_or(".").to_string();
+    register_project(project, &abs_proj, &graph_str);
     // Also scan for subprojects in this directory
     scan_subprojects(&abs_proj);
     println!("Initialized Trace graph: {}", project);
@@ -562,8 +707,7 @@ fn cmd_push(
         }
     }
 
-    graph.meta.node_counter += 1;
-    let id = node_id(graph.meta.node_counter);
+    let id = next_node_id(&mut graph)?;
 
     if !created_by.is_empty() && !graph.meta.claudes.contains(&created_by.to_string()) {
         graph.meta.claudes.push(created_by.to_string());
@@ -687,7 +831,7 @@ fn score_for_task(node: &Node, tokens: &[&str], in_degree: &HashMap<String, usiz
 fn cmd_request(query: &str, top_n: usize, full: bool, path: &Path) -> Result<()> {
     let graph = load_graph(path)?;
     let lowered = query.to_lowercase();
-    let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let tokens = query_tokens(&lowered);
 
     if tokens.is_empty() {
         bail!("Query cannot be empty");
@@ -801,8 +945,7 @@ fn cmd_handoff(from_claude: &str, to_claude: &str, path: &Path) -> Result<()> {
         graph.meta.claudes.push(to_claude.to_string());
     }
 
-    graph.meta.node_counter += 1;
-    let id = node_id(graph.meta.node_counter);
+    let id = next_node_id(&mut graph)?;
 
     let detail = if transferred.is_empty() {
         format!(
@@ -880,7 +1023,7 @@ fn cmd_reset(keep_meta: bool, confirm: bool, path: &Path) -> Result<()> {
                 node_counter: 0,
                 schema_version: "1".to_string(),
             },
-            nodes: HashMap::new(),
+            nodes: Default::default(),
         };
         save_graph(&new_graph, path)?;
         println!("Reset graph: {} ({} nodes removed)", project, removed);
@@ -934,7 +1077,7 @@ fn cmd_score(task: &str, top_n: usize, path: &Path) -> Result<()> {
         return Ok(());
     }
     let lowered = task.to_lowercase();
-    let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let tokens = query_tokens(&lowered);
     let in_degree = precompute_in_degree(&graph);
 
     let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
@@ -960,7 +1103,7 @@ fn cmd_context(task: &str, path: &Path) -> Result<()> {
 
     // Warm layer: top 5 by task score, excluding hot nodes
     let lowered = task.to_lowercase();
-    let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let tokens = query_tokens(&lowered);
     let in_degree = precompute_in_degree(&graph);
     let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
         .filter(|n| !hot_ids.contains(n.id.as_str()))
@@ -1034,14 +1177,62 @@ fn url_decode(s: &str) -> String {
 fn http_response(status: u16, body: String) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
     let len = body.len();
     let ct: tiny_http::Header = "Content-Type: application/json".parse().unwrap();
-    let cors: tiny_http::Header = "Access-Control-Allow-Origin: *".parse().unwrap();
+    let nosniff: tiny_http::Header = "X-Content-Type-Options: nosniff".parse().unwrap();
     tiny_http::Response::new(
         tiny_http::StatusCode(status),
-        vec![ct, cors],
+        vec![ct, nosniff],
         std::io::Cursor::new(body.into_bytes()),
         Some(len),
         None,
     )
+}
+
+/// `{"error": msg}`, escaped.
+fn json_error(msg: impl std::fmt::Display) -> String {
+    serde_json::json!({ "error": msg.to_string() }).to_string()
+}
+
+/// Refuses what a web page could send. The API is for local agents and tools, which send
+/// no Origin header; every browser request from a page carries one (or "null"), and the
+/// default CORS rules don't stop a "simple" cross-site POST from being delivered. The Host
+/// must be localhost or an IP literal, so a DNS-rebinding page (Host: its own domain) can't
+/// read the answers either. POST bodies must be declared JSON.
+fn refuse_browser(request: &tiny_http::Request, method: &str) -> Option<(u16, String)> {
+    let header = |name: &str| request.headers().iter()
+        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str().trim().to_string());
+    if header("Origin").is_some() || header("Sec-Fetch-Site").is_some_and(|v| v != "none" && v != "same-origin") {
+        return Some((403, json_error("Browser requests are not accepted; the API is for local tools.")));
+    }
+    let host = header("Host").unwrap_or_default();
+    if !host_is_local(&host) {
+        return Some((403, json_error("Host must be localhost or an IP address.")));
+    }
+    if method == "POST" {
+        let ct = header("Content-Type").unwrap_or_default().to_ascii_lowercase();
+        if ct.split(';').next().map(str::trim) != Some("application/json") {
+            return Some((415, json_error("Send Content-Type: application/json.")));
+        }
+    }
+    None
+}
+
+/// localhost or an IP literal, with an optional port. Not a DNS name, which a rebinding
+/// attacker could point at 127.0.0.1.
+fn host_is_local(host: &str) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        match rest.split_once(']') { Some((v6, _)) => return v6.parse::<std::net::Ipv6Addr>().is_ok(), None => return false }
+    } else {
+        host.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h)
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok()
+}
+
+/// A query's words, capped so a huge query can't tie up the single-threaded server.
+fn query_tokens(lowered: &str) -> Vec<&str> {
+    const MAX_TOKENS: usize = 32;
+    const MAX_TOKEN_LEN: usize = 64;
+    lowered.split_whitespace().filter(|t| t.len() <= MAX_TOKEN_LEN).take(MAX_TOKENS).collect()
 }
 
 // ── HTTP route handlers ───────────────────────────────────────────────────────
@@ -1080,8 +1271,7 @@ fn route_push(request: &mut tiny_http::Request, path: &Path) -> Result<String> {
             bail!("Node '{}' not found", conn);
         }
     }
-    graph.meta.node_counter += 1;
-    let id = node_id(graph.meta.node_counter);
+    let id = next_node_id(&mut graph)?;
     if !created_by.is_empty() && !graph.meta.claudes.contains(&created_by) {
         graph.meta.claudes.push(created_by.clone());
     }
@@ -1114,7 +1304,7 @@ fn route_context(url: &str, path: &Path) -> Result<String> {
     let hot_ids: std::collections::HashSet<&str> = hot.iter().map(|n| n.id.as_str()).collect();
 
     let lowered = task.to_lowercase();
-    let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let tokens = query_tokens(&lowered);
     let in_degree = precompute_in_degree(&graph);
     let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
         .filter(|n| !hot_ids.contains(n.id.as_str()))
@@ -1159,11 +1349,11 @@ fn route_node(endpoint: &str, path: &Path) -> Result<String> {
 fn route_search(url: &str, path: &Path) -> Result<String> {
     let params = parse_query(url);
     let query = params.get("q").cloned().unwrap_or_default();
-    let top_n: usize = params.get("top").and_then(|s| s.parse().ok()).unwrap_or(5);
+    let top_n: usize = params.get("top").and_then(|s| s.parse().ok()).unwrap_or(5).min(100);
 
     let graph = load_graph(path)?;
     let lowered = query.to_lowercase();
-    let tokens: Vec<&str> = lowered.split_whitespace().collect();
+    let tokens = query_tokens(&lowered);
     let in_degree = precompute_in_degree(&graph);
 
     let mut scored: Vec<(u64, &Node)> = graph.nodes.values()
@@ -1194,6 +1384,7 @@ fn route_handoff(request: &mut tiny_http::Request, path: &Path) -> Result<String
     request.as_reader().take(MAX_BODY).read_to_string(&mut body)?;
     let req: HandoffReq = serde_json::from_str(&body).context("Invalid JSON body")?;
 
+    let _lock = GraphLock::acquire(path)?;
     let mut graph = load_graph(path)?;
     let now = now_iso();
 
@@ -1210,8 +1401,7 @@ fn route_handoff(request: &mut tiny_http::Request, path: &Path) -> Result<String
     if !graph.meta.claudes.contains(&req.to) && graph.meta.claudes.len() < 100 {
         graph.meta.claudes.push(req.to.clone());
     }
-    graph.meta.node_counter += 1;
-    let id = node_id(graph.meta.node_counter);
+    let id = next_node_id(&mut graph)?;
 
     let summary = if req.summary.is_empty() {
         format!("Handoff {} → {}", req.from, req.to)
@@ -1265,8 +1455,13 @@ fn route_status(path: &Path) -> Result<String> {
 
 // ── serve command ─────────────────────────────────────────────────────────────
 
-fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
-    let addr = format!("{}:{}", host, port);
+fn cmd_serve(port: u16, host: &str, allow_remote: bool, graph_path: &Path) -> Result<()> {
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    if !loopback && !allow_remote {
+        bail!("Not listening on {host}: the API has no authentication, so anyone on the network could read and write this graph. Use 127.0.0.1, or pass --allow-remote if you mean it.");
+    }
+    let addr = if host.contains(':') && !host.starts_with('[') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
     let server = tiny_http::Server::http(&addr)
         .map_err(|e| anyhow::anyhow!("Failed to bind {} — {}", addr, e))?;
 
@@ -1283,35 +1478,36 @@ fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
         let method = request.method().as_str().to_uppercase();
         let endpoint = strip_query(&url).to_string();
 
-        let (status, body) = match (method.as_str(), endpoint.as_str()) {
+        let (status, body) = if let Some(refused) = refuse_browser(&request, &method) { refused } else {
+        match (method.as_str(), endpoint.as_str()) {
             ("POST", "/api/push") => {
                 match route_push(&mut request, graph_path) {
                     Ok(j) => (200u16, j),
-                    Err(e) => (400, format!(r#"{{"error":"{}"}}"#, e)),
+                    Err(e) => (400, json_error(&e)),
                 }
             }
             ("GET", "/api/context") => {
                 match route_context(&url, graph_path) {
                     Ok(j) => (200, j),
-                    Err(e) => (500, format!(r#"{{"error":"{}"}}"#, e)),
+                    Err(e) => (500, json_error(&e)),
                 }
             }
             ("GET", p) if p.starts_with("/api/node/") => {
                 match route_node(&endpoint, graph_path) {
                     Ok(j) => (200, j),
-                    Err(e) => (404, format!(r#"{{"error":"{}"}}"#, e)),
+                    Err(e) => (404, json_error(&e)),
                 }
             }
             ("GET", "/api/search") => {
                 match route_search(&url, graph_path) {
                     Ok(j) => (200, j),
-                    Err(e) => (500, format!(r#"{{"error":"{}"}}"#, e)),
+                    Err(e) => (500, json_error(&e)),
                 }
             }
             ("POST", "/api/handoff") => {
                 match route_handoff(&mut request, graph_path) {
                     Ok(j) => (200, j),
-                    Err(e) => (400, format!(r#"{{"error":"{}"}}"#, e)),
+                    Err(e) => (400, json_error(&e)),
                 }
             }
             ("OPTIONS", _) => {
@@ -1320,7 +1516,7 @@ fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
             ("GET", "/api/status") => {
                 match route_status(graph_path) {
                     Ok(j) => (200, j),
-                    Err(e) => (500, format!(r#"{{"error":"{}"}}"#, e)),
+                    Err(e) => (500, json_error(&e)),
                 }
             }
             ("GET", "/api/nodes") => {
@@ -1338,13 +1534,14 @@ fn cmd_serve(port: u16, host: &str, graph_path: &Path) -> Result<()> {
                             .collect();
                         (200, serde_json::to_string(&list).unwrap_or_default())
                     }
-                    Err(e) => (500, format!(r#"{{"error":"{}"}}"#, e)),
+                    Err(e) => (500, json_error(&e)),
                 }
             }
             ("GET", "/" ) | ("GET", "/api") => {
                 (200, r#"{"name":"trace","version":"0.3.0","endpoints":["/api/push","/api/context","/api/node/:id","/api/nodes","/api/search","/api/handoff","/api/status"]}"#.to_string())
             }
             _ => (404, r#"{"error":"Not Found"}"#.to_string()),
+        }
         };
 
         if let Err(e) = request.respond(http_response(status, body)) {
@@ -1383,8 +1580,28 @@ fn main() -> Result<()> {
         Commands::Delete { node_id } => cmd_delete(&node_id, &path),
         Commands::Reset { keep_meta, confirm } => cmd_reset(keep_meta, confirm, &path),
         Commands::Export { format } => cmd_export(&format, &path),
-        Commands::Serve { port, host } => cmd_serve(port, &host, &path),
+        Commands::Serve { port, host, allow_remote } => cmd_serve(port, &host, allow_remote, &path),
         Commands::Score { task, top } => cmd_score(&task, top, &path),
         Commands::Context { task } => cmd_context(&task, &path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn another_users_graph_is_skipped() {
+        use std::os::unix::fs::MetadataExt;
+        let base = std::env::temp_dir().join(format!("trace-owner-{}", std::process::id()));
+        let proj = base.join("proj");
+        fs::create_dir_all(proj.join(".trace")).unwrap();
+        fs::write(proj.join(".trace/graph.json"), "{}").unwrap();
+        let mine = fs::metadata(&proj).unwrap().uid();
+        let home = Path::new("/nonexistent-home");
+        assert_eq!(find_graph_in(&proj, Some(home), Some(mine)), Some(proj.join(".trace/graph.json")));
+        assert_eq!(find_graph_in(&proj, Some(home), Some(mine.wrapping_add(1))), None, "someone else's graph");
+        let _ = fs::remove_dir_all(&base);
     }
 }

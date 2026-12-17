@@ -83,7 +83,11 @@ func run(ctx context.Context, migrateOnly bool) error {
 	}
 	errc := make(chan error, 1)
 	go func() {
-		log.Printf("trace-server listening on %s (site %s)", cfg.Addr, cfg.SiteOrigin)
+		ipMode := "the connection's address (TRUST_PROXY off)"
+		if cfg.TrustProxy {
+			ipMode = "X-Forwarded-For from a loopback or private-network proxy (TRUST_PROXY on)"
+		}
+		log.Printf("trace-server listening on %s (site %s); rate limits key on %s", cfg.Addr, cfg.SiteOrigin, ipMode)
 		errc <- httpSrv.ListenAndServe()
 	}()
 	select {

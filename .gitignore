@@ -1,6 +1,10 @@
 # Rust build artifacts
 /target
-Cargo.lock
+# Cargo.lock is committed: releases build with --locked.
+
+# Built MCP binaries (releases come from CI)
+/mcp/trace-mcp
+/mcp/synapse-mcp
 
 # Trace runtime data
 graph.json

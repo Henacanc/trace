@@ -86,3 +86,18 @@ func TestStripeErrorIsReturned(t *testing.T) {
 		t.Fatal("want an error")
 	}
 }
+
+func TestSubscriptionReadsStripesRecord(t *testing.T) {
+	s, _, path := fakeStripe(t, `{"id":"sub_1","object":"subscription","customer":"cus_1","status":"past_due",
+		"metadata":{"user_id":"u-1"},"current_period_end":1800000000,
+		"items":{"object":"list","data":[{"id":"si_1","object":"subscription_item","price":{"id":"price_pro","object":"price"}}]}}`)
+	got, err := s.Subscription(context.Background(), "sub_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *path != "/v1/subscriptions/sub_1" || got.ID != "sub_1" || got.Customer != "cus_1" || got.Status != "past_due" ||
+		got.UserID != "u-1" || !got.Has("price_pro") || got.Has("") || got.Has("price_other") ||
+		got.PeriodEnd == nil || got.PeriodEnd.Unix() != 1800000000 {
+		t.Fatalf("%s %+v", *path, got)
+	}
+}
