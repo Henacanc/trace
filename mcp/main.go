@@ -322,7 +322,7 @@ func buildInstructions() string {
 	statusOut, err := runTrace(nil, "status")
 	if err != nil {
 		log.Printf("trace status on init: %v", err)
-		return "Trace graph unavailable at startup — ensure trace is installed and TRACE_GRAPH points to an initialized graph.json."
+		return "Trace is active. No graph found in this directory.\nRun 'trace init --project <name>' to start tracking this project.\nYour tools: trace_push, trace_pull, trace_context, trace_status, trace_request, trace_handoff"
 	}
 	contextOut, err := runTrace(nil, "context", "--task", "")
 	if err != nil {
