@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
-use egui::{pos2, vec2, Align, Color32, FontId, Layout, Rect, RichText, Rounding, Sense, Stroke, Ui};
+use egui::{pos2, vec2, Align, Color32, FontId, Layout, Painter, Pos2, Rect, RichText, Rounding, Sense, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
+use crate::keymap;
 use crate::design::{lerp_color, semibold, ACTIVE, BG, HOVER, LINE, LINE_HI, RAISED, TX1, TX2, TX3, TX4};
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -27,6 +28,9 @@ pub struct AppConfig {
     pub sidebar_auto_hide: bool,
     #[serde(default = "default_true")]
     pub filter_auto_hide: bool,
+    /// Shortcut overrides only (action id -> "Ctrl+K", "" = unbound); see keymap.rs.
+    #[serde(default)]
+    pub keymap: std::collections::BTreeMap<String, String>,
     /// Keys owned by other tools (e.g. `plan`, read by trace-mcp); kept intact on save.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -48,6 +52,7 @@ impl Default for AppConfig {
             start_api_on_launch: false,
             sidebar_auto_hide:   true,
             filter_auto_hide:    true,
+            keymap:              Default::default(),
             extra:               serde_json::Map::new(),
         }
     }
@@ -99,7 +104,7 @@ const PANEL_H: f32 = 480.0;
 const PAD: f32 = 32.0;
 
 /// Settings as a centered panel over the dimmed app. Returns true when the user asks to close it.
-pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig) -> bool {
+pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig, projects: usize) -> bool {
     let state_id = egui::Id::new("settings_ui_state");
     let frame = ctx.frame_nr();
     let mut st = ctx.data(|d| d.get_temp::<UiState>(state_id))
@@ -190,8 +195,8 @@ pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig) -> bool {
                             let before = serde_json::to_string(&*config).unwrap_or_default();
                             match st.page {
                                 Page::General  => page_general(ui, config),
-                                Page::Keyboard => page_keyboard(ui),
-                                Page::About    => page_about(ui, config),
+                                Page::Keyboard => page_keyboard(ui, config),
+                                Page::About    => page_about(ui, config, projects),
                             }
                             if serde_json::to_string(&*config).unwrap_or_default() != before {
                                 save_config(config);
@@ -242,61 +247,295 @@ fn page_general(ui: &mut Ui, config: &mut AppConfig) {
         &mut config.filter_auto_hide);
 }
 
-fn page_keyboard(ui: &mut Ui) {
-    help(ui, "Shortcuts work in the graph view whenever a text field isn't focused.");
-    ui.add_space(20.0);
-    let rows: [(&[&str], &str); 5] = [
-        (&["Esc"],      "Close settings, or clear the selected node"),
-        (&["G"],        "Open settings"),
-        (&["F"],        "Fit the whole graph into view"),
-        (&["Space"],    "Reset zoom and centre the graph"),
-        (&["1", "7"],   "Toggle node type filters, in filter-bar order"),
-    ];
-    for (i, (keys, action)) in rows.iter().enumerate() {
-        if i > 0 { line(ui, 0.0); }
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(*action).font(FontId::proportional(14.5)).color(TX2));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (j, k) in keys.iter().rev().enumerate() {
-                    if j > 0 { ui.label(RichText::new("to").font(FontId::proportional(12.0)).color(TX4)); }
-                    keycap(ui, k);
+// ── Keyboard ──────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Default)]
+struct KeyState {
+    /// Action waiting for a new shortcut.
+    capturing: Option<keymap::Action>,
+    /// (action that took the shortcut, action that lost it, time) — shown under the row briefly.
+    moved: Option<(keymap::Action, keymap::Action, f64)>,
+}
+
+fn page_keyboard(ui: &mut Ui, config: &mut AppConfig) {
+    use keymap::Action;
+    let ctx = ui.ctx().clone();
+    let id = egui::Id::new("settings_keys");
+    let mut ks: KeyState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    let now = ctx.input(|i| i.time);
+
+    // A key press while recording becomes the new shortcut.
+    if let Some(action) = ks.capturing {
+        let events = ctx.input(|i| i.events.clone());
+        for e in events {
+            if let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = e {
+                let mods = keymap::Mods::from_egui(modifiers);
+                if keymap::is_reserved(key) {
+                    ks.capturing = None;
+                } else if matches!(key, egui::Key::Backspace | egui::Key::Delete) && !mods.any() {
+                    keymap::set(&mut config.keymap, action, None);
+                    ks.capturing = None;
+                } else {
+                    let taken = keymap::assign(&mut config.keymap, action, keymap::Binding { key, mods });
+                    ks.moved = taken.map(|from| (action, from, now));
+                    ks.capturing = None;
                 }
-            });
+                break;
+            }
+        }
+    }
+
+    let any_custom = Action::ALL.iter().any(|a| !keymap::is_default(&config.keymap, *a));
+    ui.horizontal(|ui| {
+        let w = ui.available_width();
+        ui.allocate_ui_with_layout(vec2(w - 150.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
+            help(ui, "Click a shortcut, then press the keys you want. Shortcuts only work in the graph view, never while you type.");
         });
-        ui.add_space(14.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if small_button(ui, "Reset all to default", any_custom).clicked() {
+                config.keymap.clear();
+                ks.capturing = None;
+                ks.moved = None;
+            }
+        });
+    });
+
+    let mut clicked_row = false;
+    for (title, filters) in [("Graph", false), ("Filters", true)] {
+        divider(ui);
+        section_label(ui, title);
+        if filters {
+            ui.add_space(6.0);
+            help(ui, "Show or hide one node type. Same order as the filter bar.");
+        }
+        ui.add_space(4.0);
+        for action in Action::ALL.into_iter().filter(|a| a.is_filter() == filters) {
+            clicked_row |= shortcut_row(ui, config, &mut ks, action, now);
+        }
+    }
+
+    divider(ui);
+    section_label(ui, "Always");
+    ui.add_space(4.0);
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Close settings and dialogs, or clear the selected node").font(FontId::proportional(14.5)).color(TX2));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(6.0); // line up with the keycaps inside the shortcut buttons above
+            keycap(ui, "Esc");
+            ui.add_space(8.0);
+            ui.label(RichText::new("Can't be changed").font(FontId::proportional(12.0)).color(TX4));
+        });
+    });
+
+    // Clicking anywhere else stops recording.
+    if ks.capturing.is_some() && !clicked_row && ctx.input(|i| i.pointer.any_pressed()) {
+        ks.capturing = None;
+    }
+    if ks.capturing.is_some() {
+        keymap::set_capturing(&ctx, true);
+        ctx.request_repaint();
+    }
+    if let Some((_, _, t)) = ks.moved { if now - t > 5.0 { ks.moved = None; } else { ctx.request_repaint(); } }
+    ctx.data_mut(|d| d.insert_temp(id, ks));
+}
+
+/// One action: label on the left, its shortcut (click to change) and a reset button on the right.
+/// Returns true when the shortcut button itself was pressed this frame.
+fn shortcut_row(ui: &mut Ui, config: &mut AppConfig, ks: &mut KeyState, action: keymap::Action, now: f64) -> bool {
+    let capturing = ks.capturing == Some(action);
+    let current = keymap::binding(&config.keymap, action);
+    let is_default = keymap::is_default(&config.keymap, action);
+    let mut pressed_here = false;
+
+    ui.add_space(9.0);
+    ui.horizontal(|ui| {
+        ui.set_min_height(28.0);
+        ui.label(RichText::new(action.label()).font(FontId::proportional(14.5)).color(TX2));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let resp = binding_button(ui, action, current, capturing);
+            if resp.is_pointer_button_down_on() || resp.clicked() { pressed_here = true; }
+            if resp.clicked() {
+                ks.capturing = if capturing { None } else { Some(action) };
+                ks.moved = None;
+            }
+            ui.add_space(6.0);
+            // Reset appears only when this shortcut differs from the default.
+            let def = action.default_binding().parts().join(" + ");
+            let r = reset_button(ui, !is_default && !capturing)
+                .on_hover_text(format!("Reset to default ({def})"));
+            if r.clicked() {
+                keymap::reset(&mut config.keymap, action);
+                ks.moved = None;
+            }
+        });
+    });
+
+    let note = if capturing {
+        Some(("Press the new shortcut. Esc cancels, Backspace leaves it unset.".to_string(), TX3))
+    } else if let Some((to, from, t)) = ks.moved {
+        (to == action && now - t <= 5.0).then(|| (format!("Moved from “{}”, which now has no shortcut.", from.label()), TX3))
+    } else { None };
+    if let Some((text, col)) = note {
+        ui.add_space(2.0);
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.label(RichText::new(text).font(FontId::proportional(12.0)).color(col));
+        });
+    }
+    ui.add_space(9.0);
+    pressed_here
+}
+
+fn binding_button(ui: &mut Ui, action: keymap::Action, current: Option<keymap::Binding>, capturing: bool) -> egui::Response {
+    let ctx = ui.ctx().clone();
+    let parts: Vec<String> = if capturing {
+        let held = keymap::Mods::from_egui(ctx.input(|i| i.modifiers)).labels();
+        if held.is_empty() { vec![] } else { held.into_iter().map(|s| format!("{s} +")).collect() }
+    } else {
+        current.map(|b| b.parts()).unwrap_or_default()
+    };
+    let font = semibold(12.0);
+    let caps: Vec<(String, f32)> = parts.iter()
+        .map(|p| { let w = ui.painter().layout_no_wrap(p.clone(), font.clone(), TX1).size().x; (p.clone(), (w + 16.0).max(26.0)) })
+        .collect();
+    let caps_w: f32 = caps.iter().map(|c| c.1).sum::<f32>() + 4.0 * caps.len().saturating_sub(1) as f32;
+    let empty_label = if capturing { "Press keys…" } else { "Not set" };
+    let empty_w = ui.painter().layout_no_wrap(empty_label.into(), FontId::proportional(12.5), TX3).size().x + 20.0;
+    let inner_w = if caps.is_empty() { empty_w } else { caps_w + if capturing { empty_w } else { 0.0 } };
+    let (rect, resp) = ui.allocate_exact_size(vec2(inner_w + 12.0, 32.0), Sense::click());
+    let resp = resp.on_hover_text(if capturing { "Recording…".to_string() } else { format!("Change shortcut for “{}”", action.label()) });
+
+    let hov = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered() || capturing, 0.12);
+    let press = ctx.animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
+    let r = rect.expand(press * 1.5);
+    let p = ui.painter();
+    // At rest only the keycaps show; the field appears on hover and while recording.
+    if hov > 0.01 {
+        p.rect_filled(r, 6.0, lerp_color(RAISED, HOVER, hov));
+        let border = if capturing {
+            let pulse = 0.55 + 0.45 * ((ctx.input(|i| i.time) * 4.0).sin() as f32 * 0.5 + 0.5);
+            Color32::from_white_alpha((pulse * 230.0) as u8)
+        } else { lerp_color(RAISED, LINE_HI, hov) };
+        p.rect_stroke(r, 6.0, Stroke::new(1.0_f32, border));
+    }
+
+    let mut x = rect.min.x + 6.0;
+    for (label, w) in &caps {
+        let cap = Rect::from_min_size(pos2(x, rect.center().y - 12.0), vec2(*w, 24.0));
+        paint_keycap(p, cap, label);
+        x += w + 4.0;
+    }
+    if caps.is_empty() || capturing {
+        let tx = if caps.is_empty() { rect.center().x } else { x + (empty_w - 4.0) / 2.0 };
+        p.text(pos2(tx, rect.center().y), egui::Align2::CENTER_CENTER, empty_label,
+            FontId::proportional(12.5), if capturing { TX2 } else { TX4 });
+    }
+    resp
+}
+
+/// Circular-arrow "reset to default" button. Takes no space-shifting when hidden, so rows stay aligned.
+fn reset_button(ui: &mut Ui, visible: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), if visible { Sense::click() } else { Sense::hover() });
+    let ctx = ui.ctx().clone();
+    let vis = ctx.animate_bool_with_time(resp.id.with("v"), visible, 0.15);
+    if vis < 0.01 { return resp; }
+    let hov = ctx.animate_bool_with_time(resp.id.with("h"), visible && resp.hovered(), 0.1);
+    let press = ctx.animate_bool_with_time(resp.id.with("p"), visible && resp.is_pointer_button_down_on(), 0.07);
+    let p = ui.painter();
+    if hov > 0.01 { p.rect_filled(rect.expand(press * 1.5), 6.0, lerp_color(RAISED, ACTIVE, hov).gamma_multiply(vis)); }
+    let c = rect.center();
+    let col = lerp_color(TX3, TX1, hov).gamma_multiply(vis);
+    let rad = 6.0 * (1.0 + press * 0.08);
+    // 300° arc with an arrowhead at its open end
+    let pts: Vec<Pos2> = (0..=24).map(|i| {
+        let a = -1.2 + (i as f32 / 24.0) * 5.25;
+        c + vec2(a.cos(), a.sin()) * rad
+    }).collect();
+    p.add(egui::Shape::line(pts.clone(), Stroke::new(1.5_f32, col)));
+    let tip = pts[0];
+    p.line_segment([tip, tip + vec2(-0.5, -4.0)], Stroke::new(1.5_f32, col));
+    p.line_segment([tip, tip + vec2(3.8, -1.2)], Stroke::new(1.5_f32, col));
+    resp
+}
+
+// ── About ─────────────────────────────────────────────────────────────────────
+
+fn page_about(ui: &mut Ui, config: &AppConfig, projects: usize) {
+    let raw_plan = config.extra.get("plan").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+    let is_free = raw_plan.is_empty() || raw_plan == "free";
+    let plan_name = if is_free { "Free".to_string() } else {
+        let mut c = raw_plan.chars();
+        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    };
+
+    // Identity line: wordmark, version, plan
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("TRACE").font(semibold(15.0)).color(TX1).extra_letter_spacing(3.0));
+        ui.add_space(10.0);
+        ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(FontId::monospace(12.5)).color(TX3));
+    });
+    ui.add_space(6.0);
+    help(ui, "A shared memory for your coding agents: every decision, error and handoff, as a graph.");
+
+    divider(ui);
+    section_label(ui, "Plan");
+    ui.add_space(12.0);
+    let (headline, detail) = if is_free {
+        (format!("Free — {projects} of {} project{} used", crate::add_project::FREE_PROJECT_LIMIT,
+            if crate::add_project::FREE_PROJECT_LIMIT == 1 { "" } else { "s" }),
+         format!("Up to {} nodes per graph. Pro removes both limits for $9 a month.", crate::add_project::FREE_NODE_LIMIT))
+    } else {
+        (format!("{plan_name} — {projects} project{}", if projects == 1 { "" } else { "s" }),
+         "Unlimited projects and nodes.".to_string())
+    };
+    if action_row(ui, &headline, &detail, if is_free { "See plans" } else { "Manage plan" }, None) {
+        ui.ctx().open_url(egui::OpenUrl::new_tab("https://usetrace.dev/pricing"));
+    }
+
+    divider(ui);
+    section_label(ui, "Your data");
+    ui.add_space(12.0);
+    let data_dir = config_path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    if action_row(ui, "Stays on this computer",
+        &format!("Each graph lives in its project's .trace folder. App settings and the project list are in {}. Nothing is uploaded.",
+            tilde(&data_dir.display().to_string())),
+        "Open folder", None) { open_path(&data_dir); }
+
+    divider(ui);
+    section_label(ui, "Help");
+    ui.add_space(12.0);
+    if action_row(ui, "Questions, bugs or ideas",
+        "Write to hello@usetrace.dev — a person reads every message.",
+        "Copy email", Some("Copied")) {
+        ui.ctx().output_mut(|o| o.copied_text = "hello@usetrace.dev".into());
+    }
+    ui.add_space(18.0);
+    if action_row(ui, "Diagnostics",
+        "Version, system and plan, with no paths or project names. Paste it into a bug report.",
+        "Copy", Some("Copied")) {
+        let text = diagnostics(&plan_name, projects);
+        ui.ctx().output_mut(|o| o.copied_text = text);
     }
 }
 
-fn page_about(ui: &mut Ui, config: &AppConfig) {
-    let raw_plan = config.extra.get("plan").and_then(|v| v.as_str()).unwrap_or("free");
-    let mut chars = raw_plan.chars();
-    let plan = match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => "Free".to_string(),
-    };
-    let rows = [
-        ("Version", format!("v{}", env!("CARGO_PKG_VERSION"))),
-        ("Plan",    plan),
-        ("License", "Elastic License 2.0".to_string()),
-        ("Source",  "github.com/henacanc/trace".to_string()),
-        ("Config",  config_path().display().to_string()),
-    ];
-    for (i, (k, v)) in rows.iter().enumerate() {
-        if i > 0 { line(ui, 0.0); }
-        ui.add_space(12.0);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(120.0, 18.0), Layout::left_to_right(Align::Min), |ui| {
-                ui.set_width(120.0);
-                ui.label(RichText::new(*k).font(FontId::proportional(14.0)).color(TX3));
-            });
-            ui.add(egui::Label::new(RichText::new(v).font(FontId::proportional(14.0)).color(TX1))
-                .wrap_mode(egui::TextWrapMode::Wrap));
-        });
-        ui.add_space(12.0);
+fn diagnostics(plan: &str, projects: usize) -> String {
+    format!("Trace v{}\nOS: {} {}\nPlan: {plan}\nProjects: {projects}",
+        env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn tilde(path: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(h) if !h.is_empty() && path.starts_with(&h) => format!("~{}", &path[h.len()..]),
+        _ => path.to_string(),
     }
-    ui.add_space(16.0);
-    help(ui, "Need more projects or team features? Write to hello@usetrace.dev.");
+}
+
+fn open_path(path: &std::path::Path) {
+    let _ = std::fs::create_dir_all(path);
+    #[cfg(target_os = "macos")]   let cmd = "open";
+    #[cfg(target_os = "windows")] let cmd = "explorer";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))] let cmd = "xdg-open";
+    let _ = std::process::Command::new(cmd).arg(path).spawn();
 }
 
 // ── Building blocks ───────────────────────────────────────────────────────────
@@ -362,19 +601,147 @@ fn toggle(ui: &mut Ui, on: &mut bool) {
 }
 
 fn keycap(ui: &mut Ui, key: &str) {
-    let galley = ui.painter().layout_no_wrap(key.into(), semibold(12.0), TX1);
-    let size = vec2((galley.size().x + 16.0).max(28.0), 26.0);
-    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-    let p = ui.painter();
+    let w = ui.painter().layout_no_wrap(key.into(), semibold(12.0), TX1).size().x;
+    let (r, _) = ui.allocate_exact_size(vec2((w + 16.0).max(28.0), 26.0), Sense::hover());
+    paint_keycap(ui.painter(), r, key);
+}
+
+fn paint_keycap(p: &Painter, r: Rect, key: &str) {
+    let galley = p.layout_no_wrap(key.into(), semibold(12.0), TX1);
     p.rect_filled(r, 5.0, BG);
     p.rect_stroke(r, 5.0, Stroke::new(1.0_f32, LINE_HI));
     p.line_segment([pos2(r.min.x + 4.0, r.max.y - 0.5), pos2(r.max.x - 4.0, r.max.y - 0.5)], Stroke::new(1.0_f32, TX4));
     p.galley(pos2(r.center().x - galley.size().x / 2.0, r.center().y - galley.size().y / 2.0), galley, TX1);
 }
 
+/// Outlined button that grows a little while held. Disabled buttons are dimmed and ignore clicks.
+fn small_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
+    let font = FontId::proportional(13.0);
+    let w = ui.painter().layout_no_wrap(label.into(), font.clone(), TX1).size().x;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w + 24.0, 30.0), if enabled { Sense::click() } else { Sense::hover() });
+    let ctx = ui.ctx().clone();
+    let hov = ctx.animate_bool_with_time(resp.id.with("h"), enabled && resp.hovered(), 0.1);
+    let press = ctx.animate_bool_with_time(resp.id.with("p"), enabled && resp.is_pointer_button_down_on(), 0.07);
+    let r = rect.expand(press * 1.5);
+    let p = ui.painter();
+    p.rect_filled(r, 6.0, lerp_color(RAISED, HOVER, hov));
+    p.rect_stroke(r, 6.0, Stroke::new(1.0_f32, if enabled { lerp_color(LINE_HI, TX3, hov) } else { LINE }));
+    p.text(r.center(), egui::Align2::CENTER_CENTER, label, font, if enabled { lerp_color(TX2, TX1, hov) } else { TX4 });
+    resp
+}
+
+/// Title + description on the left, one button on the right. Returns true when the button is clicked.
+/// With `feedback`, the button briefly shows that text after a click (e.g. "Copied").
+fn action_row(ui: &mut Ui, title: &str, detail: &str, button: &str, feedback: Option<&str>) -> bool {
+    let id = egui::Id::new(("settings_action", title));
+    let now = ui.input(|i| i.time);
+    let last: f64 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(f64::NEG_INFINITY);
+    let showing = feedback.filter(|_| now - last < 1.6);
+    if showing.is_some() { ui.ctx().request_repaint(); }
+    let w = ui.available_width();
+    let mut clicked = false;
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(w - 140.0);
+            ui.label(RichText::new(title).font(FontId::proportional(15.0)).color(TX1));
+            ui.add_space(4.0);
+            help(ui, detail);
+        });
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            if small_button(ui, showing.unwrap_or(button), true).clicked() {
+                clicked = true;
+                ui.ctx().data_mut(|d| d.insert_temp(id, now));
+            }
+        });
+    });
+    clicked
+}
+
 #[cfg(test)]
 mod tests {
-    use super::AppConfig;
+    use super::*;
+
+    /// Run the Keyboard page for one frame with the given key events, starting from `ks`.
+    fn keyboard_frame(ctx: &egui::Context, config: &mut AppConfig, events: Vec<egui::Event>) {
+        let input = egui::RawInput { events, ..Default::default() };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| page_keyboard(ui, config));
+        });
+    }
+
+    fn test_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::design::install_fonts(&ctx);
+        ctx
+    }
+
+    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    fn start_recording(ctx: &egui::Context, action: keymap::Action) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("settings_keys"),
+            KeyState { capturing: Some(action), moved: None }));
+    }
+
+    fn recording(ctx: &egui::Context) -> Option<keymap::Action> {
+        ctx.data(|d| d.get_temp::<KeyState>(egui::Id::new("settings_keys"))).and_then(|k| k.capturing)
+    }
+
+    #[test]
+    fn recording_saves_a_combo_and_stops() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default();
+        start_recording(&ctx, keymap::Action::FitGraph);
+        keyboard_frame(&ctx, &mut cfg, vec![]);
+        assert!(keymap::is_capturing(&ctx), "app shortcuts must be quiet while recording");
+        keyboard_frame(&ctx, &mut cfg, vec![key(egui::Key::K, egui::Modifiers::CTRL | egui::Modifiers::SHIFT)]);
+        assert_eq!(cfg.keymap.get("fit_graph").map(String::as_str), Some("Ctrl+Shift+K"));
+        assert_eq!(recording(&ctx), None);
+        keyboard_frame(&ctx, &mut cfg, vec![]);
+        keyboard_frame(&ctx, &mut cfg, vec![]);
+        assert!(!keymap::is_capturing(&ctx), "shortcuts come back once recording ends");
+    }
+
+    #[test]
+    fn escape_cancels_and_backspace_unsets() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default();
+        start_recording(&ctx, keymap::Action::OpenSettings);
+        keyboard_frame(&ctx, &mut cfg, vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        assert!(cfg.keymap.is_empty(), "Esc changes nothing");
+        assert_eq!(recording(&ctx), None);
+
+        start_recording(&ctx, keymap::Action::OpenSettings);
+        keyboard_frame(&ctx, &mut cfg, vec![key(egui::Key::Backspace, egui::Modifiers::NONE)]);
+        assert_eq!(keymap::binding(&cfg.keymap, keymap::Action::OpenSettings), None);
+    }
+
+    #[test]
+    fn closing_settings_mid_recording_restores_shortcuts() {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default();
+        start_recording(&ctx, keymap::Action::FitGraph);
+        keyboard_frame(&ctx, &mut cfg, vec![]);
+        // Settings closed: the page is no longer drawn.
+        for _ in 0..2 { let _ = ctx.run(Default::default(), |_| {}); }
+        assert!(!keymap::is_capturing(&ctx));
+    }
+
+    #[test]
+    fn keymap_survives_save_and_load() {
+        let mut cfg = AppConfig::default();
+        keymap::assign(&mut cfg.keymap, keymap::Action::FilterPlan, keymap::Binding::parse("Alt+P").unwrap());
+        let back: AppConfig = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(keymap::binding(&back.keymap, keymap::Action::FilterPlan), keymap::Binding::parse("Alt+P"));
+        assert!(back.extra.get("keymap").is_none(), "keymap is a real field, not swept into extra");
+    }
+
+    #[test]
+    fn diagnostics_has_no_paths() {
+        let d = diagnostics("Free", 2);
+        assert!(d.contains("Projects: 2") && !d.contains('/'), "{d}");
+    }
 
     #[test]
     fn save_keeps_keys_owned_by_other_tools() {

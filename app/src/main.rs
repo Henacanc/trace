@@ -2,6 +2,7 @@ mod add_project;
 mod design;
 mod graph;
 mod home;
+mod keymap;
 mod icons;
 mod panel;
 mod render;
@@ -604,62 +605,48 @@ impl eframe::App for TraceApp {
             ctx.request_repaint_after(Duration::from_millis(1000));
         }
 
-        // ── Keyboard shortcuts ────────────────────────────────────────────────
-        let typing = ctx.wants_keyboard_input();
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // ── Keyboard shortcuts (rebindable, see keymap.rs) ─────────────────────
+        // Quiet while typing in a field or while Settings is recording a new shortcut.
+        let quiet = ctx.wants_keyboard_input() || keymap::is_capturing(ctx);
+        if !keymap::is_capturing(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.show_settings {
                 self.show_settings = false;
             } else {
                 self.selected = None;
             }
         }
-        // G — toggle settings
-        if ctx.input(|i| i.key_pressed(egui::Key::G)) && !self.show_settings && !typing {
-            self.prev_view = self.view.clone();
-            self.show_settings = true;
-        }
-        // F — fit all nodes into view
-        if ctx.input(|i| i.key_pressed(egui::Key::F)) && !typing && self.view == AppView::Project {
-            if !self.sim.nodes.is_empty() {
-                let min_x = self.sim.nodes.iter().map(|n| n.pos.x).fold(f32::INFINITY, f32::min);
-                let max_x = self.sim.nodes.iter().map(|n| n.pos.x).fold(f32::NEG_INFINITY, f32::max);
-                let min_y = self.sim.nodes.iter().map(|n| n.pos.y).fold(f32::INFINITY, f32::min);
-                let max_y = self.sim.nodes.iter().map(|n| n.pos.y).fold(f32::NEG_INFINITY, f32::max);
-                let world_w = (max_x - min_x).max(1.0);
-                let world_h = (max_y - min_y).max(1.0);
-                // Use a rough canvas size (we don't have the rect here, use 800×600 as estimate)
-                let canvas_w = 800.0_f32;
-                let canvas_h = 600.0_f32;
-                self.zoom = ((canvas_w / world_w) * 0.8).min((canvas_h / world_h) * 0.8).clamp(0.05, 4.0);
-                let cx = (min_x + max_x) / 2.0;
-                let cy = (min_y + max_y) / 2.0;
-                self.pan = egui::Vec2::new(-cx * self.zoom, -cy * self.zoom);
-            }
-        }
-        // Space — reset zoom to 1.0 and center
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) && !typing && self.view == AppView::Project {
-            self.zoom = 1.0;
-            self.pan  = egui::Vec2::ZERO;
-        }
-        // 1-7 — toggle type filters
-        {
-            use graph::NodeType;
-            let type_keys = [
-                (egui::Key::Num1, NodeType::Code),
-                (egui::Key::Num2, NodeType::Decision),
-                (egui::Key::Num3, NodeType::Research),
-                (egui::Key::Num4, NodeType::Error),
-                (egui::Key::Num5, NodeType::Discovery),
-                (egui::Key::Num6, NodeType::Plan),
-                (egui::Key::Num7, NodeType::Handoff),
-            ];
-            for (key, nt) in &type_keys {
-                if ctx.input(|i| i.key_pressed(*key)) && !typing && self.view == AppView::Project {
-                    if self.active_types.contains(nt) {
-                        self.active_types.remove(nt);
-                    } else {
-                        self.active_types.insert(nt.clone());
+        if !quiet {
+            use keymap::Action;
+            let fired: Vec<Action> = ctx.input(|i| Action::ALL.into_iter()
+                .filter(|a| keymap::binding(&self.config.keymap, *a).is_some_and(|b| keymap::pressed(i, b)))
+                .collect());
+            for action in fired {
+                let in_project = self.view == AppView::Project;
+                match action {
+                    Action::OpenSettings => if !self.show_settings {
+                        self.prev_view = self.view.clone();
+                        self.show_settings = true;
+                    },
+                    // The canvas does the fit itself, where it knows its real size.
+                    Action::FitGraph => if in_project { self.needs_zoom_fit = true; },
+                    Action::ResetView => if in_project {
+                        self.zoom = 1.0;
+                        self.pan  = egui::Vec2::ZERO;
+                    },
+                    filter if in_project => {
+                        use graph::NodeType;
+                        let nt = match filter {
+                            Action::FilterCode      => NodeType::Code,
+                            Action::FilterDecision  => NodeType::Decision,
+                            Action::FilterResearch  => NodeType::Research,
+                            Action::FilterError     => NodeType::Error,
+                            Action::FilterDiscovery => NodeType::Discovery,
+                            Action::FilterPlan      => NodeType::Plan,
+                            _                       => NodeType::Handoff,
+                        };
+                        if !self.active_types.remove(&nt) { self.active_types.insert(nt); }
                     }
+                    _ => {}
                 }
             }
         }
@@ -690,7 +677,7 @@ impl eframe::App for TraceApp {
 
         // ── Settings overlay ─────────────────────────────────────────────────
         if self.show_settings {
-            if settings::paint_settings(ctx, &mut self.config) {
+            if settings::paint_settings(ctx, &mut self.config, self.projects.len()) {
                 self.show_settings = false;
             }
             ctx.request_repaint();

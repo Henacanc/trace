@@ -300,8 +300,8 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
     };
 
     // Zoom-to-fit: triggered by F key or needs_zoom_fit flag (set on first project load)
-    let fit_key = ui.ctx().input(|i| i.key_pressed(egui::Key::F));
-    if (fit_key || app.needs_zoom_fit) {
+    // Fit on first load, or when the fit shortcut sets the flag (main.rs).
+    if app.needs_zoom_fit {
         app.needs_zoom_fit = false;
         if let Some((wx_min, wx_max, wy_min, wy_max)) = world_bounds {
             let w = wx_max - wx_min;
