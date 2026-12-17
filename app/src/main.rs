@@ -1,3 +1,4 @@
+mod design;
 mod graph;
 mod home;
 mod icons;
@@ -13,9 +14,10 @@ use std::time::{Duration, Instant, SystemTime};
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
-pub const BG_PANEL:  Color32 = Color32::from_rgb(0x0f, 0x0f, 0x11); // zinc-900 panel
-pub const BG_CANVAS: Color32 = Color32::from_rgb(0x02, 0x02, 0x04); // near-black canvas
-pub const BG_BORDER: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x24); // visible border
+// Aliases for files that import these names directly from crate root
+pub const BG_PANEL:  Color32 = design::SURFACE;
+pub const BG_CANVAS: Color32 = design::CANVAS;
+pub const BG_BORDER: Color32 = design::BORDER;
 
 // ── View state ─────────────────────────────────────────────────────────────
 

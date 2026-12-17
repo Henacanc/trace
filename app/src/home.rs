@@ -4,27 +4,13 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, FontId, Rect, Stroke, Vec2};
 
-use crate::{graph, ProjectEntry};
-
-// ── Design system ─────────────────────────────────────────────────────────────
-// Zinc-dark world — Linear/Raycast inspired.
-
-// Canvas layers
-const BG:       Color32 = Color32::from_rgb(0x09, 0x09, 0x0b);
-const SURFACE:  Color32 = Color32::from_rgb(0x0f, 0x0f, 0x11);
-const CARD_BG:  Color32 = Color32::from_rgb(0x14, 0x14, 0x17);
-const CARD_HOV: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x21);
-const MM_BG:    Color32 = Color32::from_rgb(0x0c, 0x0c, 0x0e); // minimap inner bg
-
-// Text
-const T1:  Color32 = Color32::from_rgb(0xf4, 0xf4, 0xf5); // zinc-100 — primary
-const T2:  Color32 = Color32::from_rgb(0x8b, 0x8b, 0x97); // subdued
-const T3:  Color32 = Color32::from_rgb(0x4b, 0x4b, 0x56); // zinc-600 — muted
-
-// Accent palette
-const ACCENT:  Color32 = Color32::from_rgb(0x63, 0x66, 0xf1); // indigo-500
-const DANGER:  Color32 = Color32::from_rgb(0xf8, 0x71, 0x71); // red-400
-const SUCCESS: Color32 = Color32::from_rgb(0x34, 0xd3, 0x99); // emerald-400
+use crate::{design, graph, ProjectEntry};
+use design::{
+    BG, SURFACE, CARD_BG, CARD_HOV, MM_BG,
+    T1, T2, T3,
+    ACCENT, DANGER, SUCCESS,
+    lerp_color,
+};
 
 // Layout
 const TOPBAR_H:  f32 = 48.0;
@@ -1182,17 +1168,6 @@ fn paint_type_bar(painter: &egui::Painter, g: &graph::Graph, rect: Rect) {
         Color32::from_white_alpha(20)
     };
     painter.rect_filled(rect, 0.0_f32, bar_col);
-}
-
-// ── Utilities ─────────────────────────────────────────────────────────────────
-
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    Color32::from_rgb(
-        (a.r() as f32 + (b.r() as f32 - a.r() as f32) * t) as u8,
-        (a.g() as f32 + (b.g() as f32 - a.g() as f32) * t) as u8,
-        (a.b() as f32 + (b.b() as f32 - a.b() as f32) * t) as u8,
-    )
 }
 
 // ── Action ────────────────────────────────────────────────────────────────────
