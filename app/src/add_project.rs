@@ -92,6 +92,14 @@ pub fn free_plan_blocks(plan: &str, project_count: usize) -> bool {
 /// Appends the Trace rules unless they're already there. Returns whether it wrote.
 pub fn append_claude_rules(folder: &Path) -> std::io::Result<bool> {
     let path = folder.join("CLAUDE.md");
+    // A cloned repo could ship CLAUDE.md as a symlink to e.g. ~/.bashrc; never write through one.
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_symlink() => return Err(std::io::Error::new(std::io::ErrorKind::Other,
+            "CLAUDE.md is a symlink; not writing through it")),
+        Ok(m) if !m.is_file() => return Err(std::io::Error::new(std::io::ErrorKind::Other,
+            "CLAUDE.md isn't a regular file")),
+        _ => {}
+    }
     let existing = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -103,7 +111,11 @@ pub fn append_claude_rules(folder: &Path) -> std::io::Result<bool> {
     } else {
         format!("{}\n\n{}\n", existing.trim_end(), CLAUDE_RULES.trim_end())
     };
-    std::fs::write(&path, body)?;
+    // Write beside it and rename over: rename replaces a link created in the
+    // meantime instead of following it.
+    let tmp = folder.join(".CLAUDE.md.trace-tmp");
+    std::fs::write(&tmp, body)?;
+    std::fs::rename(&tmp, &path)?;
     Ok(true)
 }
 
@@ -295,6 +307,20 @@ mod tests {
     }
 
     #[test]
+    fn claude_rules_never_write_through_a_symlink() {
+        let d = tmp("claude-link");
+        let outside = tmp("claude-link-target").join("bashrc");
+        std::fs::write(&outside, "export PATH=/usr/bin\n").unwrap();
+        std::os::unix::fs::symlink(&outside, d.join("CLAUDE.md")).unwrap();
+        assert!(append_claude_rules(&d).is_err(), "must refuse a symlinked CLAUDE.md");
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "export PATH=/usr/bin\n");
+        // a directory named CLAUDE.md is refused too
+        let d2 = tmp("claude-dir");
+        std::fs::create_dir(d2.join("CLAUDE.md")).unwrap();
+        assert!(append_claude_rules(&d2).is_err());
+    }
+
+    #[test]
     fn claude_rules_are_appended_once() {
         let d = tmp("claude");
         assert!(append_claude_rules(&d).unwrap(), "creates CLAUDE.md");
@@ -311,15 +337,19 @@ mod tests {
     }
 
     fn fake_trace(dir: &Path, ok: bool) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let bin = dir.join("fake-trace");
         let script = if ok {
             "#!/bin/sh\necho \"$@\" > args.txt\nmkdir -p .trace && echo '{\"nodes\":{}}' > .trace/graph.json\n"
         } else {
             "#!/bin/sh\necho 'boom: disk full' >&2\nexit 3\n"
         };
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by a child `sh`, not this process: if a parallel test forked while we
+        // held the file open for writing, exec'ing it would fail with ETXTBSY.
+        let ok = std::process::Command::new("sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh", script])
+            .arg(&bin)
+            .status().unwrap();
+        assert!(ok.success());
         bin
     }
 
