@@ -580,9 +580,9 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
                 egui::vec2(chip_w, chip_h),
             );
             let alpha = *t;
-            let chip_bg = Color32::from_rgba_premultiplied(6, 43, 51, (alpha * 230.0) as u8);
-            let chip_border = Color32::from_rgba_premultiplied(0x22, 0xd3, 0xee, (alpha * 200.0) as u8);
-            let chip_text   = Color32::from_rgba_premultiplied(0x22, 0xd3, 0xee, (alpha * 240.0) as u8);
+            let chip_bg = Color32::from_rgba_unmultiplied(6, 43, 51, (alpha * 230.0) as u8);
+            let chip_border = Color32::from_rgba_unmultiplied(0x22, 0xd3, 0xee, (alpha * 200.0) as u8);
+            let chip_text   = Color32::from_rgba_unmultiplied(0x22, 0xd3, 0xee, (alpha * 240.0) as u8);
             painter.rect_filled(chip_rect, 3.0_f32, chip_bg);
             painter.rect_stroke(chip_rect, 3.0_f32, Stroke::new(0.75_f32, chip_border));
             painter.text(chip_rect.center(), egui::Align2::CENTER_CENTER,

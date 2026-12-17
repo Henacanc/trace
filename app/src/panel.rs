@@ -85,10 +85,10 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                             DANGER
                         } else if is_active {
                             let pulse = 0.65 + 0.35 * (t * std::f32::consts::PI * 1.4).sin();
-                            Color32::from_rgba_premultiplied(0x34, 0xd3, 0x99, (pulse * 220.0) as u8)
+                            Color32::from_rgba_unmultiplied(0x34, 0xd3, 0x99, (pulse * 220.0) as u8)
                         } else if hours_ago < 2 {
                             let pulse = 0.6 + 0.4 * (t * std::f32::consts::PI * 1.2).sin();
-                            Color32::from_rgba_premultiplied(0x34, 0xd3, 0x99, (pulse * 180.0) as u8)
+                            Color32::from_rgba_unmultiplied(0x34, 0xd3, 0x99, (pulse * 180.0) as u8)
                         } else if hours_ago < 8 {
                             Color32::from_rgb(0xc8, 0xb4, 0x32)
                         } else {

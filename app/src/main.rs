@@ -317,6 +317,8 @@ impl TraceApp {
             Ok("add")      => app.home_state.add_open = true,
             _ => {}
         }
+        #[cfg(debug_assertions)]
+        if let Ok(id) = std::env::var("TRACE_DEV_SELECT") { app.selected = Some(id); }
         app.reload_all_projects();
         app.refresh_active_files();
 
