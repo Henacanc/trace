@@ -609,10 +609,15 @@ impl eframe::App for TraceApp {
         if near_top  { self.filter_bar_t = (self.filter_bar_t + 0.08).min(1.0); }
         else         { self.filter_bar_t = (self.filter_bar_t - 0.08).max(0.0); }
 
-        // Sidebar: opens on left-edge hover; stays open while cursor inside; closes 1s after leaving
-        let sidebar_bounds = 4.0_f32 + 256.0 * self.sidebar_t + 6.0; // current width + small margin
+        // Sidebar: opens on left-edge trigger; stays open while cursor is within full open width.
+        // Use FIXED width (not current animation state) so a fast cursor move doesn't beat the animation.
+        const SIDEBAR_OPEN_W: f32 = 262.0; // 4 frame + 256 panel + 2 margin
         let trigger_open   = !mouse_held && self.cursor_pos.map(|p| p.x < 48.0).unwrap_or(false);
-        let inside_sidebar = !mouse_held && self.cursor_pos.map(|p| p.x < sidebar_bounds).unwrap_or(false);
+        // When cursor position is unknown (cursor over another window etc.),
+        // fall back to sidebar's current open state so it doesn't flicker closed.
+        let inside_sidebar = !mouse_held && self.cursor_pos
+            .map(|p| p.x < SIDEBAR_OPEN_W)
+            .unwrap_or(self.sidebar_t > 0.05);
         if trigger_open || inside_sidebar {
             self.sidebar_leave_time = None;
             self.sidebar_t = (self.sidebar_t + 0.08).min(1.0);
