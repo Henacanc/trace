@@ -1,3 +1,6 @@
+// Licensed under the Elastic License 2.0
+// See LICENSE.md for details
+
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;

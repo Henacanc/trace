@@ -257,7 +257,7 @@ fn paint_sections(ui: &mut egui::Ui, config: &mut AppConfig) -> bool {
 
     about_row(ui, left_pad, "Version",  "v0.1.1");
     about_row(ui, left_pad, "GitHub",   "github.com/henacanc/trace");
-    about_row(ui, left_pad, "License",  "MIT");
+    about_row(ui, left_pad, "License",  "Elastic License 2.0");
 
     changed
 }
