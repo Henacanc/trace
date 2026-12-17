@@ -384,7 +384,10 @@ footer .spacer { flex: 1; }
 .choice b { font-weight: 600; font-size: 15px; display: block; }
 .choice small { font-size: 13px; color: var(--tx3); display: block; margin-top: 3px; }
 .choice .amt { font: 600 15px/1.2 var(--sans); font-variant-numeric: tabular-nums; }
-.choice input:disabled + label { opacity: 0.5; cursor: not-allowed; }
+.choice input:disabled + label { cursor: not-allowed; }
+.choice input:disabled + label > :not(.soon) { opacity: 0.5; }
+.choice input:disabled + label:hover { background: transparent; }
+.soon { font: 500 12px/1 var(--sans); color: var(--tx2); border: 1px solid var(--line-hi); border-radius: 999px; padding: 5px 9px; white-space: nowrap; }
 
 .notice {
   display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 6px;
@@ -434,6 +437,7 @@ footer .spacer { flex: 1; }
   .hero-actions > .btn { width: 100%; }
   .cmd { font-size: 12.5px; }
   .compare .big { font-size: 40px; }
+  .auth-main { padding-bottom: 72px; }
 }
 
 /* Column labels in the comparison. */
@@ -448,6 +452,12 @@ footer .spacer { flex: 1; }
   .type { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   /* Wrap the install command instead of clipping it. */
   .cmd { height: auto; min-height: 48px; padding-top: 10px; padding-bottom: 10px; align-items: flex-start; }
-  .cmd code { white-space: pre-wrap; word-break: break-all; overflow: visible; line-height: 1.5; }
+  .cmd code { white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; overflow: visible; line-height: 1.5; }
   .cmd .prompt { line-height: 1.5; }
 }
+
+/* A plan that isn't available yet: one quiet row under the cards. */
+.soon-plan { margin-top: 16px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 24px; align-items: center; padding: 18px 22px; border: 1px dashed var(--line-hi); border-radius: 8px; }
+.soon-plan > div { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.soon-plan p { color: var(--tx2); font-size: 14.5px; }
+@media (max-width: 760px) { .soon-plan { grid-template-columns: 1fr; gap: 10px; } }

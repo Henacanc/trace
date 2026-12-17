@@ -23,6 +23,9 @@ At a context limit: push a `handoff` node with state, next steps and blockers, t
 
 - Free: 1 project, up to 500 nodes per graph
 - Pro: $9/month, unlimited projects and nodes
-- Team: $19/seat/month, shared graphs
+- Enterprise: invoicing and custom terms, by email
+- Team (shared graphs, per seat): coming soon
+
+Pro is turned on with a license key, pasted into the app under Settings → About → Plan.
 
 Graphs never leave the machine. Contact: hello@usetrace.dev

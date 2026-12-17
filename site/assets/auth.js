@@ -16,8 +16,8 @@
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
 
-  const state = { email: "", plan: new URLSearchParams(location.search).get("plan") || "pro", seats: 3 };
-  if (!["free", "pro", "team"].includes(state.plan)) state.plan = "pro";
+  const state = { email: "", plan: new URLSearchParams(location.search).get("plan") || "pro" };
+  if (!["free", "pro"].includes(state.plan)) state.plan = "pro";  // Team is coming soon; Enterprise is by email
 
   // ── Network ────────────────────────────────────────────────────────────
   async function api(path, body) {
@@ -186,25 +186,16 @@
   // ── Step: plan (sign-up only) ──────────────────────────────────────────
   const planForm = $("#plan-form");
   if (planForm) {
-    const seatsRow = $("#seats-row");
-    const seatsInput = $("#seats");
     const submit = $("button[type=submit]", planForm);
-    const PRICE = { free: 0, pro: 9, team: 19 };
+    const PRICE = { free: 0, pro: 9 };
     function syncPlan() {
       const plan = $("input[name=plan]:checked", planForm).value;
       state.plan = plan;
-      seatsRow.hidden = plan !== "team";
-      const seats = Math.max(2, Math.min(500, parseInt(seatsInput.value, 10) || 2));
-      state.seats = seats;
-      const total = plan === "team" ? PRICE.team * seats : PRICE[plan];
-      $("#team-total").textContent = `$${PRICE.team * seats} per month for ${seats} seats`;
-      submit.innerHTML = plan === "free" ? "Continue" : `Continue to payment · $${total}/mo <span class="arrow">→</span>`;
+      submit.innerHTML = plan === "free" ? "Continue" : `Continue to payment · $${PRICE[plan]}/mo <span class="arrow">→</span>`;
     }
     const pre = $(`input[name=plan][value="${state.plan}"]`, planForm);
     if (pre) pre.checked = true;
     $$("input[name=plan]", planForm).forEach((r) => r.addEventListener("change", syncPlan));
-    seatsInput.addEventListener("input", syncPlan);
-    seatsInput.addEventListener("blur", () => { seatsInput.value = state.seats; });
     syncPlan();
 
     planForm.addEventListener("submit", async (e) => {
@@ -212,15 +203,31 @@
       notice($("#plan-notice"), "");
       busy(submit, true, state.plan === "free" ? "Saving…" : "Opening checkout…");
       try {
-        const res = await api("/billing/checkout", { plan: state.plan, seats: state.plan === "team" ? state.seats : 1 });
+        const res = await api("/billing/checkout", { plan: state.plan });
         if (res.url) { location.href = res.url; return; }  // the payment provider brings them back to ?step=done
-        $("#done-plan").textContent = state.plan === "free" ? "Free" : state.plan === "pro" ? "Pro" : `Team · ${state.seats} seats`;
+        $("#done-plan").textContent = state.plan === "free" ? "Free" : "Pro";
         if (PREVIEW && state.plan !== "free") $("#done-preview-pay").hidden = false;
+        showLicenseStep(state.plan === "pro");
         show("done");
       } catch (err) {
         notice($("#plan-notice"), err.message);
       } finally { busy(submit, false); syncPlan(); }
     });
+  }
+
+  // Pro gets a step for pasting the license key into the app.
+  function showLicenseStep(on) {
+    const li = $("#license-step"), n = $("#session-n");
+    if (!li) return;
+    li.hidden = !on;
+    if (n) n.textContent = on ? "04" : "03";
+  }
+  if (FLOW === "signup" && new URLSearchParams(location.search).get("step") === "done") {
+    // Back from the payment provider: only paid plans go through it.
+    const p = new URLSearchParams(location.search).get("plan");
+    if (p === "pro") { $("#done-plan").textContent = "Pro"; showLicenseStep(true); }
+    const who = $("#done-who");
+    if (who && !state.email) who.hidden = true;
   }
 
   // ── Start ──────────────────────────────────────────────────────────────

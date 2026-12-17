@@ -4,20 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pricing — Trace</title>
-  <meta name="description" content="Free for one project. Pro is $9 a month for unlimited projects and nodes. Team is $19 per seat for shared graphs.">
+  <meta name="description" content="Free for one project. Pro is $9 a month for unlimited projects and nodes. Enterprise on request; Team with shared graphs is coming soon.">
   <meta name="theme-color" content="#0a0a0a">
   <script>document.documentElement.classList.add("js")</script>
   <link rel="preload" href="/assets/fonts/Inter-Regular.otf" as="font" type="font/otf" crossorigin>
   <link rel="preload" href="/assets/fonts/Inter-SemiBold.otf" as="font" type="font/otf" crossorigin>
   <link rel="stylesheet" href="/assets/site.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cg stroke='%23f5f5f5' stroke-width='2' fill='none'%3E%3Cpath d='M10 21 16 10l6 11z'/%3E%3C/g%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='10' cy='21' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='22' cy='21' r='3' fill='%23ef4444'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cg stroke='%23f5f5f5' stroke-width='2' fill='none'%3E%3Cpath d='M10 21 16 10l6 11z'/%3E%3C/g%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='10' cy='21' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='22' cy='21' r='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
 </head>
 <body>
 
 <header class="nav">
   <div class="wrap">
     <a class="wordmark" href="/" aria-label="Trace home">
-      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 13 9 4.5 13.5 13z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="9" cy="4.5" r="2" fill="currentColor"/><circle cx="4.5" cy="13" r="2" fill="currentColor"/><circle cx="13.5" cy="13" r="2" fill="#ef4444"/></svg>
+      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 13 9 4.5 13.5 13z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="9" cy="4.5" r="2" fill="currentColor"/><circle cx="4.5" cy="13" r="2" fill="currentColor"/><circle cx="13.5" cy="13" r="2" fill="currentColor"/></svg>
       TRACE
     </a>
     <nav class="nav-links" aria-label="Main">
@@ -70,20 +70,25 @@
           <a class="btn solid block" href="/signup/?plan=pro">Get Pro <span class="arrow">→</span></a>
         </div>
         <div class="plan">
-          <div class="plan-name">Team</div>
-          <div class="price"><b>$19</b><span>per seat / month</span></div>
-          <p>One graph for everyone working on the same code.</p>
+          <div class="plan-name">Enterprise</div>
+          <div class="price"><b>Custom</b></div>
+          <p>For companies that need invoicing, a contract or help rolling Trace out.</p>
           <ul>
             <li>Everything in Pro</li>
-            <li>Shared graphs</li>
-            <li>Seats on one invoice</li>
+            <li>Invoicing and custom terms</li>
+            <li>Help setting up</li>
             <li>Priority email support</li>
-            <li>A seat is a person; agents are free</li>
           </ul>
-          <a class="btn block" href="/signup/?plan=team">Start with Team</a>
+          <a class="btn block" href="mailto:hello@usetrace.dev?subject=Trace%20Enterprise">Contact us</a>
         </div>
       </div>
-      <p class="footnote reveal">Prices in US dollars, billed monthly. Taxes may apply. Need something else, like invoicing or a larger team? <a class="textlink underline" href="mailto:hello@usetrace.dev">hello@usetrace.dev</a></p>
+      <div class="soon-plan reveal">
+        <div><b>Team</b> <span class="soon">Coming soon</span></div>
+        <p>One shared graph for everyone working on the same code, billed per seat. A seat is a person; agents never count, and seats can change at any time.</p>
+        <a class="textlink underline" href="mailto:hello@usetrace.dev?subject=Trace%20Team">Tell me when it's ready</a>
+      </div>
+      <p class="footnote reveal">Prices in US dollars, billed monthly. Taxes may apply. Cancel any time; Pro stays on until the end of the month you've paid for.</p>
+      <p class="footnote reveal">The desktop app comes with every plan, as a separate download for macOS and Linux.</p>
     </section>
 
     <section class="pad rule" id="compare">
@@ -92,25 +97,24 @@
       </div>
       <div class="table-wrap reveal">
         <table class="matrix">
-          <thead><tr><th scope="col"><span class="sr-only">Feature</span></th><th scope="col">Free</th><th scope="col">Pro</th><th scope="col">Team</th></tr></thead>
+          <thead><tr><th scope="col"><span class="sr-only">Feature</span></th><th scope="col">Free</th><th scope="col">Pro</th><th scope="col">Enterprise</th></tr></thead>
           <tbody>
             <tr class="group"><th colspan="4" scope="colgroup">Graphs</th></tr>
             <tr><th scope="row">Projects</th><td>1</td><td>Unlimited</td><td>Unlimited</td></tr>
             <tr><th scope="row">Nodes per graph</th><td>500</td><td>Unlimited</td><td>Unlimited</td></tr>
             <tr><th scope="row">Agents per graph</th><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
             <tr><th scope="row">All 13 node types, safeguards included</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Shared graphs across people</th><td class="dim">—</td><td class="dim">—</td><td>Yes</td></tr>
             <tr class="group"><th colspan="4" scope="colgroup">Tools</th></tr>
             <tr><th scope="row">trace CLI</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
             <tr><th scope="row">MCP server for Claude Code</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Desktop app with live graph</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Desktop app with live graph (separate download)</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
             <tr class="group"><th colspan="4" scope="colgroup">Data</th></tr>
             <tr><th scope="row">Graphs stored in your repo</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
             <tr><th scope="row">Works offline</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
             <tr><th scope="row">Export to Markdown</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
             <tr class="group"><th colspan="4" scope="colgroup">Account</th></tr>
             <tr><th scope="row">Account required</th><td>No</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Billing</th><td class="dim">—</td><td>Monthly</td><td>Monthly, per seat</td></tr>
+            <tr><th scope="row">Billing</th><td class="dim">None</td><td>Monthly</td><td>Invoice</td></tr>
             <tr><th scope="row">Support</th><td>Email</td><td>Email</td><td>Priority email</td></tr>
           </tbody>
         </table>
@@ -138,15 +142,19 @@
           </details>
           <details>
             <summary>Do I need an account for Free?<i aria-hidden="true"></i></summary>
-            <div class="answer"><p>No. Install it and start. You only need an account to buy Pro or Team.</p></div>
+            <div class="answer"><p>No. Install it and start. You only need an account to buy Pro.</p></div>
           </details>
           <details>
             <summary>Which agents work with Trace?<i aria-hidden="true"></i></summary>
             <div class="answer"><p>Claude Code uses the MCP server and the protocol in <code>CLAUDE.md</code>. Any other agent that can run shell commands can use the <code>trace</code> CLI directly.</p></div>
           </details>
           <details>
-            <summary>How do seats work on Team?<i aria-hidden="true"></i></summary>
-            <div class="answer"><p>A seat is one person. Agents don't count, however many each person runs. Add or remove seats at any time; the next invoice follows.</p></div>
+            <summary>How do I turn on Pro?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>After payment you get a license key by email. Paste it into the Trace app under Settings → About → Plan. It works offline.</p></div>
+          </details>
+          <details>
+            <summary>Is there a Team plan?<i aria-hidden="true"></i></summary>
+            <div class="answer"><p>Coming soon: one shared graph for everyone on a repo, billed per seat. A seat is one person; agents don't count, however many each person runs. Seats can be added or removed at any time.</p></div>
           </details>
           <details>
             <summary>Can I cancel?<i aria-hidden="true"></i></summary>
@@ -154,7 +162,7 @@
           </details>
           <details>
             <summary>Which systems are supported?<i aria-hidden="true"></i></summary>
-            <div class="answer"><p>macOS and Linux, on Intel and ARM.</p></div>
+            <div class="answer"><p>macOS and Linux, on Intel and ARM. The CLI and MCP server come with the install command; the desktop app is a separate download.</p></div>
           </details>
         </div>
       </div>
