@@ -314,6 +314,7 @@ impl TraceApp {
         match std::env::var("TRACE_DEV_OPEN").as_deref() {
             Ok("settings") => app.show_settings = true,
             Ok("project")  => app.view = AppView::Project,
+            Ok("add")      => app.home_state.add_open = true,
             _ => {}
         }
         app.reload_all_projects();

@@ -106,7 +106,7 @@ pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig) -> bool {
     let state_id = egui::Id::new("settings_ui_state");
     let frame = ctx.frame_nr();
     let mut st = ctx.data(|d| d.get_temp::<UiState>(state_id))
-        .unwrap_or(UiState { page: Page::General, open_t: 0.0, last_frame: 0 });
+        .unwrap_or(UiState { page: initial_page(), open_t: 0.0, last_frame: 0 });
     if frame > st.last_frame + 1 { st.open_t = 0.0; } // reopened after being hidden
     st.last_frame = frame;
     st.open_t += (1.0 - st.open_t) * 0.2;
@@ -208,6 +208,16 @@ pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig) -> bool {
 
     ctx.data_mut(|d| d.insert_temp(state_id, st));
     close
+}
+
+fn initial_page() -> Page {
+    #[cfg(debug_assertions)]
+    match std::env::var("TRACE_DEV_PAGE").as_deref() {
+        Ok("keyboard") => return Page::Keyboard,
+        Ok("about")    => return Page::About,
+        _ => {}
+    }
+    Page::General
 }
 
 // ── Pages ─────────────────────────────────────────────────────────────────────

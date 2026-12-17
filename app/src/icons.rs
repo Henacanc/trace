@@ -46,18 +46,6 @@ pub fn icon_agents(painter: &Painter, center: Pos2, size: f32, color: Color32) {
     painter.line_segment([pos2(center.x + sw / 4.0, sy), pos2(center.x + sw / 2.0, sy + dy)], Stroke::new(1.2_f32, color));
 }
 
-/// Active sessions icon — solid dot with optional pulse ring.
-/// `pulse` in [0, 1] — ring opacity and expansion.
-pub fn icon_active(painter: &Painter, center: Pos2, size: f32, color: Color32, pulse: f32) {
-    let r = size * 0.28;
-    if pulse > 0.0 {
-        let ring_r = r + size * 0.18 * pulse;
-        let ring_a = (color.a() as f32 * 0.4 * (1.0 - pulse * 0.6)) as u8;
-        painter.circle_stroke(center, ring_r, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), ring_a)));
-    }
-    painter.circle_filled(center, r, color);
-}
-
 /// Warning triangle with an exclamation mark inside.
 pub fn icon_warning(painter: &Painter, center: Pos2, size: f32, color: Color32) {
     let h  = size * 0.78;
@@ -267,63 +255,3 @@ pub fn icon_node_type(painter: &Painter, center: Pos2, size: f32, color: Color32
     }
 }
 
-/// Trash / delete — bin with lid.
-pub fn icon_trash(painter: &Painter, center: Pos2, size: f32, color: Color32) {
-    let hw = size * 0.28;
-    let hh = size * 0.32;
-    let lid_y = center.y - hh + size * 0.06;
-    let st = Stroke::new(1.2_f32, color);
-    // Bin body
-    painter.line_segment([pos2(center.x - hw, lid_y), pos2(center.x - hw + size * 0.06, center.y + hh)], st);
-    painter.line_segment([pos2(center.x - hw + size * 0.06, center.y + hh), pos2(center.x + hw - size * 0.06, center.y + hh)], st);
-    painter.line_segment([pos2(center.x + hw - size * 0.06, center.y + hh), pos2(center.x + hw, lid_y)], st);
-    // Lid
-    let lid_w = hw + size * 0.08;
-    painter.line_segment([pos2(center.x - lid_w, lid_y), pos2(center.x + lid_w, lid_y)], st);
-    // Lid handle
-    painter.line_segment([pos2(center.x - size * 0.12, lid_y), pos2(center.x - size * 0.12, lid_y - size * 0.12)], st);
-    painter.line_segment([pos2(center.x - size * 0.12, lid_y - size * 0.12), pos2(center.x + size * 0.12, lid_y - size * 0.12)], st);
-    painter.line_segment([pos2(center.x + size * 0.12, lid_y - size * 0.12), pos2(center.x + size * 0.12, lid_y)], st);
-    // Lines inside bin
-    for dx in [-size * 0.1, 0.0, size * 0.1] {
-        painter.line_segment([pos2(center.x + dx, lid_y + size * 0.08), pos2(center.x + dx, center.y + hh - size * 0.06)],
-            Stroke::new(0.9_f32, color.gamma_multiply(0.5)));
-    }
-}
-
-/// Enter arrow — open/enter a project.
-pub fn icon_enter(painter: &Painter, center: Pos2, size: f32, color: Color32) {
-    let hw = size * 0.36;
-    let hh = size * 0.24;
-    let st = Stroke::new(1.2_f32, color);
-    // Horizontal line
-    painter.line_segment([pos2(center.x - hw, center.y), pos2(center.x + hw * 0.4, center.y)], st);
-    // Arrowhead
-    painter.line_segment([pos2(center.x + hw * 0.4 - hh, center.y - hh), pos2(center.x + hw * 0.4, center.y)], st);
-    painter.line_segment([pos2(center.x + hw * 0.4, center.y), pos2(center.x + hw * 0.4 - hh, center.y + hh)], st);
-    // Vertical drop from right
-    painter.line_segment([pos2(center.x + hw * 0.4, center.y), pos2(center.x + hw * 0.4, center.y - hh * 1.5)], st);
-    painter.line_segment([pos2(center.x + hw * 0.4, center.y - hh * 1.5), pos2(center.x + hw, center.y - hh * 1.5)], st);
-}
-
-/// Gear / settings — cog icon.
-pub fn icon_settings(painter: &Painter, center: Pos2, size: f32, color: Color32) {
-    let r_out = size * 0.38;
-    let r_in  = size * 0.22;
-    let teeth  = 6usize;
-    let st     = Stroke::new(1.1_f32, color);
-    painter.circle_stroke(center, r_in, st);
-    let tooth_w = std::f32::consts::PI / teeth as f32 * 0.5;
-    for i in 0..teeth {
-        let a_mid = i as f32 * 2.0 * std::f32::consts::PI / teeth as f32;
-        let a0 = a_mid - tooth_w;
-        let a1 = a_mid + tooth_w;
-        let p0 = pos2(center.x + r_out * a0.cos(), center.y + r_out * a0.sin());
-        let p1 = pos2(center.x + r_out * a1.cos(), center.y + r_out * a1.sin());
-        let q0 = pos2(center.x + r_in  * a0.cos(), center.y + r_in  * a0.sin());
-        let q1 = pos2(center.x + r_in  * a1.cos(), center.y + r_in  * a1.sin());
-        painter.line_segment([q0, p0], st);
-        painter.line_segment([p0, p1], st);
-        painter.line_segment([p1, q1], st);
-    }
-}

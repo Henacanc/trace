@@ -747,12 +747,10 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
             w2mm(vp_wmin.x, vp_wmin.y),
             w2mm(vp_wmax.x, vp_wmax.y),
         ).intersect(mm_rect);
-        if vp_mm.is_positive() {
-            // Faint viewport fill
-            painter.rect_filled(vp_mm, 2.0_f32, Color32::from_white_alpha(5));
-            // Cyan border
-            painter.rect_stroke(vp_mm, 2.0_f32,
-                Stroke::new(1.0_f32, Color32::from_rgb(0x22, 0xd3, 0xee).gamma_multiply(0.55)));
+        // Only meaningful when zoomed in; at full view it would just outline the whole map.
+        let covers_all = vp_mm.area() >= mm_rect.area() * 0.92;
+        if vp_mm.is_positive() && !covers_all {
+            painter.rect_stroke(vp_mm, 2.0_f32, Stroke::new(1.0_f32, Color32::from_white_alpha(110)));
         }
 
         // Node count label — bottom right, monospace tiny

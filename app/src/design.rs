@@ -1,13 +1,9 @@
 use egui::{Color32, FontId};
 
 // ── Canvas layers ─────────────────────────────────────────────────────────────
-pub const BG:       Color32 = Color32::from_rgb(0x09, 0x09, 0x0b); // near-black outer canvas
 pub const SURFACE:  Color32 = Color32::from_rgb(0x0f, 0x0f, 0x11); // panel / topbar surface
 pub const CANVAS:   Color32 = Color32::from_rgb(0x02, 0x02, 0x04); // graph canvas
 pub const BORDER:   Color32 = Color32::from_rgb(0x1e, 0x1e, 0x24); // visible divider
-pub const CARD_BG:  Color32 = Color32::from_rgb(0x14, 0x14, 0x17); // card resting
-pub const CARD_HOV: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x21); // card hovered
-pub const MM_BG:    Color32 = Color32::from_rgb(0x0c, 0x0c, 0x0e); // minimap inner
 
 // ── Text ──────────────────────────────────────────────────────────────────────
 pub const T1: Color32 = Color32::from_rgb(0xf4, 0xf4, 0xf5); // primary — zinc-100
@@ -17,7 +13,6 @@ pub const T3: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x56); // muted — zinc-6
 // ── Accent palette ────────────────────────────────────────────────────────────
 pub const ACCENT:  Color32 = Color32::from_rgb(0x63, 0x66, 0xf1); // indigo-500
 pub const DANGER:  Color32 = Color32::from_rgb(0xf8, 0x71, 0x71); // red-400
-pub const SUCCESS: Color32 = Color32::from_rgb(0x34, 0xd3, 0x99); // emerald-400
 
 // ── Chrome surfaces (Discord-style layering: deeper = further back) ───────────
 // Used by home + settings. The graph canvas and minimaps keep the black palette.
