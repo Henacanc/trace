@@ -195,6 +195,8 @@ pub struct TraceApp {
     pub prev_view:     AppView,
     // Sidebar section collapse state
     pub sidebar_collapsed: std::collections::HashSet<&'static str>,
+    // Time (ctx.input time) when cursor last left the sidebar bounds; None = cursor inside
+    sidebar_leave_time: Option<f64>,
     // Tray (feature-gated)
     #[cfg(feature = "tray")]
     tray:        Option<tray_icon::TrayIcon>,
@@ -260,6 +262,7 @@ impl TraceApp {
             show_settings: false,
             prev_view:     AppView::Home,
             sidebar_collapsed: std::collections::HashSet::new(),
+            sidebar_leave_time: None,
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -601,16 +604,30 @@ impl eframe::App for TraceApp {
         self.panel_t += (detail_target - self.panel_t) * LERP;
 
         let mouse_held = ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+        let now_time   = ctx.input(|i| i.time);
         let near_top  = !mouse_held && self.cursor_pos.map(|p| p.y < 52.0).unwrap_or(false);
-        let near_left = !mouse_held && self.cursor_pos.map(|p| p.x < 48.0).unwrap_or(false);
         if near_top  { self.filter_bar_t = (self.filter_bar_t + 0.08).min(1.0); }
         else         { self.filter_bar_t = (self.filter_bar_t - 0.08).max(0.0); }
-        if near_left { self.sidebar_t    = (self.sidebar_t    + 0.08).min(1.0); }
-        else         { self.sidebar_t    = (self.sidebar_t    - 0.08).max(0.0); }
+
+        // Sidebar: opens on left-edge hover; stays open while cursor inside; closes 1s after leaving
+        let sidebar_bounds = 4.0_f32 + 256.0 * self.sidebar_t + 6.0; // current width + small margin
+        let trigger_open   = !mouse_held && self.cursor_pos.map(|p| p.x < 48.0).unwrap_or(false);
+        let inside_sidebar = !mouse_held && self.cursor_pos.map(|p| p.x < sidebar_bounds).unwrap_or(false);
+        if trigger_open || inside_sidebar {
+            self.sidebar_leave_time = None;
+            self.sidebar_t = (self.sidebar_t + 0.08).min(1.0);
+        } else {
+            let leave_start = *self.sidebar_leave_time.get_or_insert(now_time);
+            if now_time - leave_start >= 1.0 {
+                self.sidebar_t = (self.sidebar_t - 0.08).max(0.0);
+                if self.sidebar_t == 0.0 { self.sidebar_leave_time = None; }
+            }
+        }
 
         if (self.panel_t - detail_target).abs() > 0.001
             || (self.filter_bar_t > 0.0 && self.filter_bar_t < 1.0)
             || (self.sidebar_t    > 0.0 && self.sidebar_t    < 1.0)
+            || self.sidebar_leave_time.is_some()   // tick during grace period
         {
             ctx.request_repaint();
         }
@@ -697,22 +714,22 @@ impl eframe::App for TraceApp {
                             egui::pos2(bc_rect.min.x + 14.0, bc_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             "‹",
-                            egui::FontId::proportional(16.0),
-                            Color32::from_gray(if hov { 160 } else { 80 }),
+                            egui::FontId::proportional(design::F_XL),
+                            design::fade(design::T2, if hov { 1.0 } else { 0.5 }),
                         );
                         // Label
                         ui.painter().text(
                             egui::pos2(bc_rect.min.x + 28.0, bc_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             "All Projects",
-                            egui::FontId::proportional(12.0),
-                            Color32::from_gray(if hov { 190 } else { 130 }),
+                            egui::FontId::proportional(design::F_MD),
+                            design::fade(design::T2, if hov { 1.0 } else { 0.6 }),
                         );
                         // Bottom separator
                         ui.painter().line_segment(
                             [egui::pos2(bc_rect.min.x, bc_rect.max.y - 1.0),
                              egui::pos2(bc_rect.max.x, bc_rect.max.y - 1.0)],
-                            egui::Stroke::new(1.0_f32, Color32::from_white_alpha(8)),
+                            egui::Stroke::new(1.0_f32, design::BORDER),
                         );
                         if bc_resp.clicked() { self.view = AppView::Home; }
 
