@@ -217,10 +217,19 @@ pub struct TraceApp {
 
 impl TraceApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let raw = std::env::var("TRACE_GRAPH")
-            .unwrap_or_else(|_| "./.trace/graph.json".to_string());
+        let config = settings::load_config();
+        // TRACE_GRAPH → ./.trace in cwd → configured default → (registry fallback below)
+        let cwd_graph = "./.trace/graph.json".to_string();
+        let raw = std::env::var("TRACE_GRAPH").unwrap_or_else(|_| {
+            if !PathBuf::from(&cwd_graph).exists() && !config.graph_path.is_empty() {
+                config.graph_path.clone()
+            } else {
+                cwd_graph
+            }
+        });
         let graph_path = std::fs::canonicalize(&raw).unwrap_or_else(|_| PathBuf::from(&raw));
 
+        design::install_fonts(&cc.egui_ctx);
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = BG_CANVAS;
         cc.egui_ctx.set_visuals(visuals);
@@ -265,7 +274,7 @@ impl TraceApp {
             transition_t:      0.0,
             transition_target: 0.0,
             home_state:        home::HomeState::default(),
-            config:        settings::load_config(),
+            config,
             show_settings: false,
             prev_view:     AppView::Home,
             sidebar_collapsed: std::collections::HashSet::new(),
@@ -299,6 +308,13 @@ impl TraceApp {
         // Launched outside a project folder: fall back to the registry's project
         if app.graph.is_none() && !app.projects.is_empty() {
             app.switch_project(app.selected_project);
+        }
+        // Debug builds: open straight into a view, for screenshot-driven design checks
+        #[cfg(debug_assertions)]
+        match std::env::var("TRACE_DEV_OPEN").as_deref() {
+            Ok("settings") => app.show_settings = true,
+            Ok("project")  => app.view = AppView::Project,
+            _ => {}
         }
         app.reload_all_projects();
         app.refresh_active_files();
@@ -671,7 +687,7 @@ impl eframe::App for TraceApp {
         let inside_sidebar = !mouse_held && self.cursor_pos
             .map(|p| p.x < SIDEBAR_OPEN_W)
             .unwrap_or(self.sidebar_t > 0.05);
-        if trigger_open || inside_sidebar {
+        if !self.config.sidebar_auto_hide || trigger_open || inside_sidebar {
             self.sidebar_leave_time = None;
             self.sidebar_t = (self.sidebar_t + 0.14).min(1.0);
         } else {
@@ -687,7 +703,7 @@ impl eframe::App for TraceApp {
         let near_top = !mouse_held && self.cursor_pos.map(|p| {
             p.y < 52.0 && (self.sidebar_t < 0.05 || p.x >= SIDEBAR_OPEN_W)
         }).unwrap_or(false);
-        if near_top {
+        if near_top || !self.config.filter_auto_hide {
             self.filter_bar_leave_time = None;
             self.filter_bar_t = (self.filter_bar_t + 0.14).min(1.0);
         } else {
