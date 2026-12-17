@@ -217,7 +217,7 @@ fn paint_topbar(ui: &mut egui::Ui, rect: Rect, project_count: usize, totals: &To
     let p = ui.painter().clone();
 
     // Brand mark + title
-    let mark = Rect::from_center_size(pos2(rect.min.x + 30.0, mid), vec2(28.0, 28.0));
+    let mark = Rect::from_center_size(pos2(rect.min.x + PAGE_PAD + 14.0, mid), vec2(28.0, 28.0));
     p.rect_filled(mark, 9.0, BLURPLE);
     icons::icon_hexagon(&p, mark.center(), 14.0, Color32::WHITE);
     p.text(pos2(mark.max.x + 12.0, mid), egui::Align2::LEFT_CENTER, "Projects", semibold(16.0), D_T1);

@@ -187,7 +187,7 @@ pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig) -> bool {
                 });
 
             // ── Close button + ESC caption ───────────────────────────────────
-            let cx = if compact { screen.max.x - 30.0 } else { (content_x + content_w + 40.0).min(screen.max.x - 30.0) };
+            let cx = if compact { content_x + content_w - 18.0 } else { (content_x + content_w + 40.0).min(screen.max.x - 30.0) };
             let center = pos2(cx, screen.min.y + TOP_PAD + 18.0 + slide);
             let hit = Rect::from_center_size(pos2(center.x, center.y + 10.0), vec2(48.0, 60.0));
             let resp = ui.interact(hit, egui::Id::new("settings_close"), Sense::click());

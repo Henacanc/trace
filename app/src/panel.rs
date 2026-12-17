@@ -1,7 +1,7 @@
 use egui::{Color32, FontId, Label, RichText, TextWrapMode, Ui};
 
 use crate::{
-    design::{fade, lerp_color, F_LG, F_MD, F_SM, T1, T2, T3, ACCENT, BORDER, DANGER},
+    design::{fade, lerp_color, SURFACE, F_LG, F_MD, F_SM, T1, T2, T3, ACCENT, BORDER, DANGER},
     graph, TraceApp,
 };
 
@@ -111,6 +111,8 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                         let anim = app.sidebar_t;
 
                         let sidebar_max_x = ui.available_rect_before_wrap().max.x;
+                        // Reserve a slot so the row background sits under its text.
+                        let bg_slot = ui.painter().add(egui::Shape::Noop);
                         let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
                             ui.horizontal_top(|ui| {
                                 ui.add_space(28.0);
@@ -137,17 +139,16 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                             row_rect, ui.id().with(("proj", idx)), egui::Sense::click(),
                         );
                         if is_sel {
-                            ui.painter().rect_filled(row_rect, 0.0_f32,
-                                Color32::from_rgba_premultiplied(
-                                    ACCENT.r(), ACCENT.g(), ACCENT.b(), 32));
+                            ui.painter().set(bg_slot, egui::Shape::rect_filled(row_rect, 0.0_f32,
+                                lerp_color(SURFACE, ACCENT, 0.14)));
                             ui.painter().rect_filled(
                                 egui::Rect::from_min_size(
                                     row_rect.min, egui::vec2(2.0, row_rect.height())),
                                 0.0_f32, ACCENT,
                             );
                         } else if resp.hovered() {
-                            ui.painter().rect_filled(row_rect, 0.0_f32,
-                                Color32::from_white_alpha(8));
+                            ui.painter().set(bg_slot, egui::Shape::rect_filled(row_rect, 0.0_f32,
+                                Color32::from_white_alpha(8)));
                         }
                         ui.painter().circle_filled(
                             egui::pos2(row_rect.min.x + 6.0, row_rect.center().y),
@@ -189,6 +190,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                                 });
 
                             let agents_max_x = ui.available_rect_before_wrap().max.x;
+                            let agent_bg = ui.painter().add(egui::Shape::Noop);
                             let anim = app.sidebar_t;
                             let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
                                 ui.horizontal_top(|ui| {
@@ -236,17 +238,16 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                                 row, ui.id().with(("agent", name.as_str())), egui::Sense::click(),
                             );
                             if is_on {
-                                ui.painter().rect_filled(row, 0.0_f32,
-                                    Color32::from_rgba_premultiplied(
-                                        ACCENT.r(), ACCENT.g(), ACCENT.b(), 24));
+                                ui.painter().set(agent_bg, egui::Shape::rect_filled(row, 0.0_f32,
+                                    lerp_color(SURFACE, ACCENT, 0.12)));
                                 ui.painter().rect_filled(
                                     egui::Rect::from_min_size(
                                         row.min, egui::vec2(2.0, row.height())),
                                     0.0_f32, ACCENT,
                                 );
                             } else if resp.hovered() {
-                                ui.painter().rect_filled(row, 0.0_f32,
-                                    Color32::from_white_alpha(8));
+                                ui.painter().set(agent_bg, egui::Shape::rect_filled(row, 0.0_f32,
+                                    Color32::from_white_alpha(8)));
                             }
                             let dot_a = if is_on { 200u8 } else { 60u8 };
                             ui.painter().circle_filled(
@@ -718,8 +719,15 @@ pub fn filter_bar(ui: &mut Ui, app: &mut TraceApp) {
 
         if claudes.len() > 1 {
             vsep(ui, opacity);
+            let reserve = crate::GEAR_SLOT_W + 36.0;
+            let mut hidden = 0usize;
             for claude in &claudes {
                 let short = claude.chars().take(8).collect::<String>();
+                let w = ui.painter().layout_no_wrap(short.clone(), FontId::proportional(F_SM), T1).size().x + 12.0;
+                if hidden > 0 || ui.available_width() - w < reserve {
+                    hidden += 1;
+                    continue;
+                }
                 let active = app.active_claudes.contains(claude);
                 let c = if active {
                     Color32::from_white_alpha((opacity * 200.0) as u8)
@@ -730,6 +738,11 @@ pub fn filter_bar(ui: &mut Ui, app: &mut TraceApp) {
                     if active { app.active_claudes.remove(claude); }
                     else      { app.active_claudes.insert(claude.clone()); }
                 }
+            }
+            if hidden > 0 {
+                ui.label(RichText::new(format!("+{hidden}")).font(FontId::proportional(F_SM))
+                    .color(fade(T3, opacity)))
+                    .on_hover_text("More agents in the sidebar");
             }
         }
     });
