@@ -213,16 +213,16 @@ fn paint_node_shape(
                     egui::Align2::LEFT_CENTER,
                     format!("v{v}"),
                     egui::FontId::monospace(7.0),
-                    Color32::from_rgb(0x22, 0xd3, 0xee).gamma_multiply(hover_t).linear_multiply(a as f32 / 255.0),
+                    Color32::WHITE.gamma_multiply(hover_t).linear_multiply(a as f32 / 255.0),
                 );
             }
         }
     }
 
-    // Selected: cyan ring
+    // Selected: white ring
     if is_sel {
         painter.circle_stroke(sp, r + 3.5_f32,
-            Stroke::new(1.5_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
+            Stroke::new(1.5_f32, Color32::WHITE));
     }
 
     // Collapse badge — type-colored dots for hidden children
@@ -466,7 +466,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
                                 let r = graph::node_radius(ep_id, graph, bl) * zoom;
                                 // Cyan glow ring on hover
                                 painter.circle_stroke(ep_sp, r + 3.0_f32,
-                                    Stroke::new(1.0_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
+                                    Stroke::new(1.0_f32, Color32::WHITE));
                             }
                         }
                     }
@@ -520,10 +520,10 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
                 Stroke::new(1.5_f32, Color32::from_white_alpha(if is_sel { 240 } else { 200 })));
             // Nucleus dot
             painter.circle_filled(sp, r * 0.28_f32, Color32::from_white_alpha(55));
-            // Selected cyan ring
+            // Selected white ring
             if is_sel {
                 painter.circle_stroke(sp, r + 4.0_f32,
-                    Stroke::new(1.5_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
+                    Stroke::new(1.5_f32, Color32::WHITE));
             }
         } else {
             let r       = graph::node_radius(&sim_node.id, graph, bl) * zoom;
@@ -547,7 +547,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
         paint_node_shape(&painter, node, sp, r, base, visible, hover_t, is_sel, collapsed, graph);
     }
 
-    // Agent label pass — cyan chip labels, fade in on hover only
+    // Agent label pass — white chip labels, fade in on hover only
     {
         let mut labels: Vec<(Pos2, f32, String)> = vec![]; // pos, hover_t, name
         for sim_node in &app.sim.nodes {
@@ -580,9 +580,9 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
                 egui::vec2(chip_w, chip_h),
             );
             let alpha = *t;
-            let chip_bg = Color32::from_rgba_unmultiplied(6, 43, 51, (alpha * 230.0) as u8);
-            let chip_border = Color32::from_rgba_unmultiplied(0x22, 0xd3, 0xee, (alpha * 200.0) as u8);
-            let chip_text   = Color32::from_rgba_unmultiplied(0x22, 0xd3, 0xee, (alpha * 240.0) as u8);
+            let chip_bg = Color32::from_rgba_unmultiplied(0x14, 0x14, 0x14, (alpha * 235.0) as u8);
+            let chip_border = Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, (alpha * 120.0) as u8);
+            let chip_text   = Color32::from_rgba_unmultiplied(0xf5, 0xf5, 0xf5, (alpha * 240.0) as u8);
             painter.rect_filled(chip_rect, 3.0_f32, chip_bg);
             painter.rect_stroke(chip_rect, 3.0_f32, Stroke::new(0.75_f32, chip_border));
             painter.text(chip_rect.center(), egui::Align2::CENTER_CENTER,
@@ -590,7 +590,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
         }
     }
 
-    // Selected node label chip — ID + summary excerpt in cyan
+    // Selected node label chip — ID + summary excerpt in white
     if let Some(sel_id) = sel {
         if let Some(&sp) = pos_map.get(sel_id) {
             if let Some(node) = graph.nodes.get(sel_id) {
@@ -609,12 +609,12 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
                         egui::pos2(sp.x, sp.y - r - 14.0),
                         egui::vec2(chip_w, chip_h),
                     );
-                    painter.rect_filled(chip_rect, 3.0_f32, Color32::from_rgb(0x06, 0x2b, 0x33));
+                    painter.rect_filled(chip_rect, 3.0_f32, Color32::from_rgb(0x14, 0x14, 0x14));
                     painter.rect_stroke(chip_rect, 3.0_f32,
-                        Stroke::new(1.0_f32, Color32::from_rgb(0x22, 0xd3, 0xee)));
+                        Stroke::new(1.0_f32, Color32::WHITE));
                     painter.text(chip_rect.center(), egui::Align2::CENTER_CENTER,
                         &label, egui::FontId::proportional(9.5),
-                        Color32::from_rgb(0x22, 0xd3, 0xee));
+                        Color32::WHITE);
                 }
             }
         }
@@ -644,7 +644,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
                                     ui.label(egui::RichText::new(&type_str)
                                         .size(10.0)
                                         .monospace()
-                                        .color(Color32::from_rgb(0x22, 0xd3, 0xee)));
+                                        .color(Color32::WHITE));
                                     if !hid.starts_with("root_") {
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
@@ -730,7 +730,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
                 painter.circle_filled(dot, 1.0_f32, Color32::from_white_alpha(200));
             } else if let Some(node) = graph.nodes.get(&sn.id) {
                 if is_sel {
-                    painter.circle_filled(dot, 2.8_f32, Color32::from_rgb(0x22, 0xd3, 0xee));
+                    painter.circle_filled(dot, 2.8_f32, Color32::WHITE);
                 } else if graph::is_safeguard(node) {
                     painter.circle_filled(dot, 2.4_f32, Color32::from_rgb(0xf8, 0x71, 0x71));
                 } else {
@@ -740,7 +740,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
             }
         }
 
-        // Viewport rect — cyan tinted outline
+        // Viewport rect — white outline when zoomed in
         let vp_wmin = screen_to_world(rect.min, pan, zoom, rect);
         let vp_wmax = screen_to_world(rect.max, pan, zoom, rect);
         let vp_mm = Rect::from_min_max(

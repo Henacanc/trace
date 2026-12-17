@@ -1,7 +1,7 @@
 use egui::{Color32, FontId, Label, RichText, TextWrapMode, Ui};
 
 use crate::{
-    design::{fade, lerp_color, SURFACE, F_LG, F_MD, F_SM, T1, T2, T3, ACCENT, BORDER, DANGER},
+    design::{fade, lerp_color, F_LG, F_MD, F_SM, T1, T2, T3, ACCENT, BORDER, DANGER},
     graph, TraceApp,
 };
 
@@ -140,7 +140,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                         );
                         if is_sel {
                             ui.painter().set(bg_slot, egui::Shape::rect_filled(row_rect, 0.0_f32,
-                                lerp_color(SURFACE, ACCENT, 0.14)));
+                                crate::design::ACTIVE));
                             ui.painter().rect_filled(
                                 egui::Rect::from_min_size(
                                     row_rect.min, egui::vec2(2.0, row_rect.height())),
@@ -239,7 +239,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                             );
                             if is_on {
                                 ui.painter().set(agent_bg, egui::Shape::rect_filled(row, 0.0_f32,
-                                    lerp_color(SURFACE, ACCENT, 0.12)));
+                                    crate::design::ACTIVE));
                                 ui.painter().rect_filled(
                                     egui::Rect::from_min_size(
                                         row.min, egui::vec2(2.0, row.height())),

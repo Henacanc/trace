@@ -1,17 +1,17 @@
 use egui::{Color32, FontId};
 
 // ── Canvas layers ─────────────────────────────────────────────────────────────
-pub const SURFACE:  Color32 = Color32::from_rgb(0x0f, 0x0f, 0x11); // panel / topbar surface
+pub const SURFACE:  Color32 = BG;                                  // panel / topbar surface
 pub const CANVAS:   Color32 = Color32::from_rgb(0x02, 0x02, 0x04); // graph canvas
-pub const BORDER:   Color32 = Color32::from_rgb(0x1e, 0x1e, 0x24); // visible divider
+pub const BORDER:   Color32 = LINE;                                // visible divider
 
 // ── Text ──────────────────────────────────────────────────────────────────────
-pub const T1: Color32 = Color32::from_rgb(0xf4, 0xf4, 0xf5); // primary — zinc-100
-pub const T2: Color32 = Color32::from_rgb(0x8b, 0x8b, 0x97); // subdued
-pub const T3: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x56); // muted — zinc-600
+pub const T1: Color32 = TX1; // primary
+pub const T2: Color32 = TX2; // subdued
+pub const T3: Color32 = TX3; // muted
 
 // ── Accent palette ────────────────────────────────────────────────────────────
-pub const ACCENT:  Color32 = Color32::from_rgb(0x63, 0x66, 0xf1); // indigo-500
+pub const ACCENT:  Color32 = TX1;                                // white: the only accent
 pub const DANGER:  Color32 = Color32::from_rgb(0xf8, 0x71, 0x71); // red-400
 
 // ── Chrome: black / white / red ──────────────────────────────────────────────
@@ -28,23 +28,6 @@ pub const TX2: Color32 = Color32::from_rgb(0xa3, 0xa3, 0xa3); // body
 pub const TX3: Color32 = Color32::from_rgb(0x6b, 0x6b, 0x6b); // secondary, labels
 pub const TX4: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a); // faint
 pub const RED: Color32 = Color32::from_rgb(0xef, 0x44, 0x44); // safeguards, danger
-
-// Transitional aliases: screens still on the old names render neutral until moved.
-pub const D_DEEP:   Color32 = ACTIVE;
-pub const D_SIDE:   Color32 = RAISED;
-pub const D_MAIN:   Color32 = BG;
-pub const D_HOVER:  Color32 = HOVER;
-pub const D_ACTIVE: Color32 = ACTIVE;
-pub const D_FLOAT:  Color32 = RAISED;
-pub const D_LINE:   Color32 = LINE;
-pub const D_T1: Color32 = TX1;
-pub const D_T2: Color32 = TX2;
-pub const D_T3: Color32 = TX3;
-pub const D_T4: Color32 = TX4;
-pub const BLURPLE: Color32 = LINE_HI;
-pub const BLURPLE_HOVER: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
-pub const D_GREEN: Color32 = TX1;
-pub const D_RED:   Color32 = RED;
 
 /// Inter SemiBold (falls back to the proportional stack for missing glyphs).
 pub fn semibold(size: f32) -> FontId {
