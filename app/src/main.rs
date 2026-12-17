@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 pub const BG_PANEL:  Color32 = design::SURFACE;
 pub const BG_CANVAS: Color32 = design::CANVAS;
 pub const BG_BORDER: Color32 = design::BORDER;
+/// Width reserved at the top-right of every view for the settings cog.
+pub const GEAR_SLOT_W: f32 = 52.0;
 
 // ── View state ─────────────────────────────────────────────────────────────
 
@@ -200,7 +202,8 @@ pub struct TraceApp {
     filter_bar_leave_time: Option<f64>,
     // Gear icon spin animation (spring physics)
     gear_angle: f32,
-    gear_spin_vel: f32,
+    gear_target: f32,
+    gear_was_hovered: bool,
     // Tray (feature-gated)
     #[cfg(feature = "tray")]
     tray:        Option<tray_icon::TrayIcon>,
@@ -268,8 +271,9 @@ impl TraceApp {
             sidebar_collapsed: std::collections::HashSet::new(),
             sidebar_leave_time:    None,
             filter_bar_leave_time: None,
-            gear_angle:    0.0,
-            gear_spin_vel: 0.0,
+            gear_angle:       0.0,
+            gear_target:      0.0,
+            gear_was_hovered: false,
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -412,6 +416,63 @@ impl TraceApp {
         if let Ok(meta) = std::fs::metadata(&self.graph_path) {
             if let Ok(mtime) = meta.modified() { self.last_mtime = Some(mtime); }
         }
+    }
+
+    /// Settings cog, pinned top-right. Turns one quarter on each hover-enter, then settles.
+    fn paint_gear(&mut self, ctx: &egui::Context) {
+        let screen = ctx.screen_rect();
+        let center = egui::pos2(screen.max.x - GEAR_SLOT_W / 2.0, screen.min.y + 24.0);
+        let hit = egui::Rect::from_center_size(center, egui::vec2(32.0, 32.0));
+        let mut resp_opt = None;
+        egui::Area::new(egui::Id::new("gear_area"))
+            .fixed_pos(hit.min)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let (_, resp) = ui.allocate_exact_size(hit.size(), egui::Sense::click());
+                resp_opt = Some(resp);
+            });
+        let Some(resp) = resp_opt else { return };
+        let hovered = resp.hovered();
+
+        if hovered && !self.gear_was_hovered {
+            self.gear_target += std::f32::consts::FRAC_PI_2;
+        }
+        self.gear_was_hovered = hovered;
+        let diff = self.gear_target - self.gear_angle;
+        if diff.abs() > 0.002 {
+            self.gear_angle += diff * 0.16;
+            ctx.request_repaint();
+        } else {
+            self.gear_angle = self.gear_target;
+        }
+
+        if resp.clicked() {
+            self.prev_view = self.view.clone();
+            self.show_settings = true;
+        }
+
+        let hover_t = ctx.animate_bool_with_time(resp.id.with("h"), hovered, 0.12);
+        let press_t = ctx.animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
+        let scale = 1.0 + press_t * 0.08;
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("gear_area")));
+        if hover_t > 0.0 {
+            p.circle_filled(center, 16.0 * scale, Color32::from_white_alpha((hover_t * 10.0) as u8));
+        }
+        let col = design::lerp_color(design::T2, design::T1, hover_t);
+        let st = egui::Stroke::new(1.5_f32, col);
+
+        // 8 flat-topped teeth: root → tip → tip → root per tooth
+        let (r_tip, r_root, r_bore) = (9.0 * scale, 6.8 * scale, 2.8 * scale);
+        let mut pts = Vec::with_capacity(32);
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_4 + self.gear_angle;
+            for (da, r) in [(-0.30, r_root), (-0.19, r_tip), (0.19, r_tip), (0.30, r_root)] {
+                let ang = a + da;
+                pts.push(egui::pos2(center.x + r * ang.cos(), center.y + r * ang.sin()));
+            }
+        }
+        p.add(egui::Shape::closed_line(pts, st));
+        p.circle_stroke(center, r_bore, st);
     }
 
     /// Switch to the project owning `graph`, reloading if its graph isn't the one loaded.
@@ -569,37 +630,7 @@ impl eframe::App for TraceApp {
 
         self.cursor_pos = ctx.input(|i| i.pointer.hover_pos());
 
-        // ── Gear icon (top-right, always visible) ────────────────────────────
-        {
-            let screen = ctx.screen_rect();
-            let gear_center = egui::pos2(screen.max.x - 22.0, screen.min.y + 22.0);
-            let gear_hit_r  = 18.0_f32;
-            let gear_hovered = self.cursor_pos.map(|p| p.distance(gear_center) < gear_hit_r).unwrap_or(false);
-            let gear_clicked = gear_hovered
-                && ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary));
-            if gear_clicked && !self.show_settings {
-                self.prev_view = self.view.clone();
-                self.show_settings = true;
-            }
-            // Gear drawn as star-polygon (alternating tip/valley radii) — clean, rotation-ready
-            let alpha = if gear_hovered || self.show_settings { 220u8 } else { 90u8 };
-            let gear_col = Color32::from_white_alpha(alpha);
-            let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("gear_layer")));
-            let r_tip    = 9.5_f32;
-            let r_valley = 7.0_f32;
-            let r_bore   = 3.8_f32;
-            let teeth    = 6usize;
-            let st = egui::Stroke::new(1.4_f32, gear_col);
-            let tau = 2.0 * std::f32::consts::PI;
-            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(teeth * 2);
-            for i in 0..(teeth * 2) {
-                let a = i as f32 * tau / (teeth * 2) as f32 + self.gear_angle;
-                let r = if i % 2 == 0 { r_tip } else { r_valley };
-                pts.push(egui::pos2(gear_center.x + r * a.cos(), gear_center.y + r * a.sin()));
-            }
-            lp.add(egui::Shape::closed_line(pts, st));
-            lp.circle_stroke(gear_center, r_bore, st);
-        }
+        if !self.show_settings { self.paint_gear(ctx); }
 
         // ── Settings overlay ─────────────────────────────────────────────────
         if self.show_settings {
@@ -667,25 +698,11 @@ impl eframe::App for TraceApp {
             }
         }
 
-        // Gear spin: accelerate on hover, spring-decay when not
-        let gear_hovered = {
-            let screen = ctx.screen_rect();
-            let gear_center = egui::pos2(screen.max.x - 22.0, screen.min.y + 22.0);
-            self.cursor_pos.map(|p| p.distance(gear_center) < 18.0).unwrap_or(false)
-        };
-        if gear_hovered {
-            self.gear_spin_vel += 0.08;
-            self.gear_spin_vel = self.gear_spin_vel.min(0.25);
-        }
-        self.gear_spin_vel *= 0.88; // damping
-        self.gear_angle   += self.gear_spin_vel;
-
         let any_animating = (self.panel_t - detail_target).abs() > 0.001
             || (self.filter_bar_t > 0.0 && self.filter_bar_t < 1.0)
             || (self.sidebar_t    > 0.0 && self.sidebar_t    < 1.0)
             || self.sidebar_leave_time.is_some()
-            || self.filter_bar_leave_time.is_some()
-            || self.gear_spin_vel.abs() > 0.001;
+            || self.filter_bar_leave_time.is_some();
         if any_animating { ctx.request_repaint(); }
 
         // ── View transition ───────────────────────────────────────────────────
