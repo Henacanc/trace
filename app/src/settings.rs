@@ -3,10 +3,7 @@ use std::path::PathBuf;
 use egui::{pos2, vec2, Align, Color32, FontId, Layout, Rect, RichText, Rounding, Sense, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
-use crate::design::{
-    lerp_color, semibold, BLURPLE, D_ACTIVE, D_DEEP, D_GREEN, D_HOVER, D_LINE, D_MAIN, D_SIDE,
-    D_T1, D_T2, D_T3, D_T4,
-};
+use crate::design::{lerp_color, semibold, ACTIVE, BG, HOVER, LINE, LINE_HI, RAISED, TX1, TX2, TX3, TX4};
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -95,83 +92,101 @@ impl Page {
 }
 
 #[derive(Clone)]
-struct UiState { page: Page, open_t: f32, last_frame: u64 }
+struct UiState { page: Page, open_t: f32, last_frame: u64, tab_x: f32, tab_w: f32 }
 
-const NAV_ITEM_W: f32 = 196.0;
-const CONTENT_MAX_W: f32 = 640.0;
-const TOP_PAD: f32 = 60.0;
+const PANEL_W: f32 = 720.0;
+const PANEL_H: f32 = 560.0;
+const PAD: f32 = 32.0;
 
-/// Full-window settings layer. Returns true when the user asks to close it.
+/// Settings as a centered panel over the dimmed app. Returns true when the user asks to close it.
 pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig) -> bool {
     let state_id = egui::Id::new("settings_ui_state");
     let frame = ctx.frame_nr();
     let mut st = ctx.data(|d| d.get_temp::<UiState>(state_id))
-        .unwrap_or(UiState { page: initial_page(), open_t: 0.0, last_frame: 0 });
+        .unwrap_or(UiState { page: initial_page(), open_t: 0.0, last_frame: 0, tab_x: -1.0, tab_w: 0.0 });
     if frame > st.last_frame + 1 { st.open_t = 0.0; } // reopened after being hidden
     st.last_frame = frame;
-    st.open_t += (1.0 - st.open_t) * 0.2;
+    st.open_t += (1.0 - st.open_t) * 0.22;
     if st.open_t > 0.995 { st.open_t = 1.0 } else { ctx.request_repaint(); }
     let t = st.open_t;
+    let et = 1.0 - (1.0 - t).powi(3);
 
     let screen = ctx.screen_rect();
-    let compact = screen.width() < 760.0;
-    let nav_region_w = if compact { 0.0 } else { ((screen.width() - CONTENT_MAX_W) / 2.0 - 40.0).clamp(232.0, 440.0) };
-    let content_x = screen.min.x + nav_region_w + if compact { 20.0 } else { 40.0 };
-    let close_slot = 76.0;
-    let content_w = (screen.max.x - content_x - close_slot - 16.0).clamp(220.0, CONTENT_MAX_W);
-    let slide = (1.0 - t) * 14.0;
-
+    let size = vec2(PANEL_W.min(screen.width() - 32.0), PANEL_H.min(screen.height() - 32.0));
+    let panel = Rect::from_center_size(screen.center() + vec2(0.0, (1.0 - et) * 10.0), size * (0.97 + 0.03 * et));
+    let pad = if size.x < 520.0 { 20.0 } else { PAD };
     let mut close = false;
 
     egui::Area::new(egui::Id::new("settings_overlay"))
         .fixed_pos(screen.min)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            ui.multiply_opacity(t);
-            // Backdrop also swallows clicks meant for whatever is behind.
-            ui.allocate_rect(screen, Sense::click());
+            // Backdrop swallows clicks meant for whatever is behind; clicking it closes.
+            let backdrop = ui.allocate_rect(screen, Sense::click());
             let p = ui.painter().clone();
-            p.rect_filled(screen, 0.0, D_MAIN);
+            p.rect_filled(screen, 0.0, Color32::from_black_alpha((160.0 * et) as u8));
+            ui.multiply_opacity(et);
+            p.add(egui::epaint::Shadow { offset: vec2(0.0, 14.0), blur: 44.0, spread: 0.0,
+                color: Color32::from_black_alpha(170) }.as_shape(panel, 8.0));
+            let body_resp = ui.interact(panel, egui::Id::new("settings_panel"), Sense::click());
+            p.rect_filled(panel, 8.0, RAISED);
+            p.rect_stroke(panel, 8.0, Stroke::new(1.0_f32, LINE_HI));
+            if backdrop.clicked() && !body_resp.hovered() { close = true; }
 
-            // ── Navigation column ────────────────────────────────────────────
-            if !compact {
-                let nav_rect = Rect::from_min_max(screen.min, pos2(screen.min.x + nav_region_w, screen.max.y));
-                p.rect_filled(nav_rect, 0.0, D_SIDE);
-                let nav_x = nav_rect.max.x - 8.0 - NAV_ITEM_W;
-                let mut y = screen.min.y + TOP_PAD + slide;
-                p.text(pos2(nav_x + 10.0, y), egui::Align2::LEFT_TOP,
-                    "TRACE SETTINGS", semibold(11.5), D_T3);
-                y += 26.0;
-                for page in Page::ALL {
-                    if page == Page::About {
-                        p.line_segment([pos2(nav_x + 10.0, y + 4.0), pos2(nav_x + NAV_ITEM_W - 10.0, y + 4.0)],
-                            Stroke::new(1.0_f32, D_LINE));
-                        y += 12.0;
-                    }
-                    let r = Rect::from_min_size(pos2(nav_x, y), vec2(NAV_ITEM_W, 34.0));
-                    let resp = ui.interact(r, egui::Id::new(("settings_nav", page.label())), Sense::click());
-                    if resp.clicked() { st.page = page; }
-                    nav_item(ui, &p, r, &resp, page.label(), st.page == page);
-                    y += 36.0;
-                }
+            // Header
+            p.text(pos2(panel.min.x + pad, panel.min.y + 26.0), egui::Align2::LEFT_TOP, "Settings", semibold(17.0), TX1);
+            let x_rect = Rect::from_center_size(pos2(panel.max.x - pad + 4.0, panel.min.y + 36.0), vec2(30.0, 30.0));
+            let xr = ui.interact(x_rect, egui::Id::new("settings_close"), Sense::click());
+            let xh = ctx.animate_bool_with_time(xr.id.with("h"), xr.hovered(), 0.1);
+            let xp = ctx.animate_bool_with_time(xr.id.with("p"), xr.is_pointer_button_down_on(), 0.07);
+            if xh > 0.01 { p.rect_filled(x_rect.expand(xp * 1.5), 5.0, lerp_color(RAISED, ACTIVE, xh)); }
+            let xc = lerp_color(TX3, TX1, xh);
+            let k = 5.0;
+            p.line_segment([x_rect.center() + vec2(-k, -k), x_rect.center() + vec2(k, k)], Stroke::new(1.5_f32, xc));
+            p.line_segment([x_rect.center() + vec2(-k, k), x_rect.center() + vec2(k, -k)], Stroke::new(1.5_f32, xc));
+            if xr.clicked() { close = true; }
+
+            // Tabs with a sliding white underline
+            let tabs_y = panel.min.y + 64.0;
+            let mut x = panel.min.x + pad;
+            let mut sel_rect = None;
+            for page in Page::ALL {
+                let gal = p.layout_no_wrap(page.label().into(), FontId::proportional(14.0), TX1);
+                let r = Rect::from_min_size(pos2(x, tabs_y), vec2(gal.size().x, 36.0));
+                let resp = ui.interact(r.expand2(vec2(8.0, 0.0)), egui::Id::new(("settings_tab", page.label())), Sense::click());
+                if resp.clicked() { st.page = page; }
+                let hov = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
+                let sel = st.page == page;
+                let col = if sel { TX1 } else { lerp_color(TX3, TX2, hov) };
+                p.galley(pos2(r.min.x, r.center().y - gal.size().y / 2.0), gal, col);
+                if sel { sel_rect = Some(r); }
+                x = r.max.x + 26.0;
+            }
+            let line_y = tabs_y + 36.0;
+            p.line_segment([pos2(panel.min.x, line_y), pos2(panel.max.x, line_y)], Stroke::new(1.0_f32, LINE));
+            if let Some(r) = sel_rect {
+                if st.tab_x < 0.0 { st.tab_x = r.min.x; st.tab_w = r.width(); }
+                st.tab_x += (r.min.x - st.tab_x) * 0.3;
+                st.tab_w += (r.width() - st.tab_w) * 0.3;
+                if (st.tab_x - r.min.x).abs() > 0.3 { ctx.request_repaint(); }
+                p.rect_filled(Rect::from_min_size(pos2(st.tab_x, line_y - 1.5), vec2(st.tab_w, 2.0)), 1.0, TX1);
             }
 
-            // ── Content column (scrolls) ─────────────────────────────────────
-            let scroll_rect = Rect::from_min_max(pos2(screen.min.x + nav_region_w, screen.min.y), screen.max);
-            let mut cui = ui.child_ui(scroll_rect, Layout::top_down(Align::Min), None);
-            cui.set_clip_rect(scroll_rect);
+            // Content (scrolls inside the panel)
+            let content = Rect::from_min_max(pos2(panel.min.x + 1.0, line_y + 1.0), pos2(panel.max.x - 1.0, panel.max.y - 8.0));
+            let mut cui = ui.child_ui(content, Layout::top_down(Align::Min), None);
+            cui.set_clip_rect(content);
             style_inputs(&mut cui);
             egui::ScrollArea::vertical()
                 .id_source("settings_scroll")
                 .auto_shrink([false; 2])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(&mut cui, |ui| {
-                    ui.add_space(TOP_PAD + slide);
+                    ui.add_space(26.0);
                     ui.horizontal_top(|ui| {
-                        ui.add_space(content_x - scroll_rect.min.x);
+                        ui.add_space(pad - 1.0);
                         ui.vertical(|ui| {
-                            ui.set_width(content_w);
-                            if compact { compact_tabs(ui, &mut st.page); }
+                            ui.set_width(content.width() - pad * 2.0);
                             let before = serde_json::to_string(&*config).unwrap_or_default();
                             match st.page {
                                 Page::General  => page_general(ui, config),
@@ -181,29 +196,10 @@ pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig) -> bool {
                             if serde_json::to_string(&*config).unwrap_or_default() != before {
                                 save_config(config);
                             }
-                            ui.add_space(80.0);
+                            ui.add_space(24.0);
                         });
                     });
                 });
-
-            // ── Close button + ESC caption ───────────────────────────────────
-            let cx = if compact { content_x + content_w - 18.0 } else { (content_x + content_w + 40.0).min(screen.max.x - 30.0) };
-            let center = pos2(cx, screen.min.y + TOP_PAD + 18.0 + slide);
-            let hit = Rect::from_center_size(pos2(center.x, center.y + 10.0), vec2(48.0, 60.0));
-            let resp = ui.interact(hit, egui::Id::new("settings_close"), Sense::click());
-            if resp.clicked() { close = true; }
-            let hov = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
-            let press = ctx.animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
-            let r = 18.0 * (1.0 + press * 0.08);
-            let col = lerp_color(D_T3, D_T1, hov);
-            if hov > 0.0 { p.circle_filled(center, r, Color32::from_white_alpha((hov * 14.0) as u8)); }
-            p.circle_stroke(center, r, Stroke::new(2.0_f32, col));
-            let k = 5.0;
-            p.line_segment([center + vec2(-k, -k), center + vec2(k, k)], Stroke::new(2.0_f32, col));
-            p.line_segment([center + vec2(-k, k), center + vec2(k, -k)], Stroke::new(2.0_f32, col));
-            if !compact {
-                p.text(pos2(center.x, center.y + r + 10.0), egui::Align2::CENTER_TOP, "ESC", semibold(12.0), col);
-            }
         });
 
     ctx.data_mut(|d| d.insert_temp(state_id, st));
@@ -223,8 +219,6 @@ fn initial_page() -> Page {
 // ── Pages ─────────────────────────────────────────────────────────────────────
 
 fn page_general(ui: &mut Ui, config: &mut AppConfig) {
-    page_title(ui, "General");
-
     section_label(ui, "Graph");
     ui.add_space(8.0);
     ui.add(egui::TextEdit::singleline(&mut config.graph_path)
@@ -232,7 +226,7 @@ fn page_general(ui: &mut Ui, config: &mut AppConfig) {
         .desired_width(f32::INFINITY)
         .margin(egui::Margin::symmetric(10.0, 10.0))
         .font(FontId::proportional(14.0))
-        .text_color(D_T1));
+        .text_color(TX1));
     ui.add_space(8.0);
     help(ui, "Opened when Trace starts outside a project folder. TRACE_GRAPH, if set, takes priority.");
 
@@ -249,7 +243,6 @@ fn page_general(ui: &mut Ui, config: &mut AppConfig) {
 }
 
 fn page_keyboard(ui: &mut Ui) {
-    page_title(ui, "Keyboard");
     help(ui, "Shortcuts work in the graph view whenever a text field isn't focused.");
     ui.add_space(20.0);
     let rows: [(&[&str], &str); 5] = [
@@ -263,10 +256,10 @@ fn page_keyboard(ui: &mut Ui) {
         if i > 0 { line(ui, 0.0); }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(*action).font(FontId::proportional(14.5)).color(D_T2));
+            ui.label(RichText::new(*action).font(FontId::proportional(14.5)).color(TX2));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 for (j, k) in keys.iter().rev().enumerate() {
-                    if j > 0 { ui.label(RichText::new("to").font(FontId::proportional(12.0)).color(D_T4)); }
+                    if j > 0 { ui.label(RichText::new("to").font(FontId::proportional(12.0)).color(TX4)); }
                     keycap(ui, k);
                 }
             });
@@ -276,7 +269,6 @@ fn page_keyboard(ui: &mut Ui) {
 }
 
 fn page_about(ui: &mut Ui, config: &AppConfig) {
-    page_title(ui, "About");
     let raw_plan = config.extra.get("plan").and_then(|v| v.as_str()).unwrap_or("free");
     let mut chars = raw_plan.chars();
     let plan = match chars.next() {
@@ -296,9 +288,9 @@ fn page_about(ui: &mut Ui, config: &AppConfig) {
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(120.0, 18.0), Layout::left_to_right(Align::Min), |ui| {
                 ui.set_width(120.0);
-                ui.label(RichText::new(*k).font(FontId::proportional(14.0)).color(D_T3));
+                ui.label(RichText::new(*k).font(FontId::proportional(14.0)).color(TX3));
             });
-            ui.add(egui::Label::new(RichText::new(v).font(FontId::proportional(14.0)).color(D_T1))
+            ui.add(egui::Label::new(RichText::new(v).font(FontId::proportional(14.0)).color(TX1))
                 .wrap_mode(egui::TextWrapMode::Wrap));
         });
         ui.add_space(12.0);
@@ -311,64 +303,30 @@ fn page_about(ui: &mut Ui, config: &AppConfig) {
 
 fn style_inputs(ui: &mut Ui) {
     let v = ui.visuals_mut();
-    v.extreme_bg_color = D_DEEP;
-    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
-        w.bg_stroke = Stroke::NONE;
-        w.rounding = Rounding::same(4.0);
+    v.extreme_bg_color = BG;
+    for (w, stroke) in [(&mut v.widgets.inactive, LINE), (&mut v.widgets.hovered, LINE_HI), (&mut v.widgets.active, TX3)] {
+        w.bg_stroke = Stroke::new(1.0_f32, stroke);
+        w.rounding = Rounding::same(5.0);
     }
-    v.selection.stroke = Stroke::new(1.0_f32, BLURPLE);
-    v.selection.bg_fill = BLURPLE.gamma_multiply(0.45);
+    v.selection.stroke = Stroke::new(1.0_f32, TX1);
+    v.selection.bg_fill = Color32::from_white_alpha(40);
     v.override_text_color = None;
 }
 
-fn nav_item(ui: &Ui, p: &egui::Painter, r: Rect, resp: &egui::Response, label: &str, selected: bool) {
-    let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
-    let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
-    let bg = if selected { D_ACTIVE } else { lerp_color(D_SIDE, D_HOVER, hov) };
-    let draw = r.expand(press * 1.5);
-    if selected || hov > 0.01 { p.rect_filled(draw, 4.0, bg); }
-    let col = if selected { D_T1 } else { lerp_color(D_T3, D_T2, hov) };
-    p.text(pos2(draw.min.x + 10.0, draw.center().y), egui::Align2::LEFT_CENTER,
-        label, FontId::proportional(15.0 + press * 0.5), col);
-}
-
-fn compact_tabs(ui: &mut Ui, page: &mut Page) {
-    ui.horizontal(|ui| {
-        for pg in Page::ALL {
-            let sel = *page == pg;
-            let galley = ui.painter().layout_no_wrap(pg.label().into(), FontId::proportional(14.0), D_T1);
-            let (r, resp) = ui.allocate_exact_size(galley.size() + vec2(20.0, 12.0), Sense::click());
-            let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
-            if sel || hov > 0.01 {
-                ui.painter().rect_filled(r, 4.0, if sel { D_ACTIVE } else { D_HOVER });
-            }
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, pg.label(),
-                FontId::proportional(14.0), if sel { D_T1 } else { lerp_color(D_T3, D_T2, hov) });
-            if resp.clicked() { *page = pg; }
-        }
-    });
-    ui.add_space(24.0);
-}
-
-fn page_title(ui: &mut Ui, title: &str) {
-    ui.label(RichText::new(title).font(semibold(20.0)).color(D_T1));
-    ui.add_space(20.0);
-}
-
 fn section_label(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text.to_uppercase()).font(semibold(11.5)).color(D_T3)
-        .extra_letter_spacing(0.6));
+    ui.label(RichText::new(text.to_uppercase()).font(semibold(11.0)).color(TX3)
+        .extra_letter_spacing(1.4));
 }
 
 fn help(ui: &mut Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).font(FontId::proportional(13.0)).color(D_T3))
+    ui.add(egui::Label::new(RichText::new(text).font(FontId::proportional(13.0)).color(TX3))
         .wrap_mode(egui::TextWrapMode::Wrap));
 }
 
 fn line(ui: &mut Ui, margin: f32) {
     ui.add_space(margin);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, D_LINE);
+    ui.painter().rect_filled(r, 0.0, LINE);
     ui.add_space(margin);
 }
 
@@ -379,7 +337,7 @@ fn toggle_row(ui: &mut Ui, label: &str, desc: &str, value: &mut bool) {
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(w - 64.0);
-            ui.label(RichText::new(label).font(FontId::proportional(15.0)).color(D_T1));
+            ui.label(RichText::new(label).font(FontId::proportional(15.0)).color(TX1));
             ui.add_space(4.0);
             help(ui, desc);
         });
@@ -387,38 +345,31 @@ fn toggle_row(ui: &mut Ui, label: &str, desc: &str, value: &mut bool) {
     });
 }
 
-/// Pill switch: green with a check when on, grey with a cross when off.
+/// Switch: white track with a black knob when on, dark grey when off.
 fn toggle(ui: &mut Ui, on: &mut bool) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
     if resp.clicked() { *on = !*on; }
     let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.15);
     let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
     let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
-    let track = lerp_color(D_T4, D_GREEN, t);
-    let track = lerp_color(track, Color32::WHITE, hov * 0.06);
+    let off_track = lerp_color(ACTIVE, HOVER, hov);
     let p = ui.painter();
-    p.rect_filled(rect, 12.0, track);
-    let knob = pos2(rect.left() + 12.0 + t * 16.0, rect.center().y);
-    let kr = 9.0 * (1.0 + press * 0.12);
-    p.circle_filled(knob, kr, Color32::WHITE);
-    let s = Stroke::new(1.8_f32, track);
-    if t > 0.5 {
-        p.line_segment([knob + vec2(-3.5, 0.2), knob + vec2(-1.0, 2.8)], s);
-        p.line_segment([knob + vec2(-1.0, 2.8), knob + vec2(3.6, -2.6)], s);
-    } else {
-        p.line_segment([knob + vec2(-2.8, -2.8), knob + vec2(2.8, 2.8)], s);
-        p.line_segment([knob + vec2(-2.8, 2.8), knob + vec2(2.8, -2.8)], s);
-    }
+    p.rect_filled(rect, 11.0, lerp_color(off_track, TX1, t));
+    p.rect_stroke(rect, 11.0, Stroke::new(1.0_f32, lerp_color(LINE_HI, TX1, t)));
+    let knob = pos2(rect.left() + 11.0 + t * 16.0, rect.center().y);
+    let kw = 7.5 * (1.0 + press * 0.15);
+    p.circle_filled(knob, kw, lerp_color(TX3, Color32::BLACK, t));
 }
 
 fn keycap(ui: &mut Ui, key: &str) {
-    let galley = ui.painter().layout_no_wrap(key.into(), semibold(12.5), D_T1);
+    let galley = ui.painter().layout_no_wrap(key.into(), semibold(12.0), TX1);
     let size = vec2((galley.size().x + 16.0).max(28.0), 26.0);
     let (r, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
-    p.rect_filled(r.translate(vec2(0.0, 2.0)), 5.0, D_DEEP);
-    p.rect_filled(r, 5.0, D_ACTIVE);
-    p.galley(pos2(r.center().x - galley.size().x / 2.0, r.center().y - galley.size().y / 2.0), galley, D_T1);
+    p.rect_filled(r, 5.0, BG);
+    p.rect_stroke(r, 5.0, Stroke::new(1.0_f32, LINE_HI));
+    p.line_segment([pos2(r.min.x + 4.0, r.max.y - 0.5), pos2(r.max.x - 4.0, r.max.y - 0.5)], Stroke::new(1.0_f32, TX4));
+    p.galley(pos2(r.center().x - galley.size().x / 2.0, r.center().y - galley.size().y / 2.0), galley, TX1);
 }
 
 #[cfg(test)]
