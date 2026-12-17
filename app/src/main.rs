@@ -1,3 +1,4 @@
+mod add_project;
 mod design;
 mod graph;
 mod home;
@@ -314,7 +315,8 @@ impl TraceApp {
         match std::env::var("TRACE_DEV_OPEN").as_deref() {
             Ok("settings") => app.show_settings = true,
             Ok("project")  => app.view = AppView::Project,
-            Ok("add")      => app.home_state.add_open = true,
+            Ok("add")      => app.home_state.open_add(std::env::var("TRACE_DEV_ADD_FOLDER").ok().map(PathBuf::from)),
+            Ok("drop")     => app.home_state.dev_drop = true,
             _ => {}
         }
         #[cfg(debug_assertions)]
@@ -558,6 +560,20 @@ impl eframe::App for TraceApp {
             }
         }
 
+        // Drag-and-drop a folder (or a file inside it) anywhere → add-project form
+        let (dragging, dropped) = ctx.input(|i| (
+            !i.raw.hovered_files.is_empty(),
+            i.raw.dropped_files.iter().find_map(|f| f.path.clone()),
+        ));
+        if let Some(path) = dropped {
+            self.view = AppView::Home;
+            self.show_settings = false;
+            self.home_state.open_add(Some(add_project::drop_target(&path)));
+        }
+        if dragging || self.home_state.dev_drop {
+            home::paint_drop_overlay(ctx);
+        }
+
         // Only simulate (and request repaints) when the window is focused
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         if focused {
@@ -739,12 +755,15 @@ impl eframe::App for TraceApp {
                     // Collect what we need before borrowing home_state mutably
                     let projects_clone = self.projects.clone();
                     let active_clone   = self.active_projects.clone();
+                    let plan = self.config.extra.get("plan").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let env = home::AddEnv { plan: &plan, trace_bin: &self.config.trace_bin };
                     let action = home::paint_home(
                         ui,
                         &projects_clone,
                         &active_clone,
                         &mut self.home_state,
                         anim_time,
+                        &env,
                     );
                     match action {
                         home::HomeAction::OpenProject(gp) => {
@@ -756,7 +775,12 @@ impl eframe::App for TraceApp {
                             self.selected = Some(nid);
                             self.view = AppView::Project;
                         }
-                        home::HomeAction::AddProject => { /* no-op for now */ }
+                        home::HomeAction::AddProject => {} // handled inside home
+                        home::HomeAction::Created(gp) => {
+                            self.projects = load_registry();
+                            self.open_project(&gp);
+                            self.view = AppView::Project;
+                        }
                         home::HomeAction::DeleteProject(gp) => {
                             delete_from_registry(&gp);
                             self.projects.retain(|p| p.graph != gp);

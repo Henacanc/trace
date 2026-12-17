@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use egui::{pos2, vec2, Color32, FontId, Painter, Pos2, Rect, Rounding, Sense, Stroke};
@@ -7,6 +8,7 @@ use egui::{pos2, vec2, Color32, FontId, Painter, Pos2, Rect, Rounding, Sense, St
 use crate::design::{
     lerp_color, semibold, ACTIVE, BG, CANVAS, HOVER, LINE, LINE_HI, RAISED, RED, TX1, TX2, TX3, TX4,
 };
+use crate::add_project::{self as ap, FolderCheck};
 use crate::{graph, icons, ProjectEntry, GEAR_SLOT_W};
 
 const TOPBAR_H: f32 = 48.0;
@@ -17,7 +19,6 @@ const CARD_H: f32 = 252.0;
 const GAP: f32 = 16.0;
 const BANNER_H: f32 = 120.0;
 const CARD_R: f32 = 6.0;
-const INIT_CMD: &str = "trace init --project \"$(basename \"$PWD\")\"";
 
 // ── Card preview: a miniature of the real graph layout ────────────────────────
 
@@ -105,10 +106,62 @@ pub struct HomeState {
     pub detail_open_t:   f32,
     pub add_open:        bool,
     pub add_open_t:      f32,
-    copied_at:           Option<f64>,
+    pub form:            AddForm,
+    /// Debug screenshots only: show the drop overlay without a real drag.
+    pub dev_drop:        bool,
+}
+
+/// The "Add a project" form. Survives close/reopen until a project is created.
+pub struct AddForm {
+    pub folder:       String,
+    pub name:         String,
+    name_touched:     bool,
+    pub description:  String,
+    pub parent:       Option<String>,
+    pub claude_rules: bool,
+    error:            Option<String>,
+    picker:           Option<mpsc::Receiver<Option<PathBuf>>>,
+    check:            Option<(String, FolderCheck, f64)>,
+    copied_at:        Option<f64>,
+}
+
+impl Default for AddForm {
+    fn default() -> Self {
+        Self { folder: String::new(), name: String::new(), name_touched: false, description: String::new(),
+               parent: None, claude_rules: true, error: None, picker: None, check: None, copied_at: None }
+    }
+}
+
+impl AddForm {
+    fn set_folder(&mut self, folder: &Path) {
+        self.folder = folder.to_string_lossy().into_owned();
+        self.folder_changed();
+    }
+    fn folder_changed(&mut self) {
+        self.error = None;
+        if !self.name_touched { self.name = ap::default_name(&ap::expand_tilde(&self.folder)); }
+    }
+    /// Filesystem check, cached per folder string and refreshed every second.
+    fn folder_check(&mut self, projects: &[ProjectEntry], now: f64) -> FolderCheck {
+        match &self.check {
+            Some((f, c, t)) if *f == self.folder && now - t < 1.0 => c.clone(),
+            _ => {
+                let c = ap::check_folder(&self.folder, projects);
+                self.check = Some((self.folder.clone(), c.clone(), now));
+                c
+            }
+        }
+    }
 }
 
 impl HomeState {
+    /// Open the add form, optionally pre-filled with a folder (drag-and-drop, Browse).
+    pub fn open_add(&mut self, folder: Option<PathBuf>) {
+        if !self.add_open { self.add_open_t = 0.0; }
+        self.add_open = true;
+        if let Some(f) = folder { self.form.set_folder(&f); }
+    }
+
     pub fn ensure_snapshot(&mut self, graph: &str) {
         self.snapshots.entry(graph.to_string()).or_insert_with(|| CardSnapshot::new(graph));
     }
@@ -121,7 +174,15 @@ pub enum HomeAction {
     #[allow(dead_code)]
     OpenProjectNode(String, String),
     AddProject,
+    /// A project was just created/registered; payload is its graph path.
+    Created(String),
     DeleteProject(String),
+}
+
+/// What the add form needs from the app.
+pub struct AddEnv<'a> {
+    pub plan:      &'a str,
+    pub trace_bin: &'a str,
 }
 
 struct Totals { nodes: usize, agents: usize, live: usize }
@@ -134,6 +195,7 @@ pub fn paint_home(
     active_projects: &HashSet<String>,
     state: &mut HomeState,
     anim_time: f32,
+    env: &AddEnv,
 ) -> HomeAction {
     let mut action = HomeAction::None;
     for p in projects {
@@ -159,19 +221,15 @@ pub fn paint_home(
     bui.set_clip_rect(body);
 
     if projects.is_empty() {
-        paint_empty_state(&mut bui, body, state);
+        paint_empty_state(&mut bui, body, &mut action);
     } else {
         paint_grid(&mut bui, body, projects, active_projects, state, anim_time, &mut action);
     }
 
     paint_context_menu(ui, state, &mut action);
     paint_detail_panel(ui, projects, active_projects, state, &mut action);
-    paint_add_modal(ui, state);
-
-    if matches!(action, HomeAction::AddProject) {
-        state.add_open = true;
-        state.add_open_t = 0.0;
-    }
+    if matches!(action, HomeAction::AddProject) { state.open_add(None); }
+    paint_add_modal(ui, projects, state, env, &mut action);
     action
 }
 
@@ -466,33 +524,58 @@ fn badge(p: &Painter, right: f32, cy: f32, text: &str) -> f32 {
 
 // ── Empty state + add-project modal ───────────────────────────────────────────
 
-fn paint_empty_state(ui: &mut egui::Ui, body: Rect, state: &mut HomeState) {
-    let c = body.center() - vec2(0.0, 40.0);
+fn paint_empty_state(ui: &mut egui::Ui, body: Rect, action: &mut HomeAction) {
+    let c = body.center() - vec2(0.0, 30.0);
     let p = ui.painter().clone();
-    p.circle_filled(pos2(c.x, c.y - 70.0), 44.0, RAISED);
-    icons::icon_hexagon(&p, pos2(c.x, c.y - 70.0), 36.0, TX3);
-    p.text(pos2(c.x, c.y), egui::Align2::CENTER_CENTER, "No projects yet", semibold(20.0), TX1);
-    let body_text = p.layout("Trace lists a project once it has a graph. Run this in the folder you want to track:".into(),
-        FontId::proportional(14.0), TX3, 380.0);
-    let bh = body_text.size().y;
-    p.galley(pos2(c.x - body_text.size().x / 2.0, c.y + 22.0), body_text, TX3);
-    let cmd = Rect::from_center_size(pos2(c.x, c.y + 22.0 + bh + 34.0), vec2(440.0, 44.0));
-    command_box(ui, cmd, state);
-    p.text(pos2(c.x, cmd.max.y + 18.0), egui::Align2::CENTER_TOP,
-        "It appears here within a few seconds.", FontId::proportional(12.5), TX4);
+    p.circle_stroke(pos2(c.x, c.y - 76.0), 34.0, Stroke::new(1.0_f32, LINE_HI));
+    icons::icon_hexagon(&p, pos2(c.x, c.y - 76.0), 26.0, TX3);
+    p.text(pos2(c.x, c.y - 14.0), egui::Align2::CENTER_CENTER, "No projects yet", semibold(19.0), TX1);
+    p.text(pos2(c.x, c.y + 14.0), egui::Align2::CENTER_CENTER,
+        "Point Trace at a folder and its agents' work shows up here.", FontId::proportional(13.5), TX3);
+    let btn = Rect::from_center_size(pos2(c.x, c.y + 62.0), vec2(170.0, 38.0));
+    let r = ui.interact(btn, egui::Id::new("empty_add"), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(r.id.with("h"), r.hovered(), 0.12);
+    let press = ui.ctx().animate_bool_with_time(r.id.with("p"), r.is_pointer_button_down_on(), 0.07);
+    solid_button(&p, btn, "Add a project", hov, press);
+    if r.clicked() { *action = HomeAction::AddProject; }
+    p.text(pos2(c.x, btn.max.y + 22.0), egui::Align2::CENTER_CENTER,
+        "or drop a folder anywhere in this window", FontId::proportional(12.0), TX4);
 }
 
-fn paint_add_modal(ui: &mut egui::Ui, state: &mut HomeState) {
+fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut HomeState,
+                   env: &AddEnv, action: &mut HomeAction) {
     if !state.add_open { return; }
     let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
+    let f = &mut state.form;
+
+    // Result of a Browse… dialog running on its own thread
+    if let Some(rx) = &f.picker {
+        match rx.try_recv() {
+            Ok(Some(dir)) => { f.set_folder(&dir); f.picker = None; }
+            Ok(None) | Err(mpsc::TryRecvError::Disconnected) => f.picker = None,
+            Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+        }
+    }
+
     state.add_open_t += (1.0 - state.add_open_t) * 0.22;
     if state.add_open_t < 0.995 { ctx.request_repaint(); }
-    let t = state.add_open_t;
-    let et = 1.0 - (1.0 - t).powi(3);
+    let et = 1.0 - (1.0 - state.add_open_t).powi(3);
     let vp = ctx.screen_rect();
-    let size = vec2(480.0, 268.0) * (0.94 + 0.06 * et);
-    let modal = Rect::from_center_size(vp.center(), size);
-    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let size = vec2(560.0_f32.min(vp.width() - 32.0), 720.0_f32.min(vp.height() - 40.0));
+    let modal = Rect::from_center_size(vp.center() + vec2(0.0, (1.0 - et) * 10.0), size);
+    let popup_open = ctx.memory(|m| m.any_popup_open());
+    let mut close = !popup_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+
+    let check = f.folder_check(projects, now);
+    let blocked = ap::free_plan_blocks(env.plan, projects.len());
+    let folder_ok = matches!(check, FolderCheck::Fresh | FolderCheck::HasGraph { .. });
+    // `trace init` refuses a folder that already has a graph, so only fresh folders get a command.
+    let can_copy = check == FolderCheck::Fresh && !f.name.trim().is_empty();
+    let has_graph = matches!(check, FolderCheck::HasGraph { .. });
+    let can_create = folder_ok && !f.name.trim().is_empty() && !blocked;
+    let command = ap::init_command(&ap::expand_tilde(&f.folder).to_string_lossy(), &f.name);
+    let mut create = false;
 
     egui::Area::new(egui::Id::new("add_project_modal"))
         .fixed_pos(vp.min)
@@ -500,55 +583,290 @@ fn paint_add_modal(ui: &mut egui::Ui, state: &mut HomeState) {
         .show(&ctx, |ui| {
             let backdrop = ui.allocate_rect(vp, Sense::click());
             let p = ui.painter().clone();
-            p.rect_filled(vp, 0.0, Color32::from_black_alpha((170.0 * et) as u8));
+            p.rect_filled(vp, 0.0, Color32::from_black_alpha((190.0 * et) as u8));
             ui.multiply_opacity(et);
-            p.add(egui::epaint::Shadow { offset: vec2(0.0, 8.0), blur: 32.0, spread: 0.0,
-                color: Color32::from_black_alpha(120) }.as_shape(modal, 8.0));
+            p.add(egui::epaint::Shadow { offset: vec2(0.0, 12.0), blur: 40.0, spread: 0.0,
+                color: Color32::from_black_alpha(160) }.as_shape(modal, 8.0));
             let modal_resp = ui.interact(modal, egui::Id::new("add_modal_body"), Sense::click());
             p.rect_filled(modal, 8.0, RAISED);
-            if backdrop.clicked() && !modal_resp.hovered() { close = true; }
+            p.rect_stroke(modal, 8.0, Stroke::new(1.0_f32, LINE_HI));
+            if backdrop.clicked() && !modal_resp.hovered() && !popup_open { close = true; }
 
-            p.text(pos2(modal.center().x, modal.min.y + 32.0), egui::Align2::CENTER_TOP,
-                "Add a project", semibold(22.0), TX1);
-            let body = p.layout("Projects are created from the terminal. Run this inside the folder you want Trace to track:".into(),
-                FontId::proportional(14.0), TX3, modal.width() - 64.0);
-            let body_h = body.size().y;
-            p.galley(pos2(modal.center().x - body.size().x / 2.0, modal.min.y + 72.0), body, TX3);
-            let cmd = Rect::from_center_size(pos2(modal.center().x, modal.min.y + 72.0 + body_h + 42.0),
-                vec2(modal.width() - 48.0, 44.0));
-            command_box(ui, cmd, state);
-            p.text(pos2(modal.center().x, cmd.max.y + 18.0), egui::Align2::CENTER_TOP,
-                "The project appears here within a few seconds.", FontId::proportional(12.5), TX4);
-
-            let x_rect = Rect::from_center_size(pos2(modal.max.x - 24.0, modal.min.y + 24.0), vec2(28.0, 28.0));
+            // Header
+            let pad = 28.0;
+            p.text(pos2(modal.min.x + pad, modal.min.y + 26.0), egui::Align2::LEFT_TOP,
+                "Add a project", semibold(18.0), TX1);
+            p.text(pos2(modal.min.x + pad, modal.min.y + 52.0), egui::Align2::LEFT_TOP,
+                "Trace keeps the graph in a .trace folder inside it.", FontId::proportional(12.5), TX3);
+            let x_rect = Rect::from_center_size(pos2(modal.max.x - 26.0, modal.min.y + 30.0), vec2(28.0, 28.0));
             let xr = ui.interact(x_rect, egui::Id::new("add_modal_close"), Sense::click());
-            icons::icon_x(&p, x_rect.center(), 12.0, if xr.hovered() { TX1 } else { TX3 });
+            if xr.hovered() { p.rect_filled(x_rect, 4.0, ACTIVE); }
+            icons::icon_x(&p, x_rect.center(), 11.0, if xr.hovered() { TX1 } else { TX3 });
             if xr.clicked() { close = true; }
+
+            // Footer
+            let foot = Rect::from_min_max(pos2(modal.min.x, modal.max.y - 68.0), modal.max);
+            p.line_segment([foot.left_top(), foot.right_top()], Stroke::new(1.0_f32, LINE));
+            let create_btn = Rect::from_min_size(pos2(foot.max.x - pad - 140.0, foot.center().y - 18.0), vec2(140.0, 36.0));
+            let copy_btn = Rect::from_min_size(pos2(create_btn.min.x - 12.0 - 136.0, create_btn.min.y), vec2(136.0, 36.0));
+            let cr = ui.interact(create_btn, egui::Id::new("add_create"), if can_create { Sense::click() } else { Sense::hover() });
+            let ch = ctx.animate_bool_with_time(cr.id.with("h"), cr.hovered() && can_create, 0.12);
+            let cp = ctx.animate_bool_with_time(cr.id.with("p"), cr.is_pointer_button_down_on() && can_create, 0.07);
+            if can_create { solid_button(&p, create_btn, "Create project", ch, cp); }
+            else { disabled_button(&p, create_btn, "Create project"); }
+            if cr.clicked() { create = true; }
+
+            let copied = f.copied_at.map(|t| now - t < 1.6).unwrap_or(false);
+            if copied { ctx.request_repaint(); }
+            let kr = ui.interact(copy_btn, egui::Id::new("add_copy"), if can_copy { Sense::click() } else { Sense::hover() });
+            let kh = ctx.animate_bool_with_time(kr.id.with("h"), kr.hovered() && can_copy, 0.12);
+            let kp = ctx.animate_bool_with_time(kr.id.with("p"), kr.is_pointer_button_down_on() && can_copy, 0.07);
+            if can_copy {
+                outline_button(&p, copy_btn, if copied { "Copied" } else { "Copy command" }, false, if copied { 1.0 } else { kh }, kp);
+            } else { disabled_button(&p, copy_btn, "Copy command"); }
+            if kr.clicked() {
+                ctx.output_mut(|o| o.copied_text = command.clone());
+                f.copied_at = Some(now);
+            }
+
+            // Body (scrolls when the window is short)
+            let body = Rect::from_min_max(pos2(modal.min.x + pad, modal.min.y + 88.0), pos2(modal.max.x - pad, foot.min.y - 8.0));
+            let mut bui = ui.child_ui(body, egui::Layout::top_down(egui::Align::Min), None);
+            bui.set_clip_rect(body.expand2(vec2(4.0, 0.0)));
+            style_form(&mut bui);
+            egui::ScrollArea::vertical()
+                .id_source("add_form_scroll")
+                .auto_shrink([false; 2])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .show(&mut bui, |ui| {
+                    let w = body.width() - 14.0;
+                    ui.set_width(w);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+
+                    if blocked {
+                        notice(ui, w, ap::FREE_PLAN_MSG, Some(("See plans", "https://usetrace.dev/pricing")));
+                        ui.add_space(14.0);
+                    }
+
+                    field_label(ui, "Folder", None);
+                    ui.horizontal(|ui| {
+                        let te = ui.add(egui::TextEdit::singleline(&mut f.folder)
+                            .hint_text("/path/to/your/project")
+                            .font(FontId::proportional(13.5))
+                            .margin(vec2(10.0, 8.0))
+                            .text_color(TX1)
+                            .min_size(vec2(0.0, 34.0))
+                            .desired_width(w - 112.0 - 20.0));
+                        if te.changed() { f.folder_changed(); }
+                        let (r, resp) = ui.allocate_exact_size(vec2(104.0, 34.0), Sense::click());
+                        let h = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
+                        let pr = ctx.animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
+                        outline_button(ui.painter(), r, if f.picker.is_some() { "Choosing…" } else { "Browse…" }, false, h, pr);
+                        if resp.clicked() && f.picker.is_none() {
+                            let (tx, rx) = mpsc::channel();
+                            let start = ap::expand_tilde(&f.folder);
+                            let repaint = ctx.clone();
+                            std::thread::spawn(move || {
+                                let mut dlg = rfd::FileDialog::new().set_title("Choose a project folder");
+                                if start.is_dir() { dlg = dlg.set_directory(&start); }
+                                let _ = tx.send(dlg.pick_folder());
+                                repaint.request_repaint();
+                            });
+                            f.picker = Some(rx);
+                        }
+                    });
+                    let (msg, col) = match &check {
+                        FolderCheck::Empty => ("Type a path, click Browse…, or drop a folder on the window.".to_string(), TX4),
+                        FolderCheck::Missing => ("Folder doesn't exist".to_string(), RED),
+                        FolderCheck::NotDir => ("That's a file, not a folder".to_string(), RED),
+                        FolderCheck::AlreadyAdded => ("Already added".to_string(), RED),
+                        FolderCheck::Fresh => ("A new graph will be created in .trace/".to_string(), TX3),
+                        FolderCheck::HasGraph { nodes } => (format!("Graph exists, will be added without resetting ({})", plural(*nodes, "node")), TX2),
+                    };
+                    ui.label(egui::RichText::new(msg).font(FontId::proportional(12.0)).color(col));
+                    if let FolderCheck::HasGraph { nodes } = check {
+                        if nodes > ap::FREE_NODE_LIMIT && (env.plan.trim().is_empty() || env.plan.eq_ignore_ascii_case("free")) {
+                            ui.label(egui::RichText::new(format!("Over the Free plan's {}-node limit", ap::FREE_NODE_LIMIT))
+                                .font(FontId::proportional(12.0)).color(RED));
+                        }
+                    }
+                    ui.add_space(10.0);
+
+                    field_label(ui, "Name", None);
+                    let te = ui.add(egui::TextEdit::singleline(&mut f.name)
+                        .hint_text("my-project")
+                        .font(FontId::proportional(13.5))
+                        .margin(vec2(10.0, 8.0))
+                        .text_color(TX1)
+                        .min_size(vec2(0.0, 34.0))
+                        .desired_width(w - 20.0));
+                    if te.changed() { f.name_touched = !f.name.is_empty(); f.error = None; }
+                    ui.add_space(10.0);
+
+                    field_label(ui, "Description", Some("optional"));
+                    ui.add(egui::TextEdit::singleline(&mut f.description)
+                        .hint_text("What this project is")
+                        .font(FontId::proportional(13.5))
+                        .margin(vec2(10.0, 8.0))
+                        .text_color(TX1)
+                        .min_size(vec2(0.0, 34.0))
+                        .desired_width(w - 20.0));
+                    ui.add_space(10.0);
+
+                    field_label(ui, "Parent project", Some("optional"));
+                    let parent_name = f.parent.as_ref()
+                        .and_then(|pp| projects.iter().find(|p| &p.path == pp).map(|p| p.name.clone()))
+                        .unwrap_or_else(|| "None".to_string());
+                    egui::ComboBox::from_id_source("add_parent")
+                        .width(w)
+                        .selected_text(egui::RichText::new(parent_name).font(FontId::proportional(13.5)).color(TX1))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut f.parent, None, "None");
+                            for p in projects.iter().filter(|p| p.parent.is_none()) {
+                                ui.selectable_value(&mut f.parent, Some(p.path.clone()), p.name.as_str());
+                            }
+                        });
+                    ui.add_space(14.0);
+
+                    checkbox_row(ui, &mut f.claude_rules, "Add Trace rules to this folder's CLAUDE.md",
+                        "Agents working there will log what they do to this graph.", w);
+                    ui.add_space(14.0);
+
+                    field_label(ui, "Command", Some("run it yourself, or let Create project do it"));
+                    let shown = if can_copy { command.clone() }
+                        else if has_graph { "No command needed: this folder already has a graph. Create project adds it to your list.".to_string() }
+                        else { "cd \"…\" && trace init --project \"…\"".to_string() };
+                    let mut job = egui::text::LayoutJob::single_section(shown, egui::TextFormat {
+                        font_id: if has_graph { FontId::proportional(12.5) } else { FontId::monospace(12.0) },
+                        color: if can_copy { TX1 } else if has_graph { TX2 } else { TX4 }, ..Default::default() });
+                    job.wrap = egui::text::TextWrapping { max_width: w - 24.0, max_rows: 4, break_anywhere: true, ..Default::default() };
+                    let gal = ui.painter().layout_job(job);
+                    let (cmd_rect, _) = ui.allocate_exact_size(vec2(w, gal.size().y + 22.0), Sense::hover());
+                    let pp = ui.painter();
+                    pp.rect_filled(cmd_rect, 5.0, BG);
+                    pp.rect_stroke(cmd_rect, 5.0, Stroke::new(1.0_f32, LINE));
+                    pp.galley(pos2(cmd_rect.min.x + 12.0, cmd_rect.min.y + 11.0), gal, TX1);
+
+                    if let Some(err) = &f.error {
+                        ui.add_space(12.0);
+                        notice(ui, w, err, None);
+                    }
+                    ui.add_space(8.0);
+                });
         });
 
+    if create {
+        let req = ap::CreateRequest {
+            folder: f.folder.clone(), name: f.name.clone(), description: f.description.clone(),
+            parent: f.parent.clone(), claude_rules: f.claude_rules,
+        };
+        let bin = ap::find_trace_bin(env.trace_bin);
+        match ap::create_project(&req, projects, env.plan, &bin, &crate::registry_path()) {
+            Ok(graph) => {
+                *action = HomeAction::Created(graph);
+                state.form = AddForm::default();
+                close = true;
+            }
+            Err(e) => { f.error = Some(e); f.check = None; }
+        }
+    }
     if close { state.add_open = false; }
 }
 
-fn command_box(ui: &mut egui::Ui, rect: Rect, state: &mut HomeState) {
-    let p = ui.painter().clone();
-    p.rect_filled(rect, 6.0, ACTIVE);
-    let font = FontId::monospace(13.0);
-    p.text(pos2(rect.min.x + 14.0, rect.center().y), egui::Align2::LEFT_CENTER,
-        elide(&p, INIT_CMD, font.clone(), rect.width() - 100.0), font, TX1);
-
-    let btn = Rect::from_min_size(pos2(rect.max.x - 72.0, rect.center().y - 14.0), vec2(64.0, 28.0));
-    let resp = ui.interact(btn, egui::Id::new(("copy_cmd", rect.min.x as i32, rect.min.y as i32)), Sense::click());
-    let now = ui.ctx().input(|i| i.time);
-    if resp.clicked() {
-        ui.ctx().output_mut(|o| o.copied_text = INIT_CMD.to_string());
-        state.copied_at = Some(now);
-    }
-    let copied = state.copied_at.map(|t| now - t < 1.6).unwrap_or(false);
-    if copied { ui.ctx().request_repaint(); }
-    let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
-    let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
-    outline_button(&p, btn, if copied { "Copied" } else { "Copy" }, false, if copied { 1.0 } else { hov }, press);
+fn field_label(ui: &mut egui::Ui, label: &str, hint: Option<&str>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.label(egui::RichText::new(label).font(semibold(12.5)).color(TX2));
+        if let Some(h) = hint { ui.label(egui::RichText::new(h).font(FontId::proportional(12.0)).color(TX4)); }
+    });
 }
+
+fn checkbox_row(ui: &mut egui::Ui, on: &mut bool, label: &str, sub: &str, w: f32) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
+    if resp.clicked() { *on = !*on; }
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
+    let press = ui.ctx().animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
+    let p = ui.painter();
+    let bx = Rect::from_center_size(pos2(rect.min.x + 9.0, rect.min.y + 10.0), vec2(18.0, 18.0) * (1.0 + press * 0.1));
+    p.rect_filled(bx, 4.0, lerp_color(BG, TX1, t));
+    p.rect_stroke(bx, 4.0, Stroke::new(1.0_f32, lerp_color(if resp.hovered() { TX3 } else { LINE_HI }, TX1, t)));
+    if t > 0.05 {
+        let c = bx.center();
+        p.add(egui::Shape::line(vec![c + vec2(-4.5, 0.2), c + vec2(-1.2, 3.4), c + vec2(4.6, -3.4)],
+            Stroke::new(2.0_f32, Color32::from_black_alpha((t * 255.0) as u8))));
+    }
+    p.text(pos2(rect.min.x + 30.0, rect.min.y + 10.0), egui::Align2::LEFT_CENTER, label, FontId::proportional(13.5), TX1);
+    p.text(pos2(rect.min.x + 30.0, rect.min.y + 30.0), egui::Align2::LEFT_CENTER, sub, FontId::proportional(12.0), TX3);
+}
+
+/// Red outlined message with an optional link.
+fn notice(ui: &mut egui::Ui, w: f32, text: &str, link: Option<(&str, &str)>) {
+    let gal = ui.painter().layout(text.to_string(), FontId::proportional(12.5), RED, w - 28.0 - if link.is_some() { 90.0 } else { 0.0 });
+    let (rect, _) = ui.allocate_exact_size(vec2(w, gal.size().y + 20.0), Sense::hover());
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 5.0, Color32::from_rgba_unmultiplied(RED.r(), RED.g(), RED.b(), 14));
+    p.rect_stroke(rect, 5.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(RED.r(), RED.g(), RED.b(), 120)));
+    p.galley(pos2(rect.min.x + 14.0, rect.min.y + 10.0), gal, RED);
+    if let Some((label, url)) = link {
+        let lr = Rect::from_min_size(pos2(rect.max.x - 94.0, rect.center().y - 12.0), vec2(82.0, 24.0));
+        let resp = ui.interact(lr, egui::Id::new(("notice_link", url)), Sense::click());
+        p.text(lr.center(), egui::Align2::CENTER_CENTER, label, semibold(12.5), if resp.hovered() { TX1 } else { TX2 });
+        if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        if resp.clicked() { ui.ctx().open_url(egui::OpenUrl::new_tab(url)); }
+    }
+}
+
+fn disabled_button(p: &Painter, rect: Rect, label: &str) {
+    p.rect_filled(rect, 5.0, ACTIVE);
+    p.text(rect.center(), egui::Align2::CENTER_CENTER, label, semibold(13.0), TX4);
+}
+
+/// Inputs and popups inside the form: dark wells, white focus ring.
+fn style_form(ui: &mut egui::Ui) {
+    let v = ui.visuals_mut();
+    v.extreme_bg_color = BG;
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TX2);
+    v.selection.bg_fill = Color32::from_white_alpha(40);
+    v.selection.stroke = Stroke::new(1.0_f32, TX1);
+    v.window_fill = RAISED;
+    v.window_stroke = Stroke::new(1.0_f32, LINE_HI);
+    v.panel_fill = RAISED;
+    for (wv, stroke) in [(&mut v.widgets.inactive, LINE), (&mut v.widgets.hovered, LINE_HI),
+                         (&mut v.widgets.active, TX3), (&mut v.widgets.open, LINE_HI)] {
+        wv.bg_fill = BG;
+        wv.weak_bg_fill = BG;
+        wv.bg_stroke = Stroke::new(1.0_f32, stroke);
+        wv.rounding = Rounding::same(5.0);
+        wv.fg_stroke = Stroke::new(1.0_f32, TX1);
+        wv.expansion = 0.0;
+    }
+    ui.spacing_mut().button_padding = vec2(10.0, 8.0);
+    ui.spacing_mut().interact_size.y = 34.0;
+}
+
+/// Full-window target shown while files are dragged over the app.
+pub fn paint_drop_overlay(ctx: &egui::Context) {
+    let vp = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("drop_overlay"))
+        .fixed_pos(vp.min)
+        .order(egui::Order::Tooltip)
+        .interactable(false)
+        .show(ctx, |ui| {
+            let p = ui.painter();
+            p.rect_filled(vp, 0.0, Color32::from_black_alpha(215));
+            let r = vp.shrink(24.0);
+            let c = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+            p.extend(egui::Shape::dashed_line(&c, Stroke::new(1.5_f32, TX1), 10.0, 8.0));
+            let mid = vp.center();
+            p.circle_stroke(pos2(mid.x, mid.y - 44.0), 26.0, Stroke::new(1.5_f32, TX1));
+            icons::icon_plus(p, pos2(mid.x, mid.y - 44.0), 16.0, TX1);
+            p.text(pos2(mid.x, mid.y + 6.0), egui::Align2::CENTER_CENTER, "Drop folder to add project", semibold(20.0), TX1);
+            p.text(pos2(mid.x, mid.y + 34.0), egui::Align2::CENTER_CENTER,
+                "A file works too: its folder is used", FontId::proportional(13.0), TX3);
+        });
+}
+
+
 
 // ── Context menu ──────────────────────────────────────────────────────────────
 

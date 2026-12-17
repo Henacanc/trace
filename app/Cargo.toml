@@ -18,6 +18,7 @@ serde     = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono    = { version = "0.4", features = ["serde"] }
 tray-icon = { version = "0.14", optional = true }
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
 
 [features]
 tray = ["dep:tray-icon"]
