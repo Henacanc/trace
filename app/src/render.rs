@@ -135,6 +135,8 @@ fn bezier_bundle(
 
 // ── Node shape painters ────────────────────────────────────────────────────
 
+// One call per node with its shape, colours and state; grouping them adds no clarity.
+#[allow(clippy::too_many_arguments)]
 fn paint_node_shape(
     painter: &egui::Painter,
     node: &graph::Node,
@@ -252,7 +254,7 @@ fn paint_node_shape(
                 painter.text(
                     badge_pos + egui::vec2(badge_r - 1.0, -(badge_r - 1.0)),
                     egui::Align2::RIGHT_TOP,
-                    &format!("+{overflow}"),
+                    format!("+{overflow}"),
                     egui::FontId::monospace(6.0),
                     Color32::from_white_alpha(140),
                 );

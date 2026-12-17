@@ -207,9 +207,10 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                     );
                     ui.add_space(2.0);
 
-                    let mut by_agent: std::collections::HashMap<
-                        String, Vec<(String, String, String, Option<String>)>
-                    > = std::collections::HashMap::new();
+                    // (graph, node id, summary, model)
+                    type SafeguardEntry = (String, String, String, Option<String>);
+                    let mut by_agent: std::collections::HashMap<String, Vec<SafeguardEntry>> =
+                        std::collections::HashMap::new();
                     for (gp, nid, agent, summary, model) in &all_safeguards {
                         by_agent.entry(agent.clone())
                             .or_default()
@@ -217,7 +218,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                     }
 
                     let mut sg_jump: Option<(String, String)> = None;
-                    let mut by_agent_sorted: Vec<(&String, &Vec<(String, String, String, Option<String>)>)> =
+                    let mut by_agent_sorted: Vec<(&String, &Vec<SafeguardEntry>)> =
                         by_agent.iter().collect();
                     by_agent_sorted.sort_by_key(|(k, _)| k.as_str());
                     for (agent, entries) in by_agent_sorted {
@@ -431,7 +432,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                 }
             }
         }
-        results.sort_by(|a, b| b.0.cmp(&a.0));
+        results.sort_by_key(|r| std::cmp::Reverse(r.0));
         results.truncate(5);
 
         let mut jump: Option<(String, String)> = None;
@@ -864,7 +865,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
                 ui.set_min_width(ui.available_width());
                 let detail_text_copy = app.graph.as_ref()
                     .and_then(|g| g.nodes.get(&node_id))
-                    .map(|n| graph::node_detail_text(n))
+                    .map(graph::node_detail_text)
                     .unwrap_or_default();
                 ui.horizontal(|ui| {
                     ui.painter().text(
@@ -1040,7 +1041,7 @@ fn link_row_clickable(ui: &mut Ui, id: &str, graph: &graph::Graph) -> Option<Str
             let dot_c = if graph::is_safeguard(n) { DANGER }
                 else { Color32::from_white_alpha(dot_a) };
             ui.painter().circle_filled(r.center(), 2.5, dot_c);
-            let text = if id.starts_with("root_") { n.summary.clone() } else { format!("{id}  {}", &n.summary) };
+            let text = if id.starts_with("root_") { n.summary.clone() } else { format!("{id}  {}", n.summary) };
             ui.add(egui::Label::new(RichText::new(text).size(F_SM).color(T2))
                 .truncate().sense(egui::Sense::click()))
         });
@@ -1079,7 +1080,7 @@ fn elide_to(p: &egui::Painter, text: &str, font: &FontId, max_w: f32) -> String 
     let chars: Vec<char> = text.chars().collect();
     let (mut lo, mut hi) = (0usize, chars.len());
     while lo < hi {
-        let mid = (lo + hi + 1) / 2;
+        let mid = (lo + hi).div_ceil(2);
         if fits(&(chars[..mid].iter().collect::<String>() + "…")) { lo = mid } else { hi = mid - 1 }
     }
     chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"

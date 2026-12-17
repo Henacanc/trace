@@ -991,12 +991,12 @@ fn cmd_context(task: &str, path: &Path) -> Result<()> {
 // ── HTTP API helpers ──────────────────────────────────────────────────────────
 
 fn strip_query(url: &str) -> &str {
-    url.splitn(2, '?').next().unwrap_or(url)
+    url.split('?').next().unwrap_or(url)
 }
 
 fn parse_query(url: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let qs = match url.splitn(2, '?').nth(1) {
+    let qs = match url.split_once('?').map(|x| x.1) {
         Some(s) => s,
         None => return map,
     };
@@ -1017,14 +1017,11 @@ fn url_decode(s: &str) -> String {
         if c == '%' {
             let h1 = chars.next().and_then(|c| c.to_digit(16));
             let h2 = chars.next().and_then(|c| c.to_digit(16));
-            match (h1, h2) {
-                (Some(a), Some(b)) => {
-                    if let Some(decoded) = char::from_u32(a * 16 + b) {
-                        out.push(decoded);
-                        continue;
-                    }
+            if let (Some(a), Some(b)) = (h1, h2) {
+                if let Some(decoded) = char::from_u32(a * 16 + b) {
+                    out.push(decoded);
+                    continue;
                 }
-                _ => {}
             }
             out.push('%');
         } else {

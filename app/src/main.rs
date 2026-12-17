@@ -501,7 +501,7 @@ impl TraceApp {
     /// Switch to the project owning `graph`, reloading if its graph isn't the one loaded.
     pub fn open_project(&mut self, graph: &str) {
         let Some(idx) = self.projects.iter().position(|p| p.graph == graph) else { return };
-        if idx != self.selected_project || self.graph.is_none() || self.graph_path != PathBuf::from(graph) {
+        if idx != self.selected_project || self.graph.is_none() || self.graph_path != *graph {
             self.switch_project(idx);
         }
     }

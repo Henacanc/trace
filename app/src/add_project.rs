@@ -94,10 +94,8 @@ pub fn append_claude_rules(folder: &Path) -> std::io::Result<bool> {
     let path = folder.join("CLAUDE.md");
     // A cloned repo could ship CLAUDE.md as a symlink to e.g. ~/.bashrc; never write through one.
     match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_symlink() => return Err(std::io::Error::new(std::io::ErrorKind::Other,
-            "CLAUDE.md is a symlink; not writing through it")),
-        Ok(m) if !m.is_file() => return Err(std::io::Error::new(std::io::ErrorKind::Other,
-            "CLAUDE.md isn't a regular file")),
+        Ok(m) if m.file_type().is_symlink() => return Err(std::io::Error::other("CLAUDE.md is a symlink; not writing through it")),
+        Ok(m) if !m.is_file() => return Err(std::io::Error::other("CLAUDE.md isn't a regular file")),
         _ => {}
     }
     let existing = match std::fs::read_to_string(&path) {

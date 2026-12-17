@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -49,13 +49,12 @@ impl std::fmt::Display for NodeType {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(Default)]
 pub enum NodeStatus {
+    #[default]
     InProgress, Done, Blocked, Transferred,
 }
 
-impl Default for NodeStatus {
-    fn default() -> Self { Self::InProgress }
-}
 
 impl std::fmt::Display for NodeStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -224,19 +223,6 @@ pub fn agent_model(node: &Node) -> Option<String> {
     Some(agent_fields(node).0).filter(|m| !m.is_empty())
 }
 
-/// The node's own text: the detail string, or its "text" when the detail holds metadata.
-pub fn detail_text(node: &Node) -> String {
-    match &node.detail {
-        Value::String(s) => match serde_json::from_str::<Value>(s) {
-            Ok(Value::Object(m)) if s.trim_start().starts_with('{') =>
-                m.get("text").and_then(|v| v.as_str()).unwrap_or(s).to_string(),
-            _ => s.clone(),
-        },
-        Value::Object(m) => m.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        other => other.to_string(),
-    }
-}
-
 // ── File I/O ───────────────────────────────────────────────────────────────
 
 pub fn load(path: &Path) -> Result<Graph, String> {
@@ -398,25 +384,6 @@ pub fn type_color(t: &NodeType) -> Color32 {
     }
 }
 
-pub fn type_color_by_name(name: &str) -> Color32 {
-    match name {
-        "code"          => type_color(&NodeType::Code),
-        "decision"      => type_color(&NodeType::Decision),
-        "research"      => type_color(&NodeType::Research),
-        "error"         => type_color(&NodeType::Error),
-        "discovery"     => type_color(&NodeType::Discovery),
-        "plan"          => type_color(&NodeType::Plan),
-        "handoff"       => type_color(&NodeType::Handoff),
-        "safeguard"     => type_color(&NodeType::Safeguard),
-        "plan_change"   => type_color(&NodeType::PlanChange),
-        "context_limit" => type_color(&NodeType::ContextLimit),
-        "model_switch"  => type_color(&NodeType::ModelSwitch),
-        "human"         => type_color(&NodeType::Human),
-        "benchmark"     => type_color(&NodeType::Benchmark),
-        _               => Color32::from_gray(60),
-    }
-}
-
 pub fn node_color(node: &Node, claudes: &[String]) -> Color32 {
     // Safeguard is always full bright red — no agent tinting
     if node.node_type == NodeType::Safeguard {
@@ -437,19 +404,6 @@ pub fn node_radius(node_id: &str, graph: &Graph, back_links: &HashMap<String, Ve
     } else {
         base
     }
-}
-
-pub fn node_opacity(node: &Node) -> f32 {
-    // Safeguards are always full opacity
-    if node.node_type == NodeType::Safeguard { return 1.0; }
-    let age_hours = match DateTime::parse_from_rfc3339(&node.timestamp) {
-        Ok(ts) => {
-            let secs = (Utc::now() - ts.with_timezone(&Utc)).num_seconds();
-            (secs as f32 / 3600.0).max(0.0)
-        }
-        Err(_) => return 1.0,
-    };
-    (1.0 - (age_hours.min(24.0) / 24.0) * 0.6).max(0.4)
 }
 
 pub fn palette_entries() -> Vec<(&'static str, Color32)> {
@@ -510,7 +464,7 @@ fn desaturate(color: Color32, factor: f32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{Duration, Utc};
+    use chrono::Utc;
 
     fn temp_graph(tag: &str, nodes: Vec<Node>) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("trace-app-{tag}-{}", std::process::id()));
@@ -552,11 +506,9 @@ mod tests {
         let mut n = make_node("node_002", vec![]);
         n.detail = Value::String(r#"{"text":"refused","model":"opus","effort":"max","provider":"Anthropic"}"#.into());
         assert_eq!(agent_line(&n).as_deref(), Some("opus · max effort · Anthropic"));
-        assert_eq!(detail_text(&n), "refused");
         let mut o = make_node("node_003", vec![]);
         o.detail = serde_json::json!({ "text": "t", "model": "m2" });
         assert_eq!(agent_model(&o).as_deref(), Some("m2"));
-        assert_eq!(detail_text(&make_node("node_004", vec![])), "test");
     }
 
     #[test]
@@ -639,23 +591,6 @@ mod tests {
     }
 
     #[test]
-    fn test_opacity_floor() {
-        let ts = (Utc::now() - Duration::hours(48)).to_rfc3339();
-        let mut node = make_node("node_001", vec![]);
-        node.timestamp = ts;
-        assert_eq!(node_opacity(&node), 0.4, "nodes older than 24h must floor at 0.4");
-    }
-
-    #[test]
-    fn test_safeguard_always_opaque() {
-        let ts = (Utc::now() - Duration::hours(48)).to_rfc3339();
-        let mut node = make_node("node_001", vec![]);
-        node.timestamp = ts;
-        node.node_type = NodeType::Safeguard;
-        assert_eq!(node_opacity(&node), 1.0, "safeguard nodes must always be fully opaque");
-    }
-
-    #[test]
     fn test_back_links() {
         let n1 = make_node("node_001", vec![]);
         let n2 = make_node("node_002", vec!["node_001".to_string()]);
@@ -671,7 +606,7 @@ mod tests {
         let n2 = make_node("node_002", vec!["node_999".to_string()]);
         let graph = make_graph(vec![n2]);
         let bl = back_links(&graph);
-        assert!(bl.get("node_999").is_none());
+        assert!(!bl.contains_key("node_999"));
     }
 
     #[test]

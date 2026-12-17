@@ -58,23 +58,6 @@ pub const F_MD: f32 = 12.0;
 pub const F_LG: f32 = 14.0;
 pub const F_XL: f32 = 18.0;
 
-pub fn font_sm()      -> FontId { FontId::proportional(F_SM) }
-pub fn font_md()      -> FontId { FontId::proportional(F_MD) }
-pub fn font_lg()      -> FontId { FontId::proportional(F_LG) }
-pub fn font_xl()      -> FontId { FontId::proportional(F_XL) }
-pub fn font_mono_sm() -> FontId { FontId::monospace(F_SM) }
-pub fn font_mono_md() -> FontId { FontId::monospace(F_MD) }
-
-// ── Animation helpers ─────────────────────────────────────────────────────────
-// Lerp coefficients for per-frame spring: t += (target - t) * K each frame
-pub const SPRING_FAST: f32 = 0.26; // menus, tooltips
-pub const SPRING_MED:  f32 = 0.22; // panels, overlays
-pub const SPRING_SLOW: f32 = 0.14; // hover highlights
-
-pub fn ease_out_cubic(t: f32) -> f32 {
-    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
-}
-
 // ── Color utilities ───────────────────────────────────────────────────────────
 pub fn fade(c: Color32, t: f32) -> Color32 {
     let [r, g, b, a] = c.to_array();

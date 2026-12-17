@@ -85,28 +85,6 @@ pub fn icon_plus(painter: &Painter, center: Pos2, size: f32, color: Color32) {
     painter.line_segment([pos2(center.x - d, center.y), pos2(center.x + d, center.y)], Stroke::new(1.4_f32, color));
 }
 
-/// Folder icon — tab on top-left + rectangular body.
-pub fn icon_folder(painter: &Painter, center: Pos2, size: f32, color: Color32) {
-    let hw = size * 0.44;
-    let hh = size * 0.32;
-    let tab_w = size * 0.22;
-    let tab_h = size * 0.10;
-    let top = center.y - hh;
-    let bot = center.y + hh;
-    let lx  = center.x - hw;
-    let rx  = center.x + hw;
-    let st  = Stroke::new(1.2_f32, color);
-    // Folder body outline
-    painter.line_segment([pos2(lx, top + tab_h), pos2(lx, bot)], st);
-    painter.line_segment([pos2(lx, bot), pos2(rx, bot)], st);
-    painter.line_segment([pos2(rx, bot), pos2(rx, top + tab_h)], st);
-    painter.line_segment([pos2(rx, top + tab_h), pos2(lx + tab_w + tab_h, top + tab_h)], st);
-    // Tab
-    painter.line_segment([pos2(lx + tab_w + tab_h, top + tab_h), pos2(lx + tab_w, top)], st);
-    painter.line_segment([pos2(lx + tab_w, top), pos2(lx, top)], st);
-    painter.line_segment([pos2(lx, top), pos2(lx, top + tab_h)], st);
-}
-
 /// Code brackets — `< />`
 pub fn icon_code(painter: &Painter, center: Pos2, size: f32, color: Color32) {
     let d = size * 0.32;

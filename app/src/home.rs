@@ -364,6 +364,8 @@ fn paint_grid(ui: &mut egui::Ui, body: Rect, projects: &[ProjectEntry], active: 
         });
 }
 
+// Drawing needs the card, its data and three animation values; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 fn paint_card(p: &Painter, rect: Rect, proj: &ProjectEntry, snap: Option<&CardSnapshot>,
               live: bool, hover_t: f32, press: f32, anim_time: f32) {
     let r = rect.expand(press * 2.0);
@@ -1123,7 +1125,7 @@ fn elide(p: &Painter, text: &str, font: FontId, max_w: f32) -> String {
     let chars: Vec<char> = text.chars().collect();
     let (mut lo, mut hi) = (0usize, chars.len());
     while lo < hi {
-        let mid = (lo + hi + 1) / 2;
+        let mid = (lo + hi).div_ceil(2);
         let cand: String = chars[..mid].iter().collect::<String>() + "…";
         if fits(&cand) { lo = mid } else { hi = mid - 1 }
     }
