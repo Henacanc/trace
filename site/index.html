@@ -40,7 +40,6 @@
     <!-- ── Hero ─────────────────────────────────────────── -->
     <section class="hero">
       <div class="hero-copy">
-        <span class="eyebrow reveal"><span class="idx">v0.1</span> For Claude Code and any agent that can run a command</span>
         <h1 class="display reveal" data-delay="1">Your agents forget.<br>Trace remembers.</h1>
         <p class="lead reveal" data-delay="2">Every decision, error and handoff your coding agents make becomes a node in a graph inside your repo. The next session starts with what the last one learned.</p>
         <div class="hero-actions reveal" data-delay="3">
@@ -56,7 +55,7 @@
             <span>Paste to your agent</span>
           </button>
         </div>
-        <p class="hero-note reveal" data-delay="3"><span>Free for one project</span><span>Works offline</span><span>macOS and Linux</span></p>
+        <p class="hero-note reveal" data-delay="3"><span>For Claude Code and any agent that can run a command</span><span>Free for one project</span><span>Works offline</span><span>macOS and Linux</span></p>
       </div>
 
       <!-- Live demo: agents push, the graph grows. Synthetic data. -->
@@ -76,13 +75,12 @@
     <!-- ── Problem ──────────────────────────────────────── -->
     <section class="pad rule" id="why">
       <div class="section-head">
-        <span class="eyebrow reveal"><span class="idx">01</span> The problem</span>
         <h2 class="h2 reveal" data-delay="1">A notes file can't keep up with three agents.</h2>
         <p class="lead reveal" data-delay="2">Agents lose everything when a session ends. The usual fix is one shared markdown file that each of them rewrites and reads in full. Trace keeps the same knowledge as small, linked nodes and hands each session only the ones its task needs.</p>
       </div>
       <div class="compare reveal" data-delay="1">
         <div class="without">
-          <div><span class="eyebrow">A shared notes file</span></div>
+          <div class="col-label">A shared notes file</div>
           <div class="big">Everything<small>every session</small></div>
           <ul>
             <li>What gets read <b>The whole file</b></li>
@@ -92,7 +90,7 @@
           </ul>
         </div>
         <div>
-          <div><span class="eyebrow">Trace</span></div>
+          <div class="col-label">Trace</div>
           <div class="big">Ten nodes<small>picked for the task</small></div>
           <ul>
             <li>What gets read <b>Hot and warm nodes, ranked</b></li>
@@ -107,18 +105,17 @@
     <!-- ── How it works ─────────────────────────────────── -->
     <section class="pad rule" id="how">
       <div class="section-head">
-        <span class="eyebrow reveal"><span class="idx">02</span> How it works</span>
-        <h2 class="h2 reveal" data-delay="1">Three commands. Your agents run two of them.</h2>
+        <h2 class="h2 reveal" data-delay="1">Set up once per repo, then your agents keep it current.</h2>
       </div>
       <div class="steps">
         <div class="step reveal">
-          <span class="n">01 — once per repo</span>
+          <span class="n">Once per repo</span>
           <h3 class="h3">Start a graph</h3>
           <p>Creates <span class="mono">.trace/graph.json</span> next to your code. The installer adds the protocol to CLAUDE.md and registers the MCP server, so your agents know what to do.</p>
           <div class="snippet"><span class="k">trace init</span> --project acme-web</div>
         </div>
         <div class="step reveal" data-delay="1">
-          <span class="n">02 — after every change</span>
+          <span class="n">After every change</span>
           <h3 class="h3">Agents push what they did</h3>
           <p>One node per decision, fix, finding or refusal, with a 15-word summary and the full detail behind it.</p>
           <div class="snippet"><span class="k">trace push</span> --type decision \
@@ -126,7 +123,7 @@
   --summary <span class="c">"Tokens stored hashed"</span></div>
         </div>
         <div class="step reveal" data-delay="2">
-          <span class="n">03 — at the start of a task</span>
+          <span class="n">At the start of a task</span>
           <h3 class="h3">The next session picks it up</h3>
           <p>Hot: the five latest nodes. Warm: the five that best match the task, scored by keywords, recency and links.</p>
           <div class="snippet"><span class="k">trace context</span> \
@@ -140,11 +137,10 @@
     <!-- ── The app ──────────────────────────────────────── -->
     <section class="pad rule" id="app">
       <div class="section-head">
-        <span class="eyebrow reveal"><span class="idx">03</span> The app</span>
         <h2 class="h2 reveal" data-delay="1">Watch the work happen.</h2>
         <p class="lead reveal" data-delay="2">A desktop app that draws the graph as agents write it. Each agent is a hub; its nodes gather around it. See who is working on what, and what they refused to do.</p>
       </div>
-      <figure class="shot reveal" style="margin:0">
+      <figure class="shot reveal">
         <img src="/assets/app-graph.png" width="1600" height="1000" loading="lazy" alt="The Trace desktop app: a project sidebar listing three agents, one safeguard and recent nodes, next to a black canvas where about forty white nodes cluster around three agent hubs, with three red nodes.">
       </figure>
       <div class="shot-caption">
@@ -157,9 +153,8 @@
     <!-- ── Node types ───────────────────────────────────── -->
     <section class="pad rule" id="types">
       <div class="section-head">
-        <span class="eyebrow reveal"><span class="idx">04</span> Thirteen node types</span>
-        <h2 class="h2 reveal" data-delay="1">Not notes. A record.</h2>
-        <p class="lead reveal" data-delay="2">Each node says what kind of thing happened, so the graph can be searched and filtered like a log, and read like a story.</p>
+        <h2 class="h2 reveal" data-delay="1">Every node says what kind of thing happened.</h2>
+        <p class="lead reveal" data-delay="2">Thirteen types, so the graph can be searched and filtered like a log and still read like a story.</p>
       </div>
       <div class="types reveal">
         <div class="type"><code>code</code><span>A change, an edit, an implementation step</span></div>
@@ -182,7 +177,6 @@
     <section class="pad rule" id="local">
       <div class="split">
         <div class="section-head" style="margin-bottom:0">
-          <span class="eyebrow reveal"><span class="idx">05</span> Local first</span>
           <h2 class="h2 reveal" data-delay="1">Your code's history stays with your code.</h2>
           <p class="lead reveal" data-delay="2">The graph is a JSON file in your repo. Commit it, diff it, delete it. Trace has no server that stores graphs; an account is only for buying a plan.</p>
         </div>
@@ -199,7 +193,6 @@
     <!-- ── Pricing teaser ───────────────────────────────── -->
     <section class="pad rule" id="pricing">
       <div class="section-head">
-        <span class="eyebrow reveal"><span class="idx">06</span> Pricing</span>
         <h2 class="h2 reveal" data-delay="1">Free for one project. $9 for all of them.</h2>
       </div>
       <div class="plans reveal">
