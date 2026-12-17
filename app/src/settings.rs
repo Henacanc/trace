@@ -28,6 +28,9 @@ pub struct AppConfig {
     pub sidebar_auto_hide: bool,
     #[serde(default = "default_true")]
     pub filter_auto_hide: bool,
+    /// Account server for sign-in; empty means production. `TRACE_API_URL` overrides it.
+    #[serde(default)]
+    pub account_api: String,
     /// Shortcut overrides only (action id -> "Ctrl+K", "" = unbound); see keymap.rs.
     #[serde(default)]
     pub keymap: std::collections::BTreeMap<String, String>,
@@ -52,6 +55,7 @@ impl Default for AppConfig {
             start_api_on_launch: false,
             sidebar_auto_hide:   true,
             filter_auto_hide:    true,
+            account_api:         String::new(),
             keymap:              Default::default(),
             extra:               serde_json::Map::new(),
         }
@@ -71,16 +75,26 @@ pub fn load_config() -> AppConfig {
         .unwrap_or_default()
 }
 
-pub fn save_config(config: &AppConfig) {
-    let path = config_path();
+pub fn save_config(config: &AppConfig) { save_config_to(&config_path(), config) }
+
+/// Writes atomically (temp file + rename). The file holds the session token, so on Unix it
+/// is created readable by its owner only.
+pub fn save_config_to(path: &std::path::Path, config: &AppConfig) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(json) = serde_json::to_string_pretty(config) {
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+    let Ok(json) = serde_json::to_string_pretty(config) else { return };
+    let tmp = path.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp); // a leftover (or planted) temp file: start clean
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let written = opts.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, json.as_bytes()));
+    if written.is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -498,7 +512,7 @@ fn page_about(ui: &mut Ui, config: &mut AppConfig, projects: usize) {
         ui.ctx().open_url(egui::OpenUrl::new_tab("https://usetrace.dev/pricing"));
     }
     ui.add_space(18.0);
-    license_section(ui, config, crate::license::PUBLIC_KEY);
+    account_section(ui, config);
 
     divider(ui);
     section_label(ui, "Your data");
@@ -526,50 +540,143 @@ fn page_about(ui: &mut Ui, config: &mut AppConfig, projects: usize) {
     }
 }
 
-/// What the license row is showing between frames: the text being typed and the last error.
-#[derive(Clone, Default)]
-struct LicenseInput { text: String, error: Option<String> }
+// ── Account (sign-in) ─────────────────────────────────────────────────────────
 
-/// Paste a key to turn on Pro or Enterprise; checked here with `public_key`, nothing is sent.
-fn license_section(ui: &mut Ui, config: &mut AppConfig, public_key: &str) {
-    use crate::license;
-    let id = egui::Id::new("settings_license_input");
-    if let Some(lic) = license::stored_with(config, public_key) {
-        let plan = match lic.plan { license::LicensePlan::Pro => "Pro", license::LicensePlan::Enterprise => "Enterprise" };
-        let short = format!("{}…{}", &lic.key[..15], &lic.key[lic.key.len() - 8..]);
-        if action_row(ui, "License key", &format!("{short} · {plan}, checked on this computer."), "Remove", None) {
-            license::deactivate(config);
+/// A finished call to the account server, waiting to be applied on the UI thread.
+#[derive(Clone, Debug, PartialEq)]
+enum Reply {
+    CodeSent(Result<(), String>),
+    Token(Result<String, String>),
+}
+
+type Slot = std::sync::Arc<std::sync::Mutex<Option<Reply>>>;
+
+/// The sign-in form between frames (egui temp memory, id "settings_sign_in").
+#[derive(Clone, Default)]
+struct SignIn {
+    email: String,
+    code: String,
+    code_sent: bool,
+    error: Option<String>,
+    /// A call in flight; its thread fills the slot.
+    pending: Option<Slot>,
+}
+
+/// Digits only, at most six: pasting "123 456" or "123-456" works.
+fn clean_code(raw: &str) -> String { raw.chars().filter(char::is_ascii_digit).take(6).collect() }
+
+/// Applies a server reply to the form and, for a token, to the config.
+fn absorb(st: &mut SignIn, config: &mut AppConfig, reply: Reply) {
+    st.pending = None;
+    match reply {
+        Reply::CodeSent(Ok(())) => { st.code_sent = true; st.code.clear(); st.error = None; }
+        Reply::CodeSent(Err(m)) | Reply::Token(Err(m)) => { st.code.clear(); st.error = Some(m); }
+        Reply::Token(Ok(token)) => match crate::account::sign_in_with(config, &token) {
+            Ok(_) => *st = SignIn::default(),
+            Err(m) => st.error = Some(m),
+        },
+    }
+}
+
+/// Runs `call` on a thread; its reply lands in the returned slot and wakes the UI.
+fn spawn_call(ctx: &egui::Context, call: impl FnOnce() -> Reply + Send + 'static) -> Slot {
+    let slot: Slot = Default::default();
+    let (out, ctx) = (slot.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let reply = call();
+        if let Ok(mut s) = out.lock() { *s = Some(reply); }
+        ctx.request_repaint();
+    });
+    slot
+}
+
+fn account_section(ui: &mut Ui, config: &mut AppConfig) {
+    let api = crate::account::api_base(config);
+    account_section_with(ui, config, &api);
+}
+
+fn account_section_with(ui: &mut Ui, config: &mut AppConfig, api: &str) {
+    if let Some(who) = crate::account::signed_in(config) {
+        let plan = match who.plan.as_str() { "pro" => "Pro", "enterprise" => "Enterprise", _ => "Free" };
+        if action_row(ui, &format!("Signed in as {}", who.email),
+            &format!("{plan} plan. Plan changes on the website reach this app within a week, or right away if you sign out and back in."),
+            "Sign out", None)
+        {
+            if let Some(token) = config.extra.get("auth_token").and_then(|v| v.as_str()).map(str::to_string) {
+                let api = crate::account::Api::new(api);
+                std::thread::spawn(move || api.logout(&token));
+            }
+            crate::account::sign_out(config);
         }
         return;
     }
 
-    let mut st: LicenseInput = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
-    ui.label(RichText::new("License key").font(FontId::proportional(15.0)).color(TX1));
+    let id = egui::Id::new("settings_sign_in");
+    let mut st: SignIn = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+    if let Some(reply) = st.pending.as_ref().and_then(|s| s.lock().ok().and_then(|mut g| g.take())) {
+        absorb(&mut st, config, reply);
+    }
+    let busy = st.pending.is_some();
+    if busy { ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)); }
+
+    ui.label(RichText::new("Sign in").font(FontId::proportional(15.0)).color(TX1));
     ui.add_space(4.0);
-    help(ui, "Paste the key from your purchase email. It's checked on this computer; nothing is sent.");
+    if st.code_sent {
+        help(ui, &format!("We sent a 6-digit code to {}. It works for 10 minutes.", st.email));
+    } else {
+        help(ui, "Bought Pro? Sign in with the email you paid with and Pro turns on here.");
+    }
     ui.add_space(10.0);
+
     let w = ui.available_width();
     let mut submit = false;
     ui.horizontal(|ui| {
-        let field = ui.add(egui::TextEdit::singleline(&mut st.text)
-            .hint_text("TRACE-…")
-            .font(FontId::monospace(12.5))
-            .desired_width(w - 112.0)
-            .margin(vec2(10.0, 7.0)));
-        if field.changed() { st.error = None; }
-        submit |= field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(8.0);
-        submit |= small_button(ui, "Activate", !st.text.trim().is_empty()).clicked();
+        let field = if st.code_sent {
+            let mut code = st.code.clone();
+            let r = ui.add_enabled(!busy, egui::TextEdit::singleline(&mut code)
+                .hint_text("123456").font(FontId::monospace(14.0)).char_limit(16)
+                .desired_width(w - 128.0).margin(vec2(10.0, 7.0)));
+            st.code = clean_code(&code);
+            r
+        } else {
+            ui.add_enabled(!busy, egui::TextEdit::singleline(&mut st.email)
+                .hint_text("you@company.com").char_limit(254)
+                .desired_width(w - 128.0).margin(vec2(10.0, 7.0)))
+        };
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (label, ready) = if st.code_sent {
+                (if busy { "Checking…" } else { "Sign in" }, st.code.len() == 6)
+            } else {
+                (if busy { "Sending…" } else { "Send code" }, st.email.contains('@'))
+            };
+            if small_button(ui, label, ready && !busy).clicked() || (enter && ready && !busy) { submit = true; }
+        });
     });
-    if submit && !st.text.trim().is_empty() {
-        match license::activate_with(config, &st.text, public_key) {
-            Ok(_) => st = LicenseInput::default(),
-            Err(e) => st.error = Some(e.to_string()),
-        }
+
+    if submit {
+        st.error = None;
+        let client = crate::account::Api::new(api);
+        let email = st.email.trim().to_string();
+        st.pending = Some(if st.code_sent {
+            let code = st.code.clone();
+            spawn_call(ui.ctx(), move || Reply::Token(client.verify(&email, &code)))
+        } else {
+            spawn_call(ui.ctx(), move || Reply::CodeSent(client.request_code(&email)))
+        });
     }
     if let Some(err) = &st.error {
         ui.add_space(8.0);
-        ui.label(RichText::new(err).font(FontId::proportional(13.0)).color(crate::design::RED));
+        ui.add(egui::Label::new(RichText::new(err).font(FontId::proportional(13.0)).color(crate::design::RED))
+            .wrap_mode(egui::TextWrapMode::Wrap));
+    }
+    if st.code_sent && !busy {
+        ui.add_space(8.0);
+        if ui.add(egui::Label::new(RichText::new("Use a different email").font(FontId::proportional(13.0)).color(TX3))
+            .sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+        {
+            st = SignIn { email: st.email.clone(), ..Default::default() };
+        }
     }
     ui.ctx().data_mut(|d| d.insert_temp(id, st));
 }
@@ -744,24 +851,69 @@ mod tests {
         ctx.data(|d| d.get_temp::<KeyState>(egui::Id::new("settings_keys"))).and_then(|k| k.capturing)
     }
 
-    fn license_frame(ctx: &egui::Context, config: &mut AppConfig, public_key: &str) {
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| license_section(ui, config, public_key));
-        });
-    }
-
-    const VECTOR_PUB: &str = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=";
-    const VECTOR_PRO: &str = "TRACE-AEAACAQD-AQCQMBYI-BEFAWDAN-BYHQCAAA-AAAGSQYF-QDH7W4IP-ZGIMEYDN-SRPE7B4I-MQQJNLHG-QSMM25UM-OCSOUZDO-ACDV23YP-F32CNOK5-5XNVGU36-G5UUFVPB-5WLIJU5S-SLVCNTWR-R7NZTGIE";
+    const GO_TOKEN: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSIsInBsYW4iOiJwcm8iLCJ1c2VyX2lkIjoiNmYxYzJkM2UtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiaXNzIjoidHJhY2UiLCJzdWIiOiI2ZjFjMmQzZS0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJleHAiOjE3Njg1OTIwMDAsImlhdCI6MTc2NjAwMDAwMCwianRpIjoiajEifQ.45YbW7x_UVPeTEB7dpixcmJ_sy4ujx6CR_65dD5JD5s";
 
     #[test]
-    fn license_row_draws_with_and_without_a_key() {
+    fn server_replies_move_the_sign_in_along() {
+        let mut cfg = AppConfig::default();
+        let mut st = SignIn { email: "ada@example.com".into(), ..Default::default() };
+
+        absorb(&mut st, &mut cfg, Reply::CodeSent(Err("Enter an email address like you@company.com.".into())));
+        assert!(!st.code_sent && st.error.as_deref() == Some("Enter an email address like you@company.com."));
+
+        absorb(&mut st, &mut cfg, Reply::CodeSent(Ok(())));
+        assert!(st.code_sent && st.error.is_none());
+
+        st.code = "000000".into();
+        absorb(&mut st, &mut cfg, Reply::Token(Err("That code isn't right. Check the email and try again.".into())));
+        assert!(st.code.is_empty() && st.error.is_some() && st.code_sent, "wrong code: clear it, stay on the code step");
+        assert!(!cfg.extra.contains_key("plan"));
+
+        absorb(&mut st, &mut cfg, Reply::Token(Ok(GO_TOKEN.into())));
+        assert_eq!(cfg.extra["plan"], "pro");
+        assert_eq!(crate::account::signed_in(&cfg).unwrap().email, "ada@example.com");
+        assert!(!st.code_sent && st.email.is_empty(), "signed in: the form starts over");
+    }
+
+    #[test]
+    fn code_field_keeps_six_digits() {
+        assert_eq!(clean_code(" 12-34 56 7"), "123456");
+        assert_eq!(clean_code("abc"), "");
+    }
+
+    #[test]
+    fn account_rows_draw_in_every_state() {
         let ctx = test_ctx();
         let mut cfg = AppConfig::default();
-        license_frame(&ctx, &mut cfg, VECTOR_PUB); // paste field
-        license_frame(&ctx, &mut cfg, "");         // build without a public key
-        crate::license::activate_with(&mut cfg, VECTOR_PRO, VECTOR_PUB).unwrap();
-        license_frame(&ctx, &mut cfg, VECTOR_PUB); // licensed row with the shortened key
-        assert_eq!(cfg.extra["plan"], "pro", "drawing must not change the plan");
+        let frame = |ctx: &egui::Context, cfg: &mut AppConfig| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| account_section_with(ui, cfg, "http://127.0.0.1:9"));
+            });
+        };
+        frame(&ctx, &mut cfg); // email step
+        let id = egui::Id::new("settings_sign_in");
+        ctx.data_mut(|d| d.insert_temp(id, SignIn { email: "ada@example.com".into(), code_sent: true, error: Some("x".into()), ..Default::default() }));
+        frame(&ctx, &mut cfg); // code step with an error
+        crate::account::sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        frame(&ctx, &mut cfg); // signed in
+        assert_eq!(cfg.extra["plan"], "pro", "drawing changes nothing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_config_is_private_because_it_holds_the_session_token() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("trace-cfg-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let mut cfg = AppConfig::default();
+        cfg.extra.insert("auth_token".into(), "secret".into());
+        save_config_to(&path, &cfg);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let back: AppConfig = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        std::fs::remove_file(&path).ok();
+        std::fs::remove_dir(&dir).ok();
+        assert_eq!(mode, 0o600, "config.json is {mode:o}");
+        assert_eq!(back.extra["auth_token"], "secret");
     }
 
     #[test]

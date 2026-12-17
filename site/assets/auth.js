@@ -215,7 +215,7 @@
     });
   }
 
-  // Pro gets a step for pasting the license key into the app.
+  // Pro gets a step for signing in to the app, which turns Pro on there.
   function showLicenseStep(on) {
     const li = $("#license-step"), n = $("#session-n");
     if (!li) return;

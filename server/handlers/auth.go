@@ -12,10 +12,12 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"time"
 
 	"trace-server/db"
 	"trace-server/httpx"
 	"trace-server/middleware"
+	"trace-server/models"
 )
 
 // normalizeEmail lower-cases and checks a bare address like ana@example.com.
@@ -142,24 +144,57 @@ func (s *Server) Verify(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, "upsert user", err)
 		return
 	}
-	jti, err := randomID()
-	if err != nil {
-		httpx.Internal(w, "session id", err)
-		return
-	}
-	token, expires, err := s.Tokens.Issue(user.ID, jti)
-	if err != nil {
-		httpx.Internal(w, "issue token", err)
-		return
-	}
-	if err := s.Store.CreateSession(r.Context(), jti, user.ID, expires); err != nil {
-		httpx.Internal(w, "create session", err)
+	token, expires, ok := s.startSession(w, r, user)
+	if !ok {
 		return
 	}
 	http.SetCookie(w, middleware.SessionCookie(token, expires, s.Cfg.SecureCookies))
 	out := map[string]any{"user": user, "new_user": created, "expires_at": expires}
 	if in.WantToken {
 		out["token"] = token
+	}
+	httpx.JSON(w, http.StatusOK, out)
+}
+
+// startSession records a new session for user and signs its token. On failure it has
+// already answered 500.
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, user models.User) (string, time.Time, bool) {
+	jti, err := randomID()
+	if err != nil {
+		httpx.Internal(w, "session id", err)
+		return "", time.Time{}, false
+	}
+	token, expires, err := s.Tokens.Issue(user, jti)
+	if err != nil {
+		httpx.Internal(w, "issue token", err)
+		return "", time.Time{}, false
+	}
+	if err := s.Store.CreateSession(r.Context(), jti, user.ID, expires); err != nil {
+		httpx.Internal(w, "create session", err)
+		return "", time.Time{}, false
+	}
+	return token, expires, true
+}
+
+// Refresh swaps a live session for a new 30-day one whose token carries the current
+// plan (from the database), and ends the old session. The app calls it in the
+// background; a 401 means the person has to sign in again. Bearer callers get the token
+// in the body; cookie callers (the website) get a new cookie only.
+func (s *Server) Refresh(w http.ResponseWriter, r *http.Request) {
+	user, oldJTI, _ := middleware.UserFrom(r.Context())
+	token, expires, ok := s.startSession(w, r, user)
+	if !ok {
+		return
+	}
+	if err := s.Store.DeleteSession(r.Context(), oldJTI); err != nil {
+		httpx.Internal(w, "end old session", err)
+		return
+	}
+	out := map[string]any{"user": user, "expires_at": expires}
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Authorization")), "bearer ") {
+		out["token"] = token
+	} else {
+		http.SetCookie(w, middleware.SessionCookie(token, expires, s.Cfg.SecureCookies))
 	}
 	httpx.JSON(w, http.StatusOK, out)
 }

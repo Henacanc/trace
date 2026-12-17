@@ -42,11 +42,10 @@ Pages use root-relative paths, so serve `site/` as the web root.
 - **Ship the desktop app.** The pages present the app as part of every plan, but
   `.github/workflows/release.yml` builds only `trace` and `trace-mcp`, and the committed
   `install.sh` installs only those two. Build `trace-app` for both platforms and install it.
-- **License keys (pasted into Settings).** The app checks a pasted key offline under
-  Settings → About → Plan and sets `plan` in `~/.trace/config.json` (read by `trace-mcp` too).
-  Release builds need the public key from the server's `make keygen`: put it in
-  `PUBLIC_KEY` in `app/src/license.rs`, or build with `TRACE_LICENSE_PUBLIC_KEY=...`.
-  Without it the app answers that it can't check keys.
+- **Pro in the app: sign in.** The app's Settings → About has a sign-in (email → code, the
+  same `/auth/signup` and `/auth/verify` as the site). The server's token carries the plan,
+  which the app writes to `plan` in `~/.trace/config.json` (read by `trace-mcp` too). The
+  purchase email says to sign in; it still includes a license key for later CLI use.
 - **Team is "Coming soon".** Shown as a row under the plans and disabled in sign-up. Shared
   graphs are not built; graphs are local files.
 - **Enterprise is by email** (hello@usetrace.dev, subject "Trace Enterprise"). The card promises

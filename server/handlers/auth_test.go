@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -143,5 +145,56 @@ func TestLogoutWithoutSessionStillClearsCookie(t *testing.T) {
 	r := e.do("POST", "/auth/logout", nil).want(t, 200)
 	if c := r.cookie(); c == nil || c.MaxAge >= 0 {
 		t.Fatalf("want cleared cookie, got %+v", c)
+	}
+}
+
+func claimsOf(t *testing.T, token string) map[string]any {
+	t.Helper()
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		t.Fatalf("not a JWT: %q", token)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	json.Unmarshal(raw, &c) //nolint:errcheck
+	return c
+}
+
+func TestRefreshCarriesTheCurrentPlanAndRotatesTheSession(t *testing.T) {
+	e := newEnv(t)
+	old := e.signIn("a@example.com")
+	if c := claimsOf(t, old); c["plan"] != "free" || c["email"] != "a@example.com" {
+		t.Fatalf("sign-in claims %v", c)
+	}
+	uid := e.userID(old)
+	e.do("POST", "/admin/users/"+uid+"/plan", map[string]any{"plan": "pro"}, admin...).want(t, 200)
+
+	r := e.do("POST", "/auth/refresh", nil, "Authorization", "Bearer "+old).want(t, 200)
+	fresh, _ := r.body["token"].(string)
+	if c := claimsOf(t, fresh); c["plan"] != "pro" || c["user_id"] != uid {
+		t.Fatalf("refreshed claims %v", c)
+	}
+	if r.body["user"].(map[string]any)["plan"] != "pro" || r.body["expires_at"] == nil {
+		t.Fatalf("body %s", r.Body)
+	}
+	e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+old).want(t, 401)
+	e.do("GET", "/auth/me", nil, "Authorization", "Bearer "+fresh).want(t, 200)
+	e.do("POST", "/auth/refresh", nil, "Authorization", "Bearer "+old).want(t, 401)
+	e.do("POST", "/auth/refresh", nil).want(t, 401)
+}
+
+func TestRefreshWithCookieNeverPutsTheTokenInTheBody(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/auth/signup", map[string]any{"email": "a@example.com"}).want(t, 200)
+	c := e.do("POST", "/auth/verify", map[string]any{"email": "a@example.com", "code": e.mail.codes["a@example.com"]}).want(t, 200).cookie()
+	r := e.do("POST", "/auth/refresh", nil, "Cookie", c.Name+"="+c.Value).want(t, 200)
+	if _, has := r.body["token"]; has {
+		t.Fatal("cookie sessions must not see the token")
+	}
+	if nc := r.cookie(); nc == nil || nc.Value == c.Value || !nc.HttpOnly {
+		t.Fatalf("want a new HttpOnly cookie, got %+v", nc)
 	}
 }

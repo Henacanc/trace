@@ -69,6 +69,7 @@ func (s *Server) Routes() http.Handler {
 		r.Post("/verify", s.Verify)
 		r.Post("/logout", s.Logout)
 		r.With(user).Get("/me", s.Me)
+		r.With(user).Post("/refresh", s.Refresh)
 	})
 	r.Route("/billing", func(r chi.Router) {
 		r.With(user).Post("/checkout", s.Checkout)

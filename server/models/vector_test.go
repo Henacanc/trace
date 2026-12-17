@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// The app (app/src/license.rs) checks these exact strings, so the two sides can't drift.
+// Pins the key format for command-line activation later. The app no longer reads keys.
 const (
 	vectorSeed      = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=" // 32 bytes of 7
 	vectorPublicKey = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="

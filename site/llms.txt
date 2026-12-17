@@ -26,6 +26,6 @@ At a context limit: push a `handoff` node with state, next steps and blockers, t
 - Enterprise: invoicing and custom terms, by email
 - Team (shared graphs, per seat): coming soon
 
-Pro is turned on with a license key, pasted into the app under Settings → About → Plan.
+Pro is turned on by signing in to the app (Settings → About) with the email used to pay.
 
 Graphs never leave the machine. Contact: hello@usetrace.dev

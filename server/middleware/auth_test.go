@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -51,7 +52,7 @@ func call(h http.Handler, mod func(*http.Request)) *httptest.ResponseRecorder {
 
 func TestBearerAndCookieBothWork(t *testing.T) {
 	tokens := Tokens{Secret: secret}
-	tok, exp, err := tokens.Issue("u1", "j1")
+	tok, exp, err := tokens.Issue(models.User{ID: "u1", Email: "a@b.c", Plan: models.PlanPro}, "j1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,14 +88,14 @@ func TestRejectsMissingForgedExpiredAndRevoked(t *testing.T) {
 	expect401("no token", nil)
 	expect401("garbage", func(r *http.Request) { r.Header.Set("Authorization", "Bearer abc") })
 
-	forged, _, _ := Tokens{Secret: []byte(strings.Repeat("x", 32))}.Issue("u1", "j1")
+	forged, _, _ := Tokens{Secret: []byte(strings.Repeat("x", 32))}.Issue(models.User{ID: "u1"}, "j1")
 	expect401("other secret", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+forged) })
 
 	old := Tokens{Secret: secret, Now: func() time.Time { return time.Now().Add(-31 * 24 * time.Hour) }}
-	expired, _, _ := old.Issue("u1", "j1")
+	expired, _, _ := old.Issue(models.User{ID: "u1"}, "j1")
 	expect401("expired", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+expired) })
 
-	revoked, _, _ := tokens.Issue("u1", "j-gone")
+	revoked, _, _ := tokens.Issue(models.User{ID: "u1"}, "j-gone")
 	expect401("session deleted", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+revoked) })
 
 	none := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.RegisteredClaims{Subject: "u1", ID: "j1", Issuer: issuer,
@@ -111,7 +112,7 @@ func (brokenSessions) SessionUser(context.Context, string, string) (models.User,
 
 func TestDatabaseErrorIs500NotSignedOut(t *testing.T) {
 	tokens := Tokens{Secret: secret}
-	tok, _, _ := tokens.Issue("u1", "j1")
+	tok, _, _ := tokens.Issue(models.User{ID: "u1", Email: "a@b.c", Plan: models.PlanPro}, "j1")
 	w := call(protected(tokens, brokenSessions{}), func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) })
 	if w.Code != 500 {
 		t.Fatalf("want 500, got %d", w.Code)
@@ -142,5 +143,44 @@ func TestSessionCookieIsHttpOnly(t *testing.T) {
 	}
 	if cl := ClearCookie(true); cl.MaxAge >= 0 || cl.Name != CookieName {
 		t.Fatalf("clear cookie should expire it: %+v", cl)
+	}
+}
+
+func TestTokenCarriesEmailPlanAndUserID(t *testing.T) {
+	tok, _, err := Tokens{Secret: secret}.Issue(models.User{ID: "u1", Email: "a@b.c", Plan: models.PlanPro}, "j1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(tok, ".")
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	json.Unmarshal(raw, &c) //nolint:errcheck
+	if c["email"] != "a@b.c" || c["plan"] != "pro" || c["user_id"] != "u1" || c["sub"] != "u1" || c["jti"] != "j1" || c["iat"] == nil || c["exp"] == nil {
+		t.Fatalf("claims %v", c)
+	}
+	var head map[string]any
+	h, _ := base64.RawURLEncoding.DecodeString(parts[0])
+	json.Unmarshal(h, &head) //nolint:errcheck
+	if head["alg"] != "HS256" {
+		t.Fatalf("alg %v", head["alg"])
+	}
+}
+
+// tokenVector is checked byte for byte by the app (app/src/account.rs), which decodes
+// the same claims. Change both together.
+const tokenVector = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6ImFkYUBleGFtcGxlLmNvbSIsInBsYW4iOiJwcm8iLCJ1c2VyX2lkIjoiNmYxYzJkM2UtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiaXNzIjoidHJhY2UiLCJzdWIiOiI2ZjFjMmQzZS0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJleHAiOjE3Njg1OTIwMDAsImlhdCI6MTc2NjAwMDAwMCwianRpIjoiajEifQ.45YbW7x_UVPeTEB7dpixcmJ_sy4ujx6CR_65dD5JD5s"
+
+func TestTokenVector(t *testing.T) {
+	at := time.Unix(1_766_000_000, 0)
+	tok, _, err := Tokens{Secret: secret, Now: func() time.Time { return at }}.Issue(
+		models.User{ID: "6f1c2d3e-0000-4000-8000-000000000001", Email: "ada@example.com", Plan: models.PlanPro}, "j1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok != tokenVector {
+		t.Fatalf("token format changed; update app/src/account.rs too:\n%s", tok)
 	}
 }

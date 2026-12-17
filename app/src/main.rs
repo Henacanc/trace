@@ -3,7 +3,7 @@ mod design;
 mod graph;
 mod home;
 mod keymap;
-mod license;
+mod account;
 mod icons;
 mod panel;
 mod render;
@@ -216,6 +216,8 @@ pub struct TraceApp {
     quit_id:     Option<tray_icon::menu::MenuId>,
     #[cfg(feature = "tray")]
     should_quit: bool,
+    /// A background token refresh started at launch; applied on the UI thread when it lands.
+    refresh: Option<std::sync::mpsc::Receiver<Result<String, account::RefreshError>>>,
 }
 
 impl TraceApp {
@@ -294,7 +296,9 @@ impl TraceApp {
             quit_id,
             #[cfg(feature = "tray")]
             should_quit: false,
+            refresh: None,
         };
+        app.start_account_check(&cc.egui_ctx);
 
         app.reload_graph();
         if let Ok(meta) = std::fs::metadata(&app.graph_path) {
@@ -364,6 +368,39 @@ impl TraceApp {
         self.graph = Some(new_graph);
         self.last_reload = Instant::now();
         self.update_radii();
+    }
+
+    /// At launch: sign out if the stored token has expired; swap it for a fresh one (with
+    /// the current plan) once it is a week old. Offline never changes the plan.
+    fn start_account_check(&mut self, ctx: &egui::Context) {
+        let now = chrono::Utc::now().timestamp();
+        match account::launch_action(&self.config, now) {
+            account::Launch::Nothing => {}
+            account::Launch::SignOut => {
+                account::sign_out(&mut self.config);
+                settings::save_config(&self.config);
+            }
+            account::Launch::Refresh => {
+                let Some(token) = self.config.extra.get("auth_token").and_then(|v| v.as_str()).map(str::to_string) else { return };
+                let api = account::Api::new(&account::api_base(&self.config));
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(api.refresh(&token));
+                    ctx.request_repaint();
+                });
+                self.refresh = Some(rx);
+            }
+        }
+    }
+
+    fn finish_account_check(&mut self) {
+        let Some(rx) = &self.refresh else { return };
+        let Ok(result) = rx.try_recv() else { return };
+        self.refresh = None;
+        if account::apply_refresh(&mut self.config, result) {
+            settings::save_config(&self.config);
+        }
     }
 
     fn update_radii(&mut self) {
@@ -537,6 +574,7 @@ impl TraceApp {
 
 impl eframe::App for TraceApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.finish_account_check();
         // Debug-only: TRACE_DEV_SHOT=<file.ppm> grabs the rendered frame after ~3 s and exits.
         // Works with the monitor asleep, unlike grabbing the X window.
         #[cfg(debug_assertions)]

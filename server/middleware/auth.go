@@ -41,13 +41,25 @@ func (t Tokens) now() time.Time {
 	return time.Now()
 }
 
-// Issue signs a token for userID with session id jti. It returns the token and its expiry.
-func (t Tokens) Issue(userID, jti string) (string, time.Time, error) {
+// Claims are what a session token says. email, plan and user_id are for the app to
+// read; the server itself always takes the plan from the database (SessionUser).
+type Claims struct {
+	Email  string      `json:"email"`
+	Plan   models.Plan `json:"plan"`
+	UserID string      `json:"user_id"`
+	jwt.RegisteredClaims
+}
+
+// Issue signs a token for user with session id jti. It returns the token and its expiry.
+func (t Tokens) Issue(user models.User, jti string) (string, time.Time, error) {
 	now := t.now()
 	exp := now.Add(SessionTTL)
-	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Issuer: issuer, Subject: userID, ID: jti,
-		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(exp),
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, Claims{
+		Email: user.Email, Plan: user.Plan, UserID: user.ID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer: issuer, Subject: user.ID, ID: jti,
+			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(exp),
+		},
 	})
 	s, err := tok.SignedString(t.Secret)
 	return s, exp, err

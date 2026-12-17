@@ -48,6 +48,10 @@ startup with one message listing every problem.
 
 ## API
 
+Session tokens are HS256 JWTs. Besides `sub`, `jti`, `iat` and `exp` they carry `email`,
+`plan` and `user_id` for the app to read; the server itself always takes the plan from the
+database.
+
 Errors are always `{ "error": "message a person can read" }`. Bodies are JSON, at most 64 KB.
 Signed-in routes take the session cookie (website) or `Authorization: Bearer <token>` (app, CLI).
 
@@ -56,6 +60,7 @@ Signed-in routes take the session cookie (website) or `Authorization: Bearer <to
 | `POST /auth/signup` | | `{ email, intent? }` → `{ ok }`; emails a 6-digit code. 3 per address per 10 min (429) |
 | `POST /auth/verify` | | `{ email, code, want_token? }` → `{ user, new_user, expires_at, token? }` and the cookie. Codes expire in 10 min; 5 wrong tries lock the code |
 | `GET /auth/me` | user | `{ user }` |
+| `POST /auth/refresh` | user | → `{ user, expires_at, token? }`: a new 30-day session whose token has the current plan; the old session ends. Bearer callers get `token`, cookie callers a new cookie |
 | `POST /auth/logout` | | ends the session if any; always clears the cookie |
 | `POST /billing/checkout` | user | `{ plan: "free" \| "pro" }` → `{ url }` (Stripe Checkout) or `{}` for Free |
 | `POST /billing/portal` | user | → `{ url }` of Stripe's billing portal |
@@ -79,10 +84,10 @@ Signed-in routes take the session cookie (website) or `Authorization: Bearer <to
 
 ## License keys
 
+Kept for command-line activation later; the app uses sign-in instead. Each Pro purchase
+still mints a key (emailed for the record) and the `/license/*` routes work.
 `TRACE-` followed by base32 in groups of 8: version, license id, plan, issue time and an
-Ed25519 signature over them. Pasted keys may differ in case, spaces and dashes. The app can
-check the signature offline with `LICENSE_PUBLIC_KEY`; `/license/validate` adds what only the
-server knows (revoked, subscription ended).
+Ed25519 signature over them. Pasted keys may differ in case, spaces and dashes.
 
 ## Layout
 
