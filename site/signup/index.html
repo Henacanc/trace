@@ -133,11 +133,11 @@
           <span>Preview: checkout isn't connected, so no payment was taken.</span>
         </div>
         <ol class="checklist">
-          <li><span class="n">01</span><div><b>Install Trace</b><p>The CLI, the MCP server and the desktop app.</p>
+          <li><span class="n">01</span><div><b>Install Trace</b><p>The CLI, plus the MCP server and CLAUDE.md protocol for Claude Code.</p>
             <div class="cmd"><span class="prompt">$</span><code id="c1">curl -fsSL https://usetrace.dev/install.sh | bash</code><button class="copy" data-copy-from="#c1"><span>Copy</span></button></div></div></li>
           <li><span class="n">02</span><div><b>Start a graph in your repo</b><p>Run it in the project's root folder.</p>
             <div class="cmd"><span class="prompt">$</span><code id="c2">trace init --project "$(basename "$PWD")"</code><button class="copy" data-copy-from="#c2"><span>Copy</span></button></div></div></li>
-          <li><span class="n">03</span><div><b>Open the app and start a session</b><p>Run <span class="mono">trace-app</span>, then start Claude Code in the repo. The first node shows up as soon as it pushes.</p></div></li>
+          <li><span class="n">03</span><div><b>Start a session</b><p>Start Claude Code in the repo and give it a task. Run <span class="mono">trace status</span> afterwards to see what it wrote.</p></div></li>
         </ol>
         <div class="row">
           <a class="btn solid" href="/">Done</a>

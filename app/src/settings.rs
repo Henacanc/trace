@@ -276,6 +276,9 @@ fn page_keyboard(ui: &mut Ui, config: &mut AppConfig) {
                     keymap::set(&mut config.keymap, action, None);
                     ks.capturing = None;
                 } else {
+                    // Nothing else this frame should react to the key just recorded
+                    // (e.g. Space or Enter "clicking" a focused button).
+                    ctx.input_mut(|i| i.consume_key(modifiers, key));
                     let taken = keymap::assign(&mut config.keymap, action, keymap::Binding { key, mods });
                     ks.moved = taken.map(|from| (action, from, now));
                     ks.capturing = None;
@@ -386,6 +389,8 @@ fn shortcut_row(ui: &mut Ui, config: &mut AppConfig, ks: &mut KeyState, action: 
     pressed_here
 }
 
+fn binding_button_id(action: keymap::Action) -> egui::Id { egui::Id::new(("settings_binding", action.id())) }
+
 fn binding_button(ui: &mut Ui, action: keymap::Action, current: Option<keymap::Binding>, capturing: bool) -> egui::Response {
     let ctx = ui.ctx().clone();
     let parts: Vec<String> = if capturing {
@@ -402,7 +407,8 @@ fn binding_button(ui: &mut Ui, action: keymap::Action, current: Option<keymap::B
     let empty_label = if capturing { "Press keys…" } else { "Not set" };
     let empty_w = ui.painter().layout_no_wrap(empty_label.into(), FontId::proportional(12.5), TX3).size().x + 20.0;
     let inner_w = if caps.is_empty() { empty_w } else { caps_w + if capturing { empty_w } else { 0.0 } };
-    let (rect, resp) = ui.allocate_exact_size(vec2(inner_w + 12.0, 32.0), Sense::click());
+    let (rect, _) = ui.allocate_exact_size(vec2(inner_w + 12.0, 32.0), Sense::hover());
+    let resp = ui.interact(rect, binding_button_id(action), Sense::click());
     let resp = resp.on_hover_text(if capturing { "Recording…".to_string() } else { format!("Change shortcut for “{}”", action.label()) });
 
     let hov = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered() || capturing, 0.12);
@@ -701,6 +707,32 @@ mod tests {
         keyboard_frame(&ctx, &mut cfg, vec![]);
         keyboard_frame(&ctx, &mut cfg, vec![]);
         assert!(!keymap::is_capturing(&ctx), "shortcuts come back once recording ends");
+    }
+
+    #[test]
+    fn clicking_then_pressing_space_binds_space_once() {
+        for (k, name) in [(egui::Key::Space, "Space"), (egui::Key::Enter, "Enter")] {
+            click_then_press(k, name);
+        }
+    }
+
+    fn click_then_press(pressed_key: egui::Key, expect: &str) {
+        let ctx = test_ctx();
+        let mut cfg = AppConfig::default();
+        keyboard_frame(&ctx, &mut cfg, vec![]);
+        let id = binding_button_id(keymap::Action::OpenSettings);
+        let rect = ctx.read_response(id).expect("binding button drawn").rect;
+        let at = rect.center();
+        let click = |pressed| egui::Event::PointerButton {
+            pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        keyboard_frame(&ctx, &mut cfg, vec![egui::Event::PointerMoved(at)]);
+        keyboard_frame(&ctx, &mut cfg, vec![click(true)]);
+        keyboard_frame(&ctx, &mut cfg, vec![click(false)]);
+        assert_eq!(recording(&ctx), Some(keymap::Action::OpenSettings), "click starts recording");
+        keyboard_frame(&ctx, &mut cfg, vec![key(pressed_key, egui::Modifiers::NONE)]);
+        keyboard_frame(&ctx, &mut cfg, vec![]);
+        assert_eq!(cfg.keymap.get("open_settings").map(String::as_str), Some(expect));
+        assert_eq!(recording(&ctx), None, "{expect} must not also re-click the focused button");
     }
 
     #[test]
