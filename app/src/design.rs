@@ -25,8 +25,8 @@ pub const LINE:    Color32 = Color32::from_rgb(0x22, 0x22, 0x22); // dividers, b
 pub const LINE_HI: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a); // hovered borders
 pub const TX1: Color32 = Color32::from_rgb(0xf5, 0xf5, 0xf5); // headings, primary
 pub const TX2: Color32 = Color32::from_rgb(0xa3, 0xa3, 0xa3); // body
-pub const TX3: Color32 = Color32::from_rgb(0x6b, 0x6b, 0x6b); // secondary, labels
-pub const TX4: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a); // faint
+pub const TX3: Color32 = Color32::from_rgb(0x8a, 0x8a, 0x8a); // secondary, labels, hints
+pub const TX4: Color32 = Color32::from_rgb(0x6b, 0x6b, 0x6b); // faint metadata (>= 3.7:1 on BG)
 pub const RED: Color32 = Color32::from_rgb(0xef, 0x44, 0x44); // safeguards, danger
 
 /// Inter SemiBold (falls back to the proportional stack for missing glyphs).

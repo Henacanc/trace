@@ -22,15 +22,25 @@ fn vsep(ui: &mut Ui, opacity: f32) {
 fn icon_btn(ui: &mut Ui, icon: &str, tooltip: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
     let c = if resp.hovered() { T1 } else { T3 };
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER,
-        icon, FontId::proportional(F_SM), c);
+    if icon == "⎘" {
+        // two overlapping rounded squares: the universal "copy" mark
+        let s = egui::Stroke::new(1.2_f32, c);
+        let back  = egui::Rect::from_min_size(rect.center() + egui::vec2(-5.0, -5.0), egui::vec2(7.0, 7.0));
+        let front = egui::Rect::from_min_size(rect.center() + egui::vec2(-2.0, -2.0), egui::vec2(7.0, 7.0));
+        ui.painter().rect_stroke(back, 1.5_f32, s);
+        ui.painter().rect_filled(front, 1.5_f32, crate::design::RAISED);
+        ui.painter().rect_stroke(front, 1.5_f32, s);
+    } else {
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER,
+            icon, FontId::proportional(F_SM), c);
+    }
     if !tooltip.is_empty() { resp.clone().on_hover_text(tooltip); }
     resp.clicked()
 }
 
 fn text_btn(ui: &mut Ui, text: &str, col: Color32, font_size: f32) -> egui::Response {
-    let w = text.len() as f32 * font_size * 0.60 + 10.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::click());
+    let w = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(font_size), col).size().x;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w + 12.0, 22.0), egui::Sense::click());
     let press_t = ui.ctx().animate_bool_with_time(
         resp.id.with("press"), resp.is_pointer_button_down_on(), 0.07);
     let hover_t = ui.ctx().animate_bool_with_time(
@@ -76,90 +86,33 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                     for (idx, proj) in app.projects.iter().enumerate() {
                         let is_sel    = idx == app.selected_project;
                         let is_active = app.active_projects.contains(&proj.graph);
-                        let hours_ago = crate::time_ago_hours(&proj.last_active);
-
                         let has_safeguards = app.project_graphs.get(&proj.graph)
                             .map(|g| graph::safeguard_count(g) > 0)
                             .unwrap_or(false);
-                        let dot_color = if has_safeguards {
-                            DANGER
-                        } else if is_active {
-                            let pulse = 0.65 + 0.35 * (t * std::f32::consts::PI * 1.4).sin();
-                            Color32::from_rgba_unmultiplied(0x34, 0xd3, 0x99, (pulse * 220.0) as u8)
-                        } else if hours_ago < 2 {
-                            let pulse = 0.6 + 0.4 * (t * std::f32::consts::PI * 1.2).sin();
-                            Color32::from_rgba_unmultiplied(0x34, 0xd3, 0x99, (pulse * 180.0) as u8)
-                        } else if hours_ago < 8 {
-                            Color32::from_rgb(0xc8, 0xb4, 0x32)
-                        } else {
-                            T3
-                        };
-
                         let node_count = app.project_graphs.get(&proj.graph)
                             .map(|g| g.nodes.values()
                                 .filter(|n| !n.id.starts_with("root_")).count())
                             .unwrap_or(0);
-
-                        let name_prefix = if proj.parent.is_some() { "  └ " } else { "" };
-                        let icon = proj.icon.as_deref().unwrap_or("");
-                        let display_name = format!(
-                            "{name_prefix}{icon}{}{}",
-                            if icon.is_empty() { "" } else { " " },
-                            proj.name,
-                        );
+                        let name_prefix = if proj.parent.is_some() { "└  " } else { "" };
+                        let display_name = format!("{name_prefix}{}", proj.name);
                         let ago  = crate::time_ago(&proj.last_active);
                         let anim = app.sidebar_t;
 
-                        let sidebar_max_x = ui.available_rect_before_wrap().max.x;
-                        // Reserve a slot so the row background sits under its text.
-                        let bg_slot = ui.painter().add(egui::Shape::Noop);
-                        let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
-                            ui.horizontal_top(|ui| {
-                                ui.add_space(28.0);
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    ui.add_space(7.0);
-                                    let name_col = if is_sel { T1 } else { T2 };
-                                    ui.add(Label::new(RichText::new(&display_name)
-                                        .font(FontId::proportional(F_MD))
-                                        .color(fade(name_col, anim)))
-                                        .wrap_mode(TextWrapMode::Wrap));
-                                    ui.add(Label::new(RichText::new(
-                                        format!("{node_count} nodes  ·  {ago}"))
-                                        .font(FontId::proportional(F_SM))
-                                        .color(fade(T3, anim)))
-                                        .wrap_mode(TextWrapMode::Wrap));
-                                    ui.add_space(7.0);
-                                });
-                            });
-                        });
-                        let mut row_rect = inner.response.rect;
-                        row_rect.max.x = sidebar_max_x;
-                        let resp = ui.interact(
-                            row_rect, ui.id().with(("proj", idx)), egui::Sense::click(),
-                        );
-                        if is_sel {
-                            ui.painter().set(bg_slot, egui::Shape::rect_filled(row_rect, 0.0_f32,
-                                crate::design::ACTIVE));
-                            ui.painter().rect_filled(
-                                egui::Rect::from_min_size(
-                                    row_rect.min, egui::vec2(2.0, row_rect.height())),
-                                0.0_f32, ACCENT,
-                            );
-                        } else if resp.hovered() {
-                            ui.painter().set(bg_slot, egui::Shape::rect_filled(row_rect, 0.0_f32,
-                                Color32::from_white_alpha(8)));
+                        let max_x = ui.available_rect_before_wrap().max.x;
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+                        let row = egui::Rect::from_min_max(r.min, egui::pos2(max_x, r.max.y));
+                        sidebar_row(ui, row, &resp, is_sel, &display_name, &node_count.to_string(), anim);
+                        // Status: red = safeguards, pulsing white = an agent is connected now
+                        let dot = egui::pos2(row.min.x + 13.0, row.center().y);
+                        if has_safeguards {
+                            ui.painter().circle_filled(dot, 3.0_f32, fade(DANGER, anim));
+                        } else if is_active {
+                            let pulse = 0.5 + 0.5 * (t * std::f32::consts::PI * 0.9).sin();
+                            ui.painter().circle_filled(dot, 3.0 + pulse * 3.0, Color32::from_white_alpha((30.0 * (1.0 - pulse) * anim) as u8));
+                            ui.painter().circle_filled(dot, 3.0_f32, fade(T1, anim));
+                            ui.ctx().request_repaint();
                         }
-                        ui.painter().circle_filled(
-                            egui::pos2(row_rect.min.x + 6.0, row_rect.center().y),
-                            2.5_f32, dot_color,
-                        );
-                        let folder_col = if is_sel { ACCENT } else { T3 };
-                        crate::icons::icon_folder(
-                            ui.painter(),
-                            egui::pos2(row_rect.min.x + 17.0, row_rect.center().y),
-                            12.0, folder_col,
-                        );
+                        let resp = resp.on_hover_text(format!("{}  ·  active {ago}", plural(node_count, "node")));
                         if resp.clicked() { switch_to = Some(idx); }
                     }
                 }
@@ -189,71 +142,21 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                                     } else { None }
                                 });
 
-                            let agents_max_x = ui.available_rect_before_wrap().max.x;
-                            let agent_bg = ui.painter().add(egui::Shape::Noop);
                             let anim = app.sidebar_t;
-                            let inner = ui.allocate_ui(egui::vec2(ui.available_width(), 0.0), |ui| {
-                                ui.horizontal_top(|ui| {
-                                    ui.add_space(26.0);
-                                    ui.vertical(|ui| {
-                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                        ui.add_space(5.0);
-                                        let name_col = if is_on { T1 } else { T2 };
-                                        ui.add(Label::new(RichText::new(name)
-                                            .font(FontId::proportional(F_MD))
-                                            .color(fade(name_col, anim)))
-                                            .wrap_mode(TextWrapMode::Wrap));
-                                        ui.add(Label::new(RichText::new(
-                                            format!("{count} nodes"))
-                                            .font(FontId::proportional(F_SM))
-                                            .color(fade(T3, anim)))
-                                            .wrap_mode(TextWrapMode::Wrap));
-                                        if let Some((ctx_used, ctx_max)) = ctx_info {
-                                            let pct = (ctx_used as f32
-                                                / ctx_max.max(1) as f32).clamp(0.0, 1.0);
-                                            let (bar_rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(ui.available_width() - 10.0, 2.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(
-                                                bar_rect, 1.0_f32,
-                                                Color32::from_white_alpha(12),
-                                            );
-                                            let bar_fill = if pct >= 0.90 { DANGER }
-                                                else { Color32::from_white_alpha(90) };
-                                            ui.painter().rect_filled(
-                                                egui::Rect::from_min_size(
-                                                    bar_rect.min,
-                                                    egui::vec2(bar_rect.width() * pct, 2.0)),
-                                                1.0_f32, bar_fill,
-                                            );
-                                        }
-                                        ui.add_space(5.0);
-                                    });
-                                });
-                            });
-                            let mut row = inner.response.rect;
-                            row.max.x = agents_max_x;
-                            let resp = ui.interact(
-                                row, ui.id().with(("agent", name.as_str())), egui::Sense::click(),
-                            );
-                            if is_on {
-                                ui.painter().set(agent_bg, egui::Shape::rect_filled(row, 0.0_f32,
-                                    crate::design::ACTIVE));
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_min_size(
-                                        row.min, egui::vec2(2.0, row.height())),
-                                    0.0_f32, ACCENT,
-                                );
-                            } else if resp.hovered() {
-                                ui.painter().set(agent_bg, egui::Shape::rect_filled(row, 0.0_f32,
-                                    Color32::from_white_alpha(8)));
+                            let max_x = ui.available_rect_before_wrap().max.x;
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+                            let row = egui::Rect::from_min_max(r.min, egui::pos2(max_x, r.max.y));
+                            sidebar_row(ui, row, &resp, is_on, name, &count.to_string(), anim);
+                            if let Some((ctx_used, ctx_max)) = ctx_info {
+                                // Context-window usage as a hairline under the row
+                                let pct = (ctx_used as f32 / ctx_max.max(1) as f32).clamp(0.0, 1.0);
+                                let bar = egui::Rect::from_min_max(
+                                    egui::pos2(row.min.x + 24.0, row.max.y - 3.0), egui::pos2(row.max.x - 14.0, row.max.y - 1.0));
+                                ui.painter().rect_filled(bar, 1.0_f32, Color32::from_white_alpha(12));
+                                let fill = if pct >= 0.90 { DANGER } else { Color32::from_white_alpha(90) };
+                                ui.painter().rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * pct, 2.0)), 1.0_f32, fill);
                             }
-                            let dot_a = if is_on { 200u8 } else { 60u8 };
-                            ui.painter().circle_filled(
-                                egui::pos2(row.min.x + 14.0, row.center().y),
-                                3.5_f32, Color32::from_white_alpha(dot_a),
-                            );
+                            let resp = resp.on_hover_text(plural(count, "node"));
                             if resp.clicked() {
                                 if is_on { app.active_claudes.remove(name); }
                                 else      { app.active_claudes.insert(name.clone()); }
@@ -318,10 +221,6 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                     for (agent, entries) in by_agent_sorted {
                         let last_summary = entries.last()
                             .map(|(_, _, s)| s.as_str()).unwrap_or("");
-                        let short = if last_summary.chars().count() > 24 {
-                            let cut: String = last_summary.chars().take(22).collect();
-                            format!("{cut}…")
-                        } else { last_summary.to_string() };
 
                         let sg_max_x = ui.available_rect_before_wrap().max.x;
                         let anim = app.sidebar_t;
@@ -336,10 +235,10 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                                         .font(FontId::proportional(F_MD))
                                         .color(fade(Color32::from_rgb(0xff, 0xaa, 0xaa), anim)))
                                         .wrap_mode(TextWrapMode::Wrap));
-                                    ui.add(Label::new(RichText::new(&short)
+                                    ui.add(Label::new(RichText::new(last_summary)
                                         .font(FontId::proportional(F_SM))
                                         .color(fade(T3, anim)))
-                                        .wrap_mode(TextWrapMode::Wrap));
+                                        .truncate());
                                     ui.add_space(3.0);
                                 });
                             });
@@ -610,39 +509,39 @@ pub fn filter_bar(ui: &mut Ui, app: &mut TraceApp) {
         return;
     };
 
-    let node_count  = graph.nodes.len();
+    // Same counts and name as the sidebar and home cards (agent roots aren't nodes).
+    let node_count  = graph.nodes.keys().filter(|id| !id.starts_with("root_")).count();
     let edge_count: usize = graph.nodes.values().map(|n| n.connects.len()).sum();
     let claudes     = graph.meta.claudes.clone();
-    let project     = graph.meta.project.clone();
+    let project     = app.projects.get(app.selected_project)
+        .filter(|p| std::path::Path::new(&p.graph) == app.graph_path.as_path())
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| graph.meta.project.clone());
     let _ = graph;
 
     ui.horizontal_centered(|ui| {
         // Brand + project
-        let title_a = (opacity * 0xee as f32) as u8;
-        let dim_a   = (opacity * 100.0)       as u8;
-        let title_c = Color32::from_rgba_unmultiplied(title_a, title_a, title_a, title_a);
-        let dim_c   = Color32::from_rgba_unmultiplied(dim_a,   dim_a,   dim_a,   dim_a);
-
-        // "TRACE" — allocate then center-draw
-        let title_w = 46.0_f32;
-        let (tr, _) = ui.allocate_exact_size(egui::vec2(title_w, 24.0), egui::Sense::hover());
-        ui.painter().text(tr.center(), egui::Align2::CENTER_CENTER,
-            "TRACE", FontId::proportional(F_MD), title_c);
-
-        // project name
-        let proj_w = (project.len() as f32 * F_SM * 0.62 + 6.0).max(30.0);
-        let (pr, _) = ui.allocate_exact_size(egui::vec2(proj_w, 24.0), egui::Sense::hover());
-        ui.painter().text(pr.center(), egui::Align2::CENTER_CENTER,
-            &project, FontId::proportional(F_SM), dim_c);
+        // Wordmark, same letter-spaced TRACE as the home screen
+        ui.add_space(14.0);
+        let mut job = egui::text::LayoutJob::default();
+        job.append("TRACE", 0.0, egui::TextFormat { font_id: crate::design::semibold(12.5),
+            color: fade(T1, opacity), extra_letter_spacing: 2.4, ..Default::default() });
+        let wm = ui.painter().layout_job(job);
+        let (tr, _) = ui.allocate_exact_size(egui::vec2(wm.size().x + 4.0, 24.0), egui::Sense::hover());
+        ui.painter().galley(egui::pos2(tr.min.x, tr.center().y - wm.size().y / 2.0), wm, fade(T1, opacity));
 
         vsep(ui, opacity);
 
-        // Stats
-        let stats = format!("{node_count} nodes  {edge_count} edges");
-        let stats_w = stats.len() as f32 * F_SM * 0.60 + 6.0;
-        let (sr, _) = ui.allocate_exact_size(egui::vec2(stats_w, 24.0), egui::Sense::hover());
-        ui.painter().text(sr.center(), egui::Align2::CENTER_CENTER,
-            &stats, FontId::monospace(F_SM), dim_c);
+        // Project name (bright) + stats (muted), measured rather than estimated
+        let name_gal = ui.painter().layout_no_wrap(project.clone(), FontId::proportional(F_MD + 0.5), fade(T1, opacity));
+        let (pr, _) = ui.allocate_exact_size(egui::vec2(name_gal.size().x + 2.0, 24.0), egui::Sense::hover());
+        ui.painter().galley(egui::pos2(pr.min.x, pr.center().y - name_gal.size().y / 2.0), name_gal, fade(T1, opacity));
+
+        ui.add_space(6.0);
+        let stats = format!("{}  ·  {}", plural(node_count, "node"), plural(edge_count, "edge"));
+        let stats_gal = ui.painter().layout_no_wrap(stats, FontId::proportional(F_SM + 1.0), fade(T3, opacity));
+        let (sr, _) = ui.allocate_exact_size(egui::vec2(stats_gal.size().x + 2.0, 24.0), egui::Sense::hover());
+        ui.painter().galley(egui::pos2(sr.min.x, sr.center().y - stats_gal.size().y / 2.0), stats_gal, fade(T3, opacity));
 
         vsep(ui, opacity);
 
@@ -808,30 +707,16 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
                 } else {
                     type_str.to_uppercase()
                 };
-                ui.painter().text(
-                    ui.cursor().min + egui::vec2(0.0, 7.0),
-                    egui::Align2::LEFT_TOP,
-                    &type_display,
-                    FontId::monospace(F_SM),
-                    type_col,
-                );
-                let tw = type_display.len() as f32 * F_SM * 0.60 + 4.0;
-                ui.add_space(tw);
-
+                let row_h = 18.0_f32;
+                let (lr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width() - 120.0, row_h), egui::Sense::hover());
+                ui.painter().text(egui::pos2(lr.min.x, lr.center().y), egui::Align2::LEFT_CENTER,
+                    &type_display, FontId::monospace(F_SM), type_col);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icon_btn(ui, "⎘", "Copy ID") {
                         ui.output_mut(|o| o.copied_text = node_id.clone());
                     }
-                    let short_id: String = node_id.chars().take(8).collect();
-                    ui.painter().text(
-                        ui.cursor().max - egui::vec2(0.0, 8.0),
-                        egui::Align2::RIGHT_BOTTOM,
-                        &short_id,
-                        FontId::monospace(F_SM),
-                        T3,
-                    );
-                    let id_w = short_id.len() as f32 * F_SM * 0.60 + 4.0;
-                    ui.add_space(id_w);
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&node_id).font(FontId::monospace(F_SM)).color(T3));
                 });
             });
             if is_safeguard {
@@ -1107,7 +992,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
                             ui.data_mut(|d| d.remove::<bool>(confirm_id));
                         }
                     });
-                } else if text_btn(ui, "Delete node", T2, F_SM).clicked() {
+                } else if text_btn(ui, "Delete node", DANGER, F_SM).clicked() {
                     ui.data_mut(|d| d.insert_temp(confirm_id, true));
                 }
             });
@@ -1159,7 +1044,6 @@ fn kv(ui: &mut Ui, key: &str, val: &str) {
 }
 
 fn link_row_clickable(ui: &mut Ui, id: &str, graph: &graph::Graph) -> Option<String> {
-    let short_id: String = id.chars().take(8).collect();
     if let Some(n) = graph.nodes.get(id) {
         let resp = ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
@@ -1167,12 +1051,47 @@ fn link_row_clickable(ui: &mut Ui, id: &str, graph: &graph::Graph) -> Option<Str
             let dot_c = if graph::is_safeguard(n) { DANGER }
                 else { Color32::from_white_alpha(dot_a) };
             ui.painter().circle_filled(r.center(), 2.5, dot_c);
-            ui.add(egui::Label::new(
-                RichText::new(format!("{short_id}  {}", &n.summary))
-                    .size(F_SM).color(T2)
-            ).sense(egui::Sense::click()))
+            let text = if id.starts_with("root_") { n.summary.clone() } else { format!("{id}  {}", &n.summary) };
+            ui.add(egui::Label::new(RichText::new(text).size(F_SM).color(T2))
+                .truncate().sense(egui::Sense::click()))
         });
         if resp.inner.clicked() { return Some(id.to_string()); }
     }
     None
+}
+
+/// One-line sidebar row: name on the left, a count on the right, white bar when selected.
+fn sidebar_row(ui: &Ui, row: egui::Rect, resp: &egui::Response, selected: bool, name: &str, count: &str, anim: f32) {
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(row, 0.0_f32, fade(crate::design::ACTIVE, anim));
+        p.rect_filled(egui::Rect::from_min_size(row.min, egui::vec2(2.0, row.height())), 0.0_f32, fade(ACCENT, anim));
+    } else if resp.hovered() {
+        p.rect_filled(row, 0.0_f32, Color32::from_white_alpha((8.0 * anim) as u8));
+    }
+    let count_gal = p.layout_no_wrap(count.to_string(), FontId::proportional(F_SM + 1.0), fade(T3, anim));
+    let cx = row.max.x - 14.0 - count_gal.size().x;
+    p.galley(egui::pos2(cx, row.center().y - count_gal.size().y / 2.0), count_gal, fade(T3, anim));
+    let font = FontId::proportional(F_MD + 0.5);
+    let max_w = cx - 10.0 - (row.min.x + 24.0);
+    let text = elide_to(p, name, &font, max_w);
+    p.text(egui::pos2(row.min.x + 24.0, row.center().y), egui::Align2::LEFT_CENTER, text, font,
+        fade(if selected { T1 } else { T2 }, anim));
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 { format!("1 {word}") } else { format!("{n} {word}s") }
+}
+
+/// Truncate with an ellipsis so `text` fits `max_w`.
+fn elide_to(p: &egui::Painter, text: &str, font: &FontId, max_w: f32) -> String {
+    let fits = |s: &str| p.layout_no_wrap(s.to_string(), font.clone(), T1).size().x <= max_w;
+    if fits(text) { return text.to_string(); }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        if fits(&(chars[..mid].iter().collect::<String>() + "…")) { lo = mid } else { hi = mid - 1 }
+    }
+    chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
 }

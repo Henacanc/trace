@@ -562,7 +562,7 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
     if state.add_open_t < 0.995 { ctx.request_repaint(); }
     let et = 1.0 - (1.0 - state.add_open_t).powi(3);
     let vp = ctx.screen_rect();
-    let size = vec2(560.0_f32.min(vp.width() - 32.0), 720.0_f32.min(vp.height() - 40.0));
+    let size = vec2(560.0_f32.min(vp.width() - 32.0), 760.0_f32.min(vp.height() - 40.0));
     let modal = Rect::from_center_size(vp.center() + vec2(0.0, (1.0 - et) * 10.0), size);
     let popup_open = ctx.memory(|m| m.any_popup_open());
     let mut close = !popup_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
@@ -630,16 +630,17 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
             }
 
             // Body (scrolls when the window is short)
-            let body = Rect::from_min_max(pos2(modal.min.x + pad, modal.min.y + 88.0), pos2(modal.max.x - pad, foot.min.y - 8.0));
+            // Fields span exactly the footer's inset; the scrollbar lives in the right gutter.
+            let body = Rect::from_min_max(pos2(modal.min.x + pad, modal.min.y + 88.0), pos2(modal.max.x - 10.0, foot.min.y));
             let mut bui = ui.child_ui(body, egui::Layout::top_down(egui::Align::Min), None);
             bui.set_clip_rect(body.expand2(vec2(4.0, 0.0)));
             style_form(&mut bui);
-            egui::ScrollArea::vertical()
+            let scroll_out = egui::ScrollArea::vertical()
                 .id_source("add_form_scroll")
                 .auto_shrink([false; 2])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(&mut bui, |ui| {
-                    let w = body.width() - 14.0;
+                    let w = modal.width() - pad * 2.0;
                     ui.set_width(w);
                     ui.spacing_mut().item_spacing.y = 6.0;
 
@@ -658,6 +659,24 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
                             .min_size(vec2(0.0, 34.0))
                             .desired_width(w - 112.0 - 20.0));
                         if te.changed() { f.folder_changed(); }
+                        if !te.has_focus() && !f.folder.is_empty() {
+                            let font = FontId::proportional(13.5);
+                            // response rect is the text area; the frame extends by the margin
+                            let inner = te.rect;
+                            let full = ui.painter().layout_no_wrap(f.folder.clone(), font.clone(), TX1);
+                            if full.size().x > inner.width() {
+                                let chars: Vec<char> = f.folder.chars().collect();
+                                let mut k = 0;
+                                while k < chars.len() {
+                                    let tail: String = std::iter::once('…').chain(chars[k..].iter().copied()).collect();
+                                    if ui.painter().layout_no_wrap(tail, font.clone(), TX1).size().x <= inner.width() { break; }
+                                    k += 1;
+                                }
+                                let tail: String = std::iter::once('…').chain(chars[k..].iter().copied()).collect();
+                                ui.painter().rect_filled(te.rect.expand2(vec2(9.0, 7.0)), 4.0, BG);
+                                ui.painter().text(pos2(inner.min.x, te.rect.center().y), egui::Align2::LEFT_CENTER, tail, font, TX1);
+                            }
+                        }
                         let (r, resp) = ui.allocate_exact_size(vec2(104.0, 34.0), Sense::click());
                         let h = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
                         let pr = ctx.animate_bool_with_time(resp.id.with("p"), resp.is_pointer_button_down_on(), 0.07);
@@ -690,7 +709,7 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
                                 .font(FontId::proportional(12.0)).color(RED));
                         }
                     }
-                    ui.add_space(10.0);
+                    ui.add_space(6.0);
 
                     field_label(ui, "Name", None);
                     let te = ui.add(egui::TextEdit::singleline(&mut f.name)
@@ -701,7 +720,7 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
                         .min_size(vec2(0.0, 34.0))
                         .desired_width(w - 20.0));
                     if te.changed() { f.name_touched = !f.name.is_empty(); f.error = None; }
-                    ui.add_space(10.0);
+                    ui.add_space(6.0);
 
                     field_label(ui, "Description", Some("optional"));
                     ui.add(egui::TextEdit::singleline(&mut f.description)
@@ -711,7 +730,7 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
                         .text_color(TX1)
                         .min_size(vec2(0.0, 34.0))
                         .desired_width(w - 20.0));
-                    ui.add_space(10.0);
+                    ui.add_space(6.0);
 
                     field_label(ui, "Parent project", Some("optional"));
                     let parent_name = f.parent.as_ref()
@@ -726,11 +745,11 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
                                 ui.selectable_value(&mut f.parent, Some(p.path.clone()), p.name.as_str());
                             }
                         });
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
 
                     checkbox_row(ui, &mut f.claude_rules, "Add Trace rules to this folder's CLAUDE.md",
                         "Agents working there will log what they do to this graph.", w);
-                    ui.add_space(14.0);
+                    ui.add_space(8.0);
 
                     field_label(ui, "Command", Some("run it yourself, or let Create project do it"));
                     let shown = if can_copy { command.clone() }
@@ -739,7 +758,7 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
                     let mut job = egui::text::LayoutJob::single_section(shown, egui::TextFormat {
                         font_id: if has_graph { FontId::proportional(12.5) } else { FontId::monospace(12.0) },
                         color: if can_copy { TX1 } else if has_graph { TX2 } else { TX4 }, ..Default::default() });
-                    job.wrap = egui::text::TextWrapping { max_width: w - 24.0, max_rows: 4, break_anywhere: true, ..Default::default() };
+                    job.wrap = egui::text::TextWrapping { max_width: w - 24.0, max_rows: 4, break_anywhere: !has_graph, ..Default::default() };
                     let gal = ui.painter().layout_job(job);
                     let (cmd_rect, _) = ui.allocate_exact_size(vec2(w, gal.size().y + 22.0), Sense::hover());
                     let pp = ui.painter();
@@ -751,8 +770,22 @@ fn paint_add_modal(ui: &mut egui::Ui, projects: &[ProjectEntry], state: &mut Hom
                         ui.add_space(12.0);
                         notice(ui, w, err, None);
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(16.0);
                 });
+            // Fade the bottom edge while there is more to scroll, so nothing looks cut off.
+            let hidden = scroll_out.content_size.y - scroll_out.state.offset.y - scroll_out.inner_rect.height();
+            if hidden > 1.0 {
+                let a = (hidden / 24.0).clamp(0.0, 1.0);
+                let fade_h = 36.0;
+                let r = Rect::from_min_max(pos2(modal.min.x + 1.0, foot.min.y - fade_h), pos2(modal.max.x - 16.0, foot.min.y));
+                let mut mesh = egui::Mesh::default();
+                let clear = Color32::from_rgba_unmultiplied(0x11, 0x11, 0x11, 0);
+                let solid = Color32::from_rgba_unmultiplied(0x11, 0x11, 0x11, (a * 255.0) as u8);
+                mesh.colored_vertex(r.left_top(), clear); mesh.colored_vertex(r.right_top(), clear);
+                mesh.colored_vertex(r.right_bottom(), solid); mesh.colored_vertex(r.left_bottom(), solid);
+                mesh.add_triangle(0, 1, 2); mesh.add_triangle(0, 2, 3);
+                ui.painter().add(egui::Shape::mesh(mesh));
+            }
         });
 
     if create {

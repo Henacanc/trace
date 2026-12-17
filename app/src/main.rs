@@ -534,6 +534,27 @@ impl TraceApp {
 
 impl eframe::App for TraceApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Debug-only: TRACE_DEV_SHOT=<file.ppm> grabs the rendered frame after ~3 s and exits.
+        // Works with the monitor asleep, unlike grabbing the X window.
+        #[cfg(debug_assertions)]
+        if let Ok(path) = std::env::var("TRACE_DEV_SHOT") {
+            let t = ctx.input(|i| i.time);
+            let shot = ctx.input(|i| i.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            }));
+            if let Some(img) = shot {
+                let mut out = format!("P6\n{} {}\n255\n", img.size[0], img.size[1]).into_bytes();
+                for px in &img.pixels { out.extend_from_slice(&[px.r(), px.g(), px.b()]); }
+                let _ = std::fs::write(&path, out);
+                std::process::exit(0);
+            }
+            if t > 3.0 && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("dev_shot_sent")).is_none()) {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("dev_shot_sent"), true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+            }
+            ctx.request_repaint();
+        }
         let now = Instant::now();
 
         // Every 2s: poll registry, all project graphs, active files, and selected project mtime

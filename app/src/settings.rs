@@ -95,7 +95,7 @@ impl Page {
 struct UiState { page: Page, open_t: f32, last_frame: u64, tab_x: f32, tab_w: f32 }
 
 const PANEL_W: f32 = 720.0;
-const PANEL_H: f32 = 560.0;
+const PANEL_H: f32 = 480.0;
 const PAD: f32 = 32.0;
 
 /// Settings as a centered panel over the dimmed app. Returns true when the user asks to close it.
