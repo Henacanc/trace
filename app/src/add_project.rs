@@ -113,9 +113,22 @@ pub fn append_claude_rules(folder: &Path) -> std::io::Result<bool> {
     };
     // Write beside it and rename over: rename replaces a link created in the
     // meantime instead of following it.
-    let tmp = folder.join(".CLAUDE.md.trace-tmp");
-    std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, &path)?;
+    // Unique name + create_new (O_CREAT|O_EXCL): fails instead of following or
+    // reusing anything already at that path, planted symlinks included.
+    use std::io::Write;
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = folder.join(format!(".CLAUDE.md.trace-{}-{nonce}.tmp", std::process::id()));
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    if let Err(e) = f.write_all(body.as_bytes()).and_then(|_| f.sync_all()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    drop(f);
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     Ok(true)
 }
 
@@ -314,6 +327,14 @@ mod tests {
         std::os::unix::fs::symlink(&outside, d.join("CLAUDE.md")).unwrap();
         assert!(append_claude_rules(&d).is_err(), "must refuse a symlinked CLAUDE.md");
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "export PATH=/usr/bin\n");
+        // a planted symlink at a temp-file name must not be followed either
+        let d3 = tmp("claude-tmp-link");
+        let victim = tmp("claude-tmp-victim").join("profile");
+        std::fs::write(&victim, "keep me\n").unwrap();
+        std::os::unix::fs::symlink(&victim, d3.join(".CLAUDE.md.trace-tmp")).unwrap();
+        append_claude_rules(&d3).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me\n");
+        assert!(std::fs::read_to_string(d3.join("CLAUDE.md")).unwrap().contains("# Trace Protocol"));
         // a directory named CLAUDE.md is refused too
         let d2 = tmp("claude-dir");
         std::fs::create_dir(d2.join("CLAUDE.md")).unwrap();
