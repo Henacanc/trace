@@ -623,7 +623,7 @@ impl eframe::App for TraceApp {
             self.sidebar_t = (self.sidebar_t + 0.08).min(1.0);
         } else {
             let leave_start = *self.sidebar_leave_time.get_or_insert(now_time);
-            if now_time - leave_start >= 1.0 {
+            if now_time - leave_start >= 0.5 {
                 self.sidebar_t = (self.sidebar_t - 0.08).max(0.0);
                 if self.sidebar_t == 0.0 { self.sidebar_leave_time = None; }
             }
