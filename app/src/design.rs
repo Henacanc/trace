@@ -14,23 +14,37 @@ pub const T3: Color32 = Color32::from_rgb(0x4b, 0x4b, 0x56); // muted — zinc-6
 pub const ACCENT:  Color32 = Color32::from_rgb(0x63, 0x66, 0xf1); // indigo-500
 pub const DANGER:  Color32 = Color32::from_rgb(0xf8, 0x71, 0x71); // red-400
 
-// ── Chrome surfaces (Discord-style layering: deeper = further back) ───────────
-// Used by home + settings. The graph canvas and minimaps keep the black palette.
-pub const D_DEEP:   Color32 = Color32::from_rgb(0x1e, 0x1f, 0x22); // inputs, top bar, recessed wells
-pub const D_SIDE:   Color32 = Color32::from_rgb(0x2b, 0x2d, 0x31); // nav column, cards
-pub const D_MAIN:   Color32 = Color32::from_rgb(0x31, 0x33, 0x38); // page background
-pub const D_HOVER:  Color32 = Color32::from_rgb(0x35, 0x37, 0x3c); // hovered row
-pub const D_ACTIVE: Color32 = Color32::from_rgb(0x40, 0x42, 0x49); // selected row
-pub const D_FLOAT:  Color32 = Color32::from_rgb(0x11, 0x12, 0x14); // menus, tooltips
-pub const D_LINE:   Color32 = Color32::from_rgb(0x3f, 0x41, 0x47); // dividers
-pub const D_T1: Color32 = Color32::from_rgb(0xf2, 0xf3, 0xf5); // headings
-pub const D_T2: Color32 = Color32::from_rgb(0xb5, 0xba, 0xc1); // body, interactive
-pub const D_T3: Color32 = Color32::from_rgb(0x94, 0x9b, 0xa4); // secondary
-pub const D_T4: Color32 = Color32::from_rgb(0x80, 0x84, 0x8e); // faint, off toggles
-pub const BLURPLE: Color32 = Color32::from_rgb(0x58, 0x65, 0xf2);
-pub const BLURPLE_HOVER: Color32 = Color32::from_rgb(0x47, 0x52, 0xc4);
-pub const D_GREEN: Color32 = Color32::from_rgb(0x23, 0xa5, 0x5a);
-pub const D_RED:   Color32 = Color32::from_rgb(0xf2, 0x3f, 0x43);
+// ── Chrome: black / white / red ──────────────────────────────────────────────
+// One neutral ramp (no blue cast) so the chrome reads as part of the graph
+// canvas. White is the accent; red is reserved for safeguards and danger.
+pub const BG:      Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0a); // page
+pub const RAISED:  Color32 = Color32::from_rgb(0x11, 0x11, 0x11); // cards, panels, menus
+pub const HOVER:   Color32 = Color32::from_rgb(0x18, 0x18, 0x18); // hovered row / card
+pub const ACTIVE:  Color32 = Color32::from_rgb(0x20, 0x20, 0x20); // selected row, inputs
+pub const LINE:    Color32 = Color32::from_rgb(0x22, 0x22, 0x22); // dividers, borders
+pub const LINE_HI: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a); // hovered borders
+pub const TX1: Color32 = Color32::from_rgb(0xf5, 0xf5, 0xf5); // headings, primary
+pub const TX2: Color32 = Color32::from_rgb(0xa3, 0xa3, 0xa3); // body
+pub const TX3: Color32 = Color32::from_rgb(0x6b, 0x6b, 0x6b); // secondary, labels
+pub const TX4: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a); // faint
+pub const RED: Color32 = Color32::from_rgb(0xef, 0x44, 0x44); // safeguards, danger
+
+// Transitional aliases: screens still on the old names render neutral until moved.
+pub const D_DEEP:   Color32 = ACTIVE;
+pub const D_SIDE:   Color32 = RAISED;
+pub const D_MAIN:   Color32 = BG;
+pub const D_HOVER:  Color32 = HOVER;
+pub const D_ACTIVE: Color32 = ACTIVE;
+pub const D_FLOAT:  Color32 = RAISED;
+pub const D_LINE:   Color32 = LINE;
+pub const D_T1: Color32 = TX1;
+pub const D_T2: Color32 = TX2;
+pub const D_T3: Color32 = TX3;
+pub const D_T4: Color32 = TX4;
+pub const BLURPLE: Color32 = LINE_HI;
+pub const BLURPLE_HOVER: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
+pub const D_GREEN: Color32 = TX1;
+pub const D_RED:   Color32 = RED;
 
 /// Inter SemiBold (falls back to the proportional stack for missing glyphs).
 pub fn semibold(size: f32) -> FontId {
