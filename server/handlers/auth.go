@@ -123,6 +123,9 @@ func (s *Server) Verify(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, db.ErrCodeWrong):
 		httpx.Error(w, http.StatusBadRequest, "That code isn't right. Check the email and try again.")
 		return
+	case errors.Is(err, db.ErrEmailLocked):
+		httpx.Error(w, http.StatusTooManyRequests, "Too many wrong codes for this address today. Try again tomorrow, or write to hello@usetrace.dev.")
+		return
 	case errors.Is(err, db.ErrCodeLocked):
 		httpx.Error(w, http.StatusTooManyRequests, "Too many wrong tries. Request a new code.")
 		return

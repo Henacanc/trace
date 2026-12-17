@@ -24,6 +24,8 @@ const (
 	CodeSendWindow  = 10 * time.Minute
 	CodeSendsPerWin = 3
 	CodeMaxAttempts = 5
+	// WrongCodesPerDay caps wrong codes per email over 24 hours, across new codes.
+	WrongCodesPerDay = 10
 )
 
 var (
@@ -31,6 +33,7 @@ var (
 	ErrCodeExpired  = errors.New("code expired or never sent")
 	ErrCodeWrong    = errors.New("wrong code")
 	ErrCodeLocked   = errors.New("too many wrong tries")
+	ErrEmailLocked  = errors.New("too many wrong codes for this email today")
 )
 
 // PutCode stores the hash of a new sign-in code for email, replacing any earlier code
@@ -59,7 +62,8 @@ func (s *Store) PutCode(ctx context.Context, email string, hash []byte, now time
 
 // ConsumeCode checks hash against the stored code for email. The right code works once.
 // A wrong one counts a try; the CodeMaxAttempts-th wrong try locks the code until a new
-// one is sent.
+// one is sent, and WrongCodesPerDay wrong codes lock the email for 24 hours whatever
+// codes are sent (ErrEmailLocked).
 func (s *Store) ConsumeCode(ctx context.Context, email string, hash []byte, now time.Time) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -69,22 +73,32 @@ func (s *Store) ConsumeCode(ctx context.Context, email string, hash []byte, now 
 
 	var stored []byte
 	var expires time.Time
-	var attempts int
-	err = tx.QueryRow(ctx, `SELECT code_hash, expires_at, attempts FROM codes WHERE email = $1 FOR UPDATE`, email).
-		Scan(&stored, &expires, &attempts)
+	var attempts, wrongToday int
+	var wrongSince *time.Time
+	err = tx.QueryRow(ctx, `SELECT code_hash, expires_at, attempts, wrong_today, wrong_window_started_at
+		FROM codes WHERE email = $1 FOR UPDATE`, email).Scan(&stored, &expires, &attempts, &wrongToday, &wrongSince)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrCodeExpired
 	}
 	if err != nil {
 		return err
 	}
+	dayAgo := now.Add(-24 * time.Hour)
+	if wrongSince == nil || !wrongSince.After(dayAgo) {
+		wrongToday = 0 // the 24-hour window has passed
+	}
 	switch {
+	case wrongToday >= WrongCodesPerDay:
+		return ErrEmailLocked
 	case !now.Before(expires):
 		return ErrCodeExpired
 	case attempts >= CodeMaxAttempts:
 		return ErrCodeLocked
 	case !hmac.Equal(stored, hash):
-		if _, err := tx.Exec(ctx, `UPDATE codes SET attempts = attempts + 1 WHERE email = $1`, email); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE codes SET attempts = attempts + 1,
+				wrong_today = CASE WHEN wrong_window_started_at > $2 THEN wrong_today + 1 ELSE 1 END,
+				wrong_window_started_at = CASE WHEN wrong_window_started_at > $2 THEN wrong_window_started_at ELSE $3 END
+			WHERE email = $1`, email, dayAgo, now); err != nil {
 			return err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -95,7 +109,7 @@ func (s *Store) ConsumeCode(ctx context.Context, email string, hash []byte, now 
 		}
 		return ErrCodeWrong
 	}
-	// Used: expire it but keep the row, so the send window still counts.
+	// Used: expire it but keep the row, so the send window and the wrong count still count.
 	if _, err := tx.Exec(ctx, `UPDATE codes SET expires_at = $2 WHERE email = $1`, email, now); err != nil {
 		return err
 	}
@@ -181,7 +195,8 @@ func (s *Store) Cleanup(ctx context.Context) (sessions, codes int64, err error) 
 		return 0, 0, err
 	}
 	sessions = tag.RowsAffected()
-	tag, err = s.pool.Exec(ctx, `DELETE FROM codes WHERE expires_at < now() AND window_started_at < now() - interval '1 day'`)
+	tag, err = s.pool.Exec(ctx, `DELETE FROM codes WHERE expires_at < now() AND window_started_at < now() - interval '1 day'
+		AND (wrong_window_started_at IS NULL OR wrong_window_started_at < now() - interval '1 day')`)
 	if err != nil {
 		return sessions, 0, err
 	}

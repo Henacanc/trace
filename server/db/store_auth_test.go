@@ -85,6 +85,45 @@ func TestConsumeCode(t *testing.T) {
 	})
 }
 
+func TestWrongCodesPerEmailAreCappedPerDay(t *testing.T) {
+	s := db.NewStore(dbtest.New(t))
+	ctx := context.Background()
+	now := t0
+	wrong := 0
+	// New codes keep coming (3 per 10 minutes), each guessed wrong 4 times.
+	for wrong < db.WrongCodesPerDay {
+		if err := s.PutCode(ctx, "a@b.c", []byte("h"), now); err != nil {
+			now = now.Add(11 * time.Minute)
+			continue
+		}
+		for i := 0; i < 4 && wrong < db.WrongCodesPerDay; i++ {
+			err := s.ConsumeCode(ctx, "a@b.c", []byte("bad"), now)
+			if errors.Is(err, db.ErrEmailLocked) {
+				t.Fatalf("locked after only %d wrong codes", wrong)
+			}
+			wrong++
+		}
+	}
+	// The cap is reached: a fresh code doesn't help, even the right one.
+	now = now.Add(11 * time.Minute)
+	if err := s.PutCode(ctx, "a@b.c", []byte("h"), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConsumeCode(ctx, "a@b.c", []byte("h"), now); !errors.Is(err, db.ErrEmailLocked) {
+		t.Fatalf("after %d wrong codes in a day: want ErrEmailLocked, got %v", wrong, err)
+	}
+	// Other addresses are unaffected; the lock lifts after 24 hours.
+	s.PutCode(ctx, "x@y.z", []byte("h"), now) //nolint:errcheck
+	if err := s.ConsumeCode(ctx, "x@y.z", []byte("h"), now); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(24 * time.Hour)
+	s.PutCode(ctx, "a@b.c", []byte("h"), later) //nolint:errcheck
+	if err := s.ConsumeCode(ctx, "a@b.c", []byte("h"), later); err != nil {
+		t.Fatalf("after a day: %v", err)
+	}
+}
+
 func TestUsersAndSessions(t *testing.T) {
 	s := db.NewStore(dbtest.New(t))
 	ctx := context.Background()
