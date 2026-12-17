@@ -702,7 +702,7 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
         painter.rect_stroke(mm_rect, 6.0_f32,
             Stroke::new(1.0_f32, Color32::from_white_alpha(16)));
 
-        // Draw edges — very faint, using source node color
+        // Draw edges — very faint white
         for sn in &app.sim.nodes {
             if let Some(node) = graph.nodes.get(&sn.id) {
                 for tgt_id in &node.connects {
@@ -710,39 +710,32 @@ pub fn paint_canvas(ui: &mut egui::Ui, app: &mut TraceApp) {
                         let a = w2mm(sn.pos.x, sn.pos.y);
                         let b = w2mm(tgt_sn.pos.x, tgt_sn.pos.y);
                         if mm_rect.contains(a) || mm_rect.contains(b) {
-                            let ec = graph::node_color(node, claudes);
-                            let edge_col = Color32::from_rgba_premultiplied(
-                                ec.r(), ec.g(), ec.b(), 18,
-                            );
-                            painter.line_segment([a, b], Stroke::new(0.6_f32, edge_col));
+                            painter.line_segment([a, b],
+                                Stroke::new(0.5_f32, Color32::from_white_alpha(10)));
                         }
                     }
                 }
             }
         }
 
-        // Node dots — type-colored, crisp
+        // Node dots — white/red, crisp
         for sn in &app.sim.nodes {
             let dot = w2mm(sn.pos.x, sn.pos.y);
             if !mm_rect.contains(dot) { continue; }
             let is_sel = sel == Some(sn.id.as_str());
 
             if sn.id.starts_with("root_") {
-                // Agent node: white ring, premium feel
-                painter.circle_stroke(dot, 2.8_f32, Stroke::new(1.0_f32, Color32::from_white_alpha(160)));
+                // Agent node: small ring + dot
+                painter.circle_stroke(dot, 2.6_f32, Stroke::new(1.0_f32, Color32::from_white_alpha(150)));
                 painter.circle_filled(dot, 1.0_f32, Color32::from_white_alpha(200));
             } else if let Some(node) = graph.nodes.get(&sn.id) {
-                let base_col = graph::node_color(node, claudes);
                 if is_sel {
-                    painter.circle_filled(dot, 3.0_f32, Color32::from_rgb(0x22, 0xd3, 0xee));
+                    painter.circle_filled(dot, 2.8_f32, Color32::from_rgb(0x22, 0xd3, 0xee));
                 } else if graph::is_safeguard(node) {
-                    painter.circle_filled(dot, 2.2_f32, Color32::from_rgb(0xf8, 0x71, 0x71));
+                    painter.circle_filled(dot, 2.4_f32, Color32::from_rgb(0xf8, 0x71, 0x71));
                 } else {
-                    let alpha = if is_vis(node) { 190u8 } else { 35u8 };
-                    let col = Color32::from_rgba_premultiplied(
-                        base_col.r(), base_col.g(), base_col.b(), alpha,
-                    );
-                    painter.circle_filled(dot, 1.8_f32, col);
+                    let alpha = if is_vis(node) { 155u8 } else { 38u8 };
+                    painter.circle_filled(dot, 1.8_f32, Color32::from_white_alpha(alpha));
                 }
             }
         }

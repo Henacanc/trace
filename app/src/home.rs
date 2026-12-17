@@ -1049,32 +1049,28 @@ fn paint_minimap(
         (node.id.clone(), pos)
     }).collect();
 
-    // Connection lines — colored by source node type, very subtle
-    let claudes = g.meta.claudes.as_slice();
+    // Connection lines — faint white
     for (i, node) in non_root.iter().enumerate() {
         let from = positions[i].1;
         for tgt_id in &node.connects {
             if let Some(tgt) = positions.iter().find(|(id, _)| id == tgt_id).map(|(_, p)| *p) {
-                let ec = graph::node_color(node, claudes);
                 painter.line_segment([from, tgt],
-                    Stroke::new(0.5_f32, Color32::from_rgba_premultiplied(ec.r(), ec.g(), ec.b(), 20)));
+                    Stroke::new(0.5_f32, Color32::from_white_alpha(14)));
             }
         }
     }
 
-    // Node dots — type-colored, crisp
+    // Node dots — white/red
     for (i, node) in non_root.iter().enumerate() {
         let pos   = positions[i].1;
         let is_sg = node.node_type == graph::NodeType::Safeguard;
-        let base  = graph::node_color(node, claudes);
         if is_sg {
             let glow = 0.5 + 0.5 * (anim_time * std::f32::consts::PI * 1.2).sin();
             painter.circle_filled(pos, 3.0 + 2.0,
-                Color32::from_rgba_premultiplied(248, 71, 71, (glow * 40.0) as u8));
+                Color32::from_rgba_premultiplied(248, 71, 71, (glow * 45.0) as u8));
             painter.circle_filled(pos, 2.5_f32, Color32::from_rgb(0xf8, 0x71, 0x71));
         } else {
-            painter.circle_filled(pos, 1.8_f32,
-                Color32::from_rgba_premultiplied(base.r(), base.g(), base.b(), 200));
+            painter.circle_filled(pos, 1.8_f32, Color32::from_white_alpha(155));
         }
     }
 }

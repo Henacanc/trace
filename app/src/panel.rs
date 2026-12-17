@@ -1,7 +1,7 @@
 use egui::{Color32, FontId, Label, RichText, TextWrapMode, Ui};
 
 use crate::{
-    design::{fade, F_LG, F_MD, F_SM, T1, T2, T3, ACCENT, BORDER, DANGER},
+    design::{fade, lerp_color, F_LG, F_MD, F_SM, T1, T2, T3, ACCENT, BORDER, DANGER},
     graph, TraceApp,
 };
 
@@ -31,9 +31,15 @@ fn icon_btn(ui: &mut Ui, icon: &str, tooltip: &str) -> bool {
 fn text_btn(ui: &mut Ui, text: &str, col: Color32, font_size: f32) -> egui::Response {
     let w = text.len() as f32 * font_size * 0.60 + 10.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), egui::Sense::click());
-    let c = if resp.hovered() { T1 } else { col };
+    let press_t = ui.ctx().animate_bool_with_time(
+        resp.id.with("press"), resp.is_pointer_button_down_on(), 0.07);
+    let hover_t = ui.ctx().animate_bool_with_time(
+        resp.id.with("hover"), resp.hovered(), 0.12);
+    let scale = 1.0 + press_t * 0.10;
+    let c = lerp_color(col, T1, hover_t.max(press_t));
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER,
-        text, FontId::proportional(font_size), c);
+        text, FontId::proportional(font_size * scale), c);
+    if press_t > 0.001 || hover_t > 0.001 { ui.ctx().request_repaint(); }
     resp
 }
 
@@ -462,8 +468,12 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                         let resp = ui.interact(
                             row, ui.id().with(("rn", rn.node_id.as_str())), egui::Sense::click(),
                         );
-                        if resp.hovered() {
-                            ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(8));
+                        let press_t = ui.ctx().animate_bool_with_time(
+                            resp.id.with("press"), resp.is_pointer_button_down_on(), 0.07);
+                        if press_t > 0.001 { ui.ctx().request_repaint(); }
+                        let bg_a = ((resp.hovered() as u8) * 8).max((press_t * 20.0) as u8);
+                        if bg_a > 0 {
+                            ui.painter().rect_filled(row, 0.0_f32, Color32::from_white_alpha(bg_a));
                         }
                         let type_icon_col = if is_sg { DANGER } else { T3 };
                         crate::icons::icon_node_type(
@@ -666,17 +676,21 @@ pub fn filter_bar(ui: &mut Ui, app: &mut TraceApp) {
                 (1.0_f32 - cp.distance(rect.center()) / 90.0).clamp(0.0, 1.0)
             }).unwrap_or(0.0);
 
+            let press_t = ui.ctx().animate_bool_with_time(
+                resp.id.with("press"), resp.is_pointer_button_down_on(), 0.07);
+            let scale = 1.0 + press_t * 0.10;
+
             let text_a = if active {
                 (0.90 * opacity * 255.0) as u8
             } else {
-                ((0.38 + glow * 0.50) * opacity * 255.0) as u8
+                ((0.38 + glow * 0.50 + press_t * 0.40) * opacity * 255.0) as u8
             };
 
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 label.to_uppercase(),
-                FontId::proportional(F_SM),
+                FontId::proportional(F_SM * scale),
                 Color32::from_white_alpha(text_a),
             );
 
@@ -688,6 +702,8 @@ pub fn filter_bar(ui: &mut Ui, app: &mut TraceApp) {
                         Color32::from_white_alpha((opacity * 180.0) as u8)),
                 );
             }
+
+            if press_t > 0.001 { ui.ctx().request_repaint(); }
 
             if resp.clicked() {
                 if active { app.active_types.remove(&node_type); }

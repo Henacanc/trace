@@ -568,50 +568,24 @@ impl eframe::App for TraceApp {
                 self.prev_view = self.view.clone();
                 self.show_settings = true;
             }
-            // Painted gear: use icon_settings with rotation applied via rotated point positions
+            // Gear drawn as star-polygon (alternating tip/valley radii) — clean, rotation-ready
             let alpha = if gear_hovered || self.show_settings { 220u8 } else { 90u8 };
             let gear_col = Color32::from_white_alpha(alpha);
             let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("gear_layer")));
-            // Draw rotated gear: rotate the painter's coordinate system around gear_center
-            let cos_a = self.gear_angle.cos();
-            let sin_a = self.gear_angle.sin();
-            let rot = |p: egui::Pos2| -> egui::Pos2 {
-                let dx = p.x - gear_center.x;
-                let dy = p.y - gear_center.y;
-                egui::pos2(
-                    gear_center.x + dx * cos_a - dy * sin_a,
-                    gear_center.y + dx * sin_a + dy * cos_a,
-                )
-            };
-            // Inner ring
-            let r_in  = 5.5_f32;
-            let r_out = 9.5_f32;
-            let st = egui::Stroke::new(1.1_f32, gear_col);
-            // Draw inner circle as a 12-segment polygon
-            let seg = 12usize;
-            for i in 0..seg {
-                let a0 = i as f32 * 2.0 * std::f32::consts::PI / seg as f32;
-                let a1 = (i + 1) as f32 * 2.0 * std::f32::consts::PI / seg as f32;
-                lp.line_segment([
-                    rot(egui::pos2(gear_center.x + r_in * a0.cos(), gear_center.y + r_in * a0.sin())),
-                    rot(egui::pos2(gear_center.x + r_in * a1.cos(), gear_center.y + r_in * a1.sin())),
-                ], st);
+            let r_tip    = 9.5_f32;
+            let r_valley = 7.0_f32;
+            let r_bore   = 3.8_f32;
+            let teeth    = 6usize;
+            let st = egui::Stroke::new(1.4_f32, gear_col);
+            let tau = 2.0 * std::f32::consts::PI;
+            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(teeth * 2);
+            for i in 0..(teeth * 2) {
+                let a = i as f32 * tau / (teeth * 2) as f32 + self.gear_angle;
+                let r = if i % 2 == 0 { r_tip } else { r_valley };
+                pts.push(egui::pos2(gear_center.x + r * a.cos(), gear_center.y + r * a.sin()));
             }
-            // 6 teeth
-            let teeth = 6usize;
-            let tw = std::f32::consts::PI / teeth as f32 * 0.5;
-            for i in 0..teeth {
-                let a_mid = i as f32 * 2.0 * std::f32::consts::PI / teeth as f32;
-                let a0 = a_mid - tw;
-                let a1 = a_mid + tw;
-                let p0 = rot(egui::pos2(gear_center.x + r_out * a0.cos(), gear_center.y + r_out * a0.sin()));
-                let p1 = rot(egui::pos2(gear_center.x + r_out * a1.cos(), gear_center.y + r_out * a1.sin()));
-                let q0 = rot(egui::pos2(gear_center.x + r_in  * a0.cos(), gear_center.y + r_in  * a0.sin()));
-                let q1 = rot(egui::pos2(gear_center.x + r_in  * a1.cos(), gear_center.y + r_in  * a1.sin()));
-                lp.line_segment([q0, p0], st);
-                lp.line_segment([p0, p1], st);
-                lp.line_segment([p1, q1], st);
-            }
+            lp.add(egui::Shape::closed_line(pts, st));
+            lp.circle_stroke(gear_center, r_bore, st);
         }
 
         // ── Settings overlay ─────────────────────────────────────────────────
