@@ -292,6 +292,10 @@ impl TraceApp {
         let gp_str = graph_path.to_string_lossy().to_string();
         app.selected_project = projects.iter().position(|p| p.graph == gp_str).unwrap_or(0);
         app.projects = projects;
+        // Launched outside a project folder: fall back to the registry's project
+        if app.graph.is_none() && !app.projects.is_empty() {
+            app.switch_project(app.selected_project);
+        }
         app.reload_all_projects();
         app.refresh_active_files();
 
@@ -410,6 +414,14 @@ impl TraceApp {
         }
     }
 
+    /// Switch to the project owning `graph`, reloading if its graph isn't the one loaded.
+    pub fn open_project(&mut self, graph: &str) {
+        let Some(idx) = self.projects.iter().position(|p| p.graph == graph) else { return };
+        if idx != self.selected_project || self.graph.is_none() || self.graph_path != PathBuf::from(graph) {
+            self.switch_project(idx);
+        }
+    }
+
     /// Recent nodes across all loaded projects, sorted by timestamp desc, up to 8.
     pub fn recent_nodes(&self) -> Vec<RecentNode> {
         let mut all: Vec<RecentNode> = self.project_graphs.iter()
@@ -476,6 +488,7 @@ impl eframe::App for TraceApp {
         }
 
         // ── Keyboard shortcuts ────────────────────────────────────────────────
+        let typing = ctx.wants_keyboard_input();
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.show_settings {
                 self.show_settings = false;
@@ -484,12 +497,12 @@ impl eframe::App for TraceApp {
             }
         }
         // G — toggle settings
-        if ctx.input(|i| i.key_pressed(egui::Key::G)) && !self.show_settings {
+        if ctx.input(|i| i.key_pressed(egui::Key::G)) && !self.show_settings && !typing {
             self.prev_view = self.view.clone();
             self.show_settings = true;
         }
         // F — fit all nodes into view
-        if ctx.input(|i| i.key_pressed(egui::Key::F)) && self.view == AppView::Project {
+        if ctx.input(|i| i.key_pressed(egui::Key::F)) && !typing && self.view == AppView::Project {
             if !self.sim.nodes.is_empty() {
                 let min_x = self.sim.nodes.iter().map(|n| n.pos.x).fold(f32::INFINITY, f32::min);
                 let max_x = self.sim.nodes.iter().map(|n| n.pos.x).fold(f32::NEG_INFINITY, f32::max);
@@ -507,7 +520,7 @@ impl eframe::App for TraceApp {
             }
         }
         // Space — reset zoom to 1.0 and center
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) && self.view == AppView::Project {
+        if ctx.input(|i| i.key_pressed(egui::Key::Space)) && !typing && self.view == AppView::Project {
             self.zoom = 1.0;
             self.pan  = egui::Vec2::ZERO;
         }
@@ -524,7 +537,7 @@ impl eframe::App for TraceApp {
                 (egui::Key::Num7, NodeType::Handoff),
             ];
             for (key, nt) in &type_keys {
-                if ctx.input(|i| i.key_pressed(*key)) && self.view == AppView::Project {
+                if ctx.input(|i| i.key_pressed(*key)) && !typing && self.view == AppView::Project {
                     if self.active_types.contains(nt) {
                         self.active_types.remove(nt);
                     } else {
@@ -554,7 +567,7 @@ impl eframe::App for TraceApp {
             }
         }
 
-        self.cursor_pos = ctx.input(|i| i.pointer.latest_pos());
+        self.cursor_pos = ctx.input(|i| i.pointer.hover_pos());
 
         // ── Gear icon (top-right, always visible) ────────────────────────────
         {
@@ -699,15 +712,11 @@ impl eframe::App for TraceApp {
                     );
                     match action {
                         home::HomeAction::OpenProject(gp) => {
-                            if let Some(idx) = self.projects.iter().position(|p| p.graph == gp) {
-                                if idx != self.selected_project { self.switch_project(idx); }
-                            }
+                            self.open_project(&gp);
                             self.view = AppView::Project;
                         }
                         home::HomeAction::OpenProjectNode(gp, nid) => {
-                            if let Some(idx) = self.projects.iter().position(|p| p.graph == gp) {
-                                if idx != self.selected_project { self.switch_project(idx); }
-                            }
+                            self.open_project(&gp);
                             self.selected = Some(nid);
                             self.view = AppView::Project;
                         }

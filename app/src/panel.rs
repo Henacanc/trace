@@ -362,9 +362,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                         }
                     }
                     if let Some((gp, nid)) = sg_jump {
-                        if let Some(idx) = app.projects.iter().position(|p| p.graph == gp) {
-                            if idx != app.selected_project { app.switch_project(idx); }
-                        }
+                        app.open_project(&gp);
                         app.selected = Some(nid);
                     }
                 }
@@ -487,9 +485,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                     }
 
                     if let Some((gp, nid)) = jump {
-                        if let Some(idx) = app.projects.iter().position(|p| p.graph == gp) {
-                            if idx != app.selected_project { app.switch_project(idx); }
-                        }
+                        app.open_project(&gp);
                         app.selected = Some(nid);
                     }
                 }
@@ -555,9 +551,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
         }
 
         if let Some((gp, nid)) = jump {
-            if let Some(idx) = app.projects.iter().position(|p| p.graph == gp) {
-                if idx != app.selected_project { app.switch_project(idx); }
-            }
+            app.open_project(&gp);
             app.selected = Some(nid);
         }
     }
