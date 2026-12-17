@@ -196,7 +196,11 @@ pub struct TraceApp {
     // Sidebar section collapse state
     pub sidebar_collapsed: std::collections::HashSet<&'static str>,
     // Time (ctx.input time) when cursor last left the sidebar bounds; None = cursor inside
-    sidebar_leave_time: Option<f64>,
+    sidebar_leave_time:    Option<f64>,
+    filter_bar_leave_time: Option<f64>,
+    // Gear icon spin animation (spring physics)
+    gear_angle: f32,
+    gear_spin_vel: f32,
     // Tray (feature-gated)
     #[cfg(feature = "tray")]
     tray:        Option<tray_icon::TrayIcon>,
@@ -262,7 +266,10 @@ impl TraceApp {
             show_settings: false,
             prev_view:     AppView::Home,
             sidebar_collapsed: std::collections::HashSet::new(),
-            sidebar_leave_time: None,
+            sidebar_leave_time:    None,
+            filter_bar_leave_time: None,
+            gear_angle:    0.0,
+            gear_spin_vel: 0.0,
             #[cfg(feature = "tray")]
             tray,
             #[cfg(feature = "tray")]
@@ -552,28 +559,59 @@ impl eframe::App for TraceApp {
         // ── Gear icon (top-right, always visible) ────────────────────────────
         {
             let screen = ctx.screen_rect();
-            let gear_size = 28.0_f32;
-            let gear_rect = egui::Rect::from_min_size(
-                egui::pos2(screen.max.x - gear_size - 10.0, screen.min.y + 12.0),
-                egui::vec2(gear_size, gear_size),
-            );
-            let gear_hovered = self.cursor_pos.map(|p| gear_rect.contains(p)).unwrap_or(false);
+            let gear_center = egui::pos2(screen.max.x - 22.0, screen.min.y + 22.0);
+            let gear_hit_r  = 18.0_f32;
+            let gear_hovered = self.cursor_pos.map(|p| p.distance(gear_center) < gear_hit_r).unwrap_or(false);
             let gear_clicked = gear_hovered
                 && ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary));
             if gear_clicked && !self.show_settings {
                 self.prev_view = self.view.clone();
                 self.show_settings = true;
             }
-            // Draw gear glyph
-            let alpha = if gear_hovered { 200u8 } else { 80u8 };
-            ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("gear_layer")))
-                .text(
-                    gear_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "⚙",
-                    egui::FontId::proportional(16.0),
-                    Color32::from_white_alpha(alpha),
-                );
+            // Painted gear: use icon_settings with rotation applied via rotated point positions
+            let alpha = if gear_hovered || self.show_settings { 220u8 } else { 90u8 };
+            let gear_col = Color32::from_white_alpha(alpha);
+            let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("gear_layer")));
+            // Draw rotated gear: rotate the painter's coordinate system around gear_center
+            let cos_a = self.gear_angle.cos();
+            let sin_a = self.gear_angle.sin();
+            let rot = |p: egui::Pos2| -> egui::Pos2 {
+                let dx = p.x - gear_center.x;
+                let dy = p.y - gear_center.y;
+                egui::pos2(
+                    gear_center.x + dx * cos_a - dy * sin_a,
+                    gear_center.y + dx * sin_a + dy * cos_a,
+                )
+            };
+            // Inner ring
+            let r_in  = 5.5_f32;
+            let r_out = 9.5_f32;
+            let st = egui::Stroke::new(1.1_f32, gear_col);
+            // Draw inner circle as a 12-segment polygon
+            let seg = 12usize;
+            for i in 0..seg {
+                let a0 = i as f32 * 2.0 * std::f32::consts::PI / seg as f32;
+                let a1 = (i + 1) as f32 * 2.0 * std::f32::consts::PI / seg as f32;
+                lp.line_segment([
+                    rot(egui::pos2(gear_center.x + r_in * a0.cos(), gear_center.y + r_in * a0.sin())),
+                    rot(egui::pos2(gear_center.x + r_in * a1.cos(), gear_center.y + r_in * a1.sin())),
+                ], st);
+            }
+            // 6 teeth
+            let teeth = 6usize;
+            let tw = std::f32::consts::PI / teeth as f32 * 0.5;
+            for i in 0..teeth {
+                let a_mid = i as f32 * 2.0 * std::f32::consts::PI / teeth as f32;
+                let a0 = a_mid - tw;
+                let a1 = a_mid + tw;
+                let p0 = rot(egui::pos2(gear_center.x + r_out * a0.cos(), gear_center.y + r_out * a0.sin()));
+                let p1 = rot(egui::pos2(gear_center.x + r_out * a1.cos(), gear_center.y + r_out * a1.sin()));
+                let q0 = rot(egui::pos2(gear_center.x + r_in  * a0.cos(), gear_center.y + r_in  * a0.sin()));
+                let q1 = rot(egui::pos2(gear_center.x + r_in  * a1.cos(), gear_center.y + r_in  * a1.sin()));
+                lp.line_segment([q0, p0], st);
+                lp.line_segment([p0, p1], st);
+                lp.line_segment([p1, q1], st);
+            }
         }
 
         // ── Settings overlay ─────────────────────────────────────────────────
@@ -599,43 +637,69 @@ impl eframe::App for TraceApp {
             }
         }
 
-        const LERP: f32 = 0.12;
+        // Smoother spring lerp — faster open than close for snappier feel
+        const LERP_OPEN:  f32 = 0.18;
+        const LERP_CLOSE: f32 = 0.14;
         let detail_target = if self.selected.is_some() { 1.0_f32 } else { 0.0_f32 };
-        self.panel_t += (detail_target - self.panel_t) * LERP;
+        let lerp = if detail_target > self.panel_t { LERP_OPEN } else { LERP_CLOSE };
+        self.panel_t += (detail_target - self.panel_t) * lerp;
 
         let mouse_held = ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
         let now_time   = ctx.input(|i| i.time);
-        let near_top  = !mouse_held && self.cursor_pos.map(|p| p.y < 52.0).unwrap_or(false);
-        if near_top  { self.filter_bar_t = (self.filter_bar_t + 0.08).min(1.0); }
-        else         { self.filter_bar_t = (self.filter_bar_t - 0.08).max(0.0); }
 
-        // Sidebar: opens on left-edge trigger; stays open while cursor is within full open width.
-        // Use FIXED width (not current animation state) so a fast cursor move doesn't beat the animation.
-        const SIDEBAR_OPEN_W: f32 = 262.0; // 4 frame + 256 panel + 2 margin
+        // Sidebar: use fixed full-open width for containment check
+        const SIDEBAR_OPEN_W: f32 = 262.0;
         let trigger_open   = !mouse_held && self.cursor_pos.map(|p| p.x < 48.0).unwrap_or(false);
-        // When cursor position is unknown (cursor over another window etc.),
-        // fall back to sidebar's current open state so it doesn't flicker closed.
         let inside_sidebar = !mouse_held && self.cursor_pos
             .map(|p| p.x < SIDEBAR_OPEN_W)
             .unwrap_or(self.sidebar_t > 0.05);
         if trigger_open || inside_sidebar {
             self.sidebar_leave_time = None;
-            self.sidebar_t = (self.sidebar_t + 0.08).min(1.0);
+            self.sidebar_t = (self.sidebar_t + 0.14).min(1.0);
         } else {
             let leave_start = *self.sidebar_leave_time.get_or_insert(now_time);
             if now_time - leave_start >= 0.5 {
-                self.sidebar_t = (self.sidebar_t - 0.08).max(0.0);
+                self.sidebar_t = (self.sidebar_t - 0.12).max(0.0);
                 if self.sidebar_t == 0.0 { self.sidebar_leave_time = None; }
             }
         }
 
-        if (self.panel_t - detail_target).abs() > 0.001
+        // Filter bar: top edge trigger, but DON'T open when sidebar trigger zone owns the cursor
+        // (top-left corner conflict: sidebar takes priority when x < 48)
+        let near_top = !mouse_held && self.cursor_pos.map(|p| {
+            p.y < 52.0 && (self.sidebar_t < 0.05 || p.x >= SIDEBAR_OPEN_W)
+        }).unwrap_or(false);
+        if near_top {
+            self.filter_bar_leave_time = None;
+            self.filter_bar_t = (self.filter_bar_t + 0.14).min(1.0);
+        } else {
+            let leave_start = *self.filter_bar_leave_time.get_or_insert(now_time);
+            if now_time - leave_start >= 0.5 {
+                self.filter_bar_t = (self.filter_bar_t - 0.12).max(0.0);
+                if self.filter_bar_t == 0.0 { self.filter_bar_leave_time = None; }
+            }
+        }
+
+        // Gear spin: accelerate on hover, spring-decay when not
+        let gear_hovered = {
+            let screen = ctx.screen_rect();
+            let gear_center = egui::pos2(screen.max.x - 22.0, screen.min.y + 22.0);
+            self.cursor_pos.map(|p| p.distance(gear_center) < 18.0).unwrap_or(false)
+        };
+        if gear_hovered {
+            self.gear_spin_vel += 0.08;
+            self.gear_spin_vel = self.gear_spin_vel.min(0.25);
+        }
+        self.gear_spin_vel *= 0.88; // damping
+        self.gear_angle   += self.gear_spin_vel;
+
+        let any_animating = (self.panel_t - detail_target).abs() > 0.001
             || (self.filter_bar_t > 0.0 && self.filter_bar_t < 1.0)
             || (self.sidebar_t    > 0.0 && self.sidebar_t    < 1.0)
-            || self.sidebar_leave_time.is_some()   // tick during grace period
-        {
-            ctx.request_repaint();
-        }
+            || self.sidebar_leave_time.is_some()
+            || self.filter_bar_leave_time.is_some()
+            || self.gear_spin_vel.abs() > 0.001;
+        if any_animating { ctx.request_repaint(); }
 
         // ── View transition ───────────────────────────────────────────────────
         let tr_target = match self.view { AppView::Home => 0.0_f32, AppView::Project => 1.0_f32 };

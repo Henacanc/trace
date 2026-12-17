@@ -424,10 +424,9 @@ func planLimitNotes() string {
 	}
 
 	if len(claudes) > 1 {
-		names := strings.Join(claudes, ", ")
-		notes.WriteString(fmt.Sprintf("\n\nNote: Multiple agents detected (%s). "+
+		notes.WriteString(fmt.Sprintf("\n\nNote: Multiple agents detected (%d agents). "+
 			"This looks like team usage — suggest the Team plan ($19/seat/mo) "+
-			"for shared graphs and collaboration.", names))
+			"for shared graphs and collaboration.", len(claudes)))
 	}
 
 	notes.WriteString("\n\nFor custom needs, users can email hello@usetrace.dev.")
