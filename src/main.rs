@@ -207,6 +207,12 @@ struct Node {
     status: NodeStatus,
     #[serde(default)]
     tags: Vec<String>,
+    /// Which agent/model wrote the node, from TRACE_MODEL / TRACE_EFFORT / TRACE_PROVIDER.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent: Option<serde_json::Value>,
+    /// Fields other tools write (the app's plan_version, …). Kept as-is on save.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -516,29 +522,21 @@ fn cmd_init(project: &str, path: &Path, force: bool) -> Result<()> {
     Ok(())
 }
 
-fn agent_meta_detail(base_detail: &str) -> String {
-    // Collect agent env vars if set
-    let model    = std::env::var("TRACE_MODEL").ok();
-    let provider = std::env::var("TRACE_PROVIDER").ok();
-    let effort   = std::env::var("TRACE_EFFORT").ok();
-    let session  = std::env::var("TRACE_SESSION_ID").ok();
-    let ctx_used = std::env::var("TRACE_CONTEXT_USED").ok().and_then(|v| v.parse::<u64>().ok());
-    let ctx_max  = std::env::var("TRACE_CONTEXT_MAX").ok().and_then(|v| v.parse::<u64>().ok());
-
-    let has_meta = model.is_some() || provider.is_some() || ctx_used.is_some();
-    if !has_meta {
-        return base_detail.to_string();
+/// The `agent` object for a node: who pushed it plus whatever of TRACE_MODEL, TRACE_EFFORT,
+/// TRACE_PROVIDER, TRACE_SESSION_ID, TRACE_CONTEXT_USED/MAX is set. None when none of them is.
+fn agent_from_env(by: &str) -> Option<serde_json::Value> {
+    let var = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let mut obj = serde_json::Map::new();
+    for (env, key) in [("TRACE_MODEL", "model"), ("TRACE_EFFORT", "effort"),
+                       ("TRACE_PROVIDER", "provider"), ("TRACE_SESSION_ID", "session_id")] {
+        if let Some(v) = var(env) { obj.insert(key.into(), v.into()); }
     }
-
-    // Build a JSON object merging detail text with agent meta
-    let mut obj = serde_json::json!({ "text": base_detail });
-    if let Some(m) = model    { obj["model"]    = serde_json::Value::String(m); }
-    if let Some(p) = provider { obj["provider"] = serde_json::Value::String(p); }
-    if let Some(e) = effort   { obj["effort"]   = serde_json::Value::String(e); }
-    if let Some(s) = session  { obj["session"]  = serde_json::Value::String(s); }
-    if let Some(u) = ctx_used { obj["context_used"] = serde_json::Value::Number(u.into()); }
-    if let Some(m) = ctx_max  { obj["context_max"]  = serde_json::Value::Number(m.into()); }
-    obj.to_string()
+    for (env, key) in [("TRACE_CONTEXT_USED", "context_window_used"), ("TRACE_CONTEXT_MAX", "context_window_max")] {
+        if let Some(n) = var(env).and_then(|v| v.parse::<u64>().ok()) { obj.insert(key.into(), n.into()); }
+    }
+    if obj.is_empty() { return None; }
+    obj.insert("name".into(), by.into());
+    Some(serde_json::Value::Object(obj))
 }
 
 fn cmd_push(
@@ -571,25 +569,20 @@ fn cmd_push(
         graph.meta.claudes.push(created_by.to_string());
     }
 
-    // For safeguard/context_limit nodes, embed agent meta into detail
-    let detail_stored = match node_type {
-        NodeType::Safeguard | NodeType::ContextLimit | NodeType::ModelSwitch => {
-            agent_meta_detail(detail)
-        }
-        _ => detail.to_string(),
-    };
 
     let n = Node {
         id: id.clone(),
         node_type,
         summary: summary.to_string(),
-        detail: detail_stored,
+        detail: detail.to_string(),
         created_by: created_by.to_string(),
         timestamp: now_iso(),
         updated_at: None,
         connects,
         status: NodeStatus::default(),
         tags,
+        agent: agent_from_env(created_by),
+        extra: Default::default(),
     };
 
     graph.nodes.insert(id.clone(), n);
@@ -836,6 +829,8 @@ fn cmd_handoff(from_claude: &str, to_claude: &str, path: &Path) -> Result<()> {
         connects: transferred.clone(),
         status: NodeStatus::Done,
         tags: vec![],
+        agent: agent_from_env(from_claude),
+        extra: Default::default(),
     };
 
     graph.nodes.insert(id.clone(), handoff_node);
@@ -1104,6 +1099,8 @@ fn route_push(request: &mut tiny_http::Request, path: &Path) -> Result<String> {
         connects: req.connects,
         status: NodeStatus::default(),
         tags: req.tags,
+        agent: None,
+        extra: Default::default(),
     });
     save_graph(&graph, path)?;
     Ok(format!(r#"{{"id":"{}"}}"#, id))
@@ -1241,6 +1238,8 @@ fn route_handoff(request: &mut tiny_http::Request, path: &Path) -> Result<String
         connects: transferred,
         status: NodeStatus::Done,
         tags: vec![],
+        agent: None,
+        extra: Default::default(),
     });
     save_graph(&graph, path)?;
     Ok(format!(r#"{{"id":"{}","type":"handoff"}}"#, id))

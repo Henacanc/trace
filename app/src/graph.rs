@@ -190,6 +190,53 @@ pub struct Graph {
     pub nodes: HashMap<String, Node>,
 }
 
+// ── Who wrote a node ───────────────────────────────────────────────────────
+
+/// (model, effort, provider) for a node, from its `agent` object, or from the detail where
+/// older CLI versions kept it (a JSON object, or a JSON string of one). Empty = unknown.
+fn agent_fields(node: &Node) -> (String, String, String) {
+    if let Some(a) = &node.agent {
+        let fields = (a.model.clone(), a.effort.clone().unwrap_or_default(), a.provider.clone());
+        if fields != Default::default() { return fields; }
+    }
+    let legacy = match &node.detail {
+        Value::Object(m) => Some(m.clone()),
+        Value::String(s) if s.trim_start().starts_with('{') => match serde_json::from_str(s) {
+            Ok(Value::Object(m)) => Some(m),
+            _ => None,
+        },
+        _ => None,
+    };
+    let get = |m: &serde_json::Map<String, Value>, k: &str| m.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    legacy.map(|m| (get(&m, "model"), get(&m, "effort"), get(&m, "provider"))).unwrap_or_default()
+}
+
+/// "claude-sonnet-4-6 · high effort · Anthropic", leaving out whatever is unknown.
+pub fn agent_line(node: &Node) -> Option<String> {
+    let (model, effort, provider) = agent_fields(node);
+    let parts: Vec<String> = [model, if effort.is_empty() { effort } else { format!("{effort} effort") }, provider]
+        .into_iter().filter(|p| !p.is_empty()).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// The model that wrote the node, if known.
+pub fn agent_model(node: &Node) -> Option<String> {
+    Some(agent_fields(node).0).filter(|m| !m.is_empty())
+}
+
+/// The node's own text: the detail string, or its "text" when the detail holds metadata.
+pub fn detail_text(node: &Node) -> String {
+    match &node.detail {
+        Value::String(s) => match serde_json::from_str::<Value>(s) {
+            Ok(Value::Object(m)) if s.trim_start().starts_with('{') =>
+                m.get("text").and_then(|v| v.as_str()).unwrap_or(s).to_string(),
+            _ => s.clone(),
+        },
+        Value::Object(m) => m.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        other => other.to_string(),
+    }
+}
+
 // ── File I/O ───────────────────────────────────────────────────────────────
 
 pub fn load(path: &Path) -> Result<Graph, String> {
@@ -472,6 +519,44 @@ mod tests {
         let path = dir.join("graph.json");
         fs::write(&path, serde_json::to_string(&make_graph(nodes)).unwrap()).unwrap();
         path
+    }
+
+    fn with_agent(model: &str, effort: Option<&str>, provider: &str) -> Node {
+        let mut n = make_node("node_009", vec![]);
+        n.node_type = NodeType::Safeguard;
+        n.agent = Some(NodeAgentMeta {
+            name: "backend".into(), model: model.into(), provider: provider.into(),
+            effort: effort.map(String::from), context_window_used: None, context_window_max: None, session_id: None,
+        });
+        n
+    }
+
+    #[test]
+    fn agent_line_joins_model_effort_and_provider() {
+        let n = with_agent("claude-sonnet-4-6", Some("high"), "Anthropic");
+        assert_eq!(agent_line(&n).as_deref(), Some("claude-sonnet-4-6 · high effort · Anthropic"));
+        assert_eq!(agent_model(&n).as_deref(), Some("claude-sonnet-4-6"));
+    }
+
+    #[test]
+    fn agent_line_skips_what_is_missing() {
+        assert_eq!(agent_line(&with_agent("", Some("low"), "Anthropic")).as_deref(), Some("low effort · Anthropic"));
+        assert_eq!(agent_line(&with_agent("m", None, "")).as_deref(), Some("m"));
+        assert_eq!(agent_line(&with_agent("", None, "")), None);
+        assert_eq!(agent_line(&make_node("node_001", vec![])), None);
+    }
+
+    #[test]
+    fn agent_line_reads_older_nodes_that_kept_it_in_the_detail() {
+        // Earlier CLI versions stored {"text", "model", ...} as a JSON string in `detail`.
+        let mut n = make_node("node_002", vec![]);
+        n.detail = Value::String(r#"{"text":"refused","model":"opus","effort":"max","provider":"Anthropic"}"#.into());
+        assert_eq!(agent_line(&n).as_deref(), Some("opus · max effort · Anthropic"));
+        assert_eq!(detail_text(&n), "refused");
+        let mut o = make_node("node_003", vec![]);
+        o.detail = serde_json::json!({ "text": "t", "model": "m2" });
+        assert_eq!(agent_model(&o).as_deref(), Some("m2"));
+        assert_eq!(detail_text(&make_node("node_004", vec![])), "test");
     }
 
     #[test]

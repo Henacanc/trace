@@ -9,7 +9,7 @@
 3. Before a task: `trace context --task "<what you're about to do>"` — returns hot nodes (latest five) and warm nodes (best five matches)
 4. After every change: `trace push --type <type> --summary "<under 15 words>" --detail "<full explanation>" --by <your role>`
 
-Node types: code, decision, research, error, discovery, plan, plan_change, handoff, safeguard, human, benchmark, model_switch, context_limit. Push a `safeguard` node whenever you refuse something or hit a policy limit.
+Node types: code, decision, research, error, discovery, plan, plan_change, handoff, safeguard, human, benchmark, model_switch, context_limit. Push a `safeguard` node whenever you refuse something or hit a policy limit. Set TRACE_MODEL, TRACE_EFFORT and TRACE_PROVIDER on that push (or pass model, effort and provider to the MCP trace_push tool) so the graph shows which model hit the guardrail.
 
 At a context limit: push a `handoff` node with state, next steps and blockers, then `trace handoff --from <you> --to <next>`.
 

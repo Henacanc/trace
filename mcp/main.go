@@ -127,6 +127,10 @@ type callArgs struct {
 	From        string   `json:"from"`
 	To          string   `json:"to"`
 	ProjectName string   `json:"project_name"`
+	// Who hit a guardrail, recorded on the node (override TRACE_MODEL / TRACE_EFFORT / TRACE_PROVIDER).
+	Model    string `json:"model"`
+	Effort   string `json:"effort"`
+	Provider string `json:"provider"`
 }
 
 // toolsJSON is the static MCP tool list as raw JSON.
@@ -178,6 +182,18 @@ var toolsJSON = json.RawMessage(`[
           "type": "array",
           "items": { "type": "string" },
           "description": "Optional keyword tags"
+        },
+        "model": {
+          "type": "string",
+          "description": "Your model ID, e.g. claude-sonnet-4-6. Set it on safeguard nodes so the graph shows which model hit the guardrail."
+        },
+        "effort": {
+          "type": "string",
+          "description": "Your reasoning effort level, e.g. high, if you know it"
+        },
+        "provider": {
+          "type": "string",
+          "description": "Your model provider, e.g. Anthropic"
         }
       },
       "required": ["type", "summary", "detail"]
@@ -522,7 +538,7 @@ func handlePush(args callArgs) (string, error) {
 	for _, t := range args.Tags {
 		cmdArgs = append(cmdArgs, "--tags", t)
 	}
-	return runTrace([]byte(args.Detail), cmdArgs...)
+	return runTraceEnv([]byte(args.Detail), agentEnv(args.Model, args.Effort, args.Provider), cmdArgs...)
 }
 
 // refusalPhrases are patterns that indicate a tool call was refused.
@@ -554,6 +570,8 @@ func autoSafeguard(tool, summary, detail, by string) {
 	}
 	cmd := exec.Command(traceBin, args...)
 	cmd.Dir = projectDir()
+	// Record which model hit the guardrail, from this server's TRACE_MODEL / _EFFORT / _PROVIDER.
+	cmd.Env = agentEnv("", "", "")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		log.Printf("auto-safeguard push failed: %v — %s", err, out)
 	} else {
@@ -561,9 +579,47 @@ func autoSafeguard(tool, summary, detail, by string) {
 	}
 }
 
+// agentEnv is this process's environment with TRACE_MODEL, TRACE_EFFORT and TRACE_PROVIDER
+// set from the given values where non-empty, else kept from the environment, and left out
+// when empty, so the trace CLI records only what is known.
+func agentEnv(model, effort, provider string) []string {
+	want := map[string]string{
+		"TRACE_MODEL":    firstNonEmpty(model, os.Getenv("TRACE_MODEL")),
+		"TRACE_EFFORT":   firstNonEmpty(effort, os.Getenv("TRACE_EFFORT")),
+		"TRACE_PROVIDER": firstNonEmpty(provider, os.Getenv("TRACE_PROVIDER")),
+	}
+	env := make([]string, 0, len(os.Environ())+3)
+	for _, kv := range os.Environ() {
+		if _, ours := want[strings.SplitN(kv, "=", 2)[0]]; !ours {
+			env = append(env, kv)
+		}
+	}
+	for k, v := range want {
+		if v = strings.TrimSpace(v); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func runTrace(stdin []byte, args ...string) (string, error) {
+	return runTraceEnv(stdin, nil, args...)
+}
+
+// runTraceEnv runs the trace CLI; a nil env means this process's environment.
+func runTraceEnv(stdin []byte, env []string, args ...string) (string, error) {
 	cmd := exec.Command(traceBin, args...)
 	cmd.Dir = projectDir()
+	cmd.Env = env
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

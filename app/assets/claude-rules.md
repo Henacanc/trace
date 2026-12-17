@@ -29,6 +29,20 @@ trace push \
   --by <your-name>
 ```
 
+## When you refuse something or hit a guardrail
+
+Push a `safeguard` node, and say which model hit it. Set what you know, skip the rest:
+
+```
+TRACE_MODEL=<your model id, e.g. claude-sonnet-4-6> \
+TRACE_EFFORT=<your effort level, e.g. high> \
+TRACE_PROVIDER=<e.g. Anthropic> \
+trace push --type safeguard --summary "<max 15 words>" --detail "<what was refused and why>"
+```
+
+Over MCP, pass `model`, `effort` and `provider` to `trace_push`. Safeguards the MCP server
+pushes on its own use its TRACE_MODEL / TRACE_EFFORT / TRACE_PROVIDER environment.
+
 ## Finding specific information
 
 ```

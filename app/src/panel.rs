@@ -166,7 +166,8 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                 }
 
                 // ── SAFEGUARDS ───────────────────────────────────────────
-                let all_safeguards: Vec<(String, String, String, String)> = {
+                // (graph, node id, agent, summary, model of that safeguard if recorded)
+                let all_safeguards: Vec<(String, String, String, String, Option<String>)> = {
                     let mut sg = vec![];
                     let mut proj_keys: Vec<&String> = app.project_graphs.keys().collect();
                     proj_keys.sort();
@@ -180,6 +181,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                             sg.push((
                                 gp.clone(), node.id.clone(),
                                 node.created_by.clone(), node.summary.clone(),
+                                graph::agent_model(node),
                             ));
                         }
                     }
@@ -206,21 +208,23 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                     ui.add_space(2.0);
 
                     let mut by_agent: std::collections::HashMap<
-                        String, Vec<(String, String, String)>
+                        String, Vec<(String, String, String, Option<String>)>
                     > = std::collections::HashMap::new();
-                    for (gp, nid, agent, summary) in &all_safeguards {
+                    for (gp, nid, agent, summary, model) in &all_safeguards {
                         by_agent.entry(agent.clone())
                             .or_default()
-                            .push((gp.clone(), nid.clone(), summary.clone()));
+                            .push((gp.clone(), nid.clone(), summary.clone(), model.clone()));
                     }
 
                     let mut sg_jump: Option<(String, String)> = None;
-                    let mut by_agent_sorted: Vec<(&String, &Vec<(String, String, String)>)> =
+                    let mut by_agent_sorted: Vec<(&String, &Vec<(String, String, String, Option<String>)>)> =
                         by_agent.iter().collect();
                     by_agent_sorted.sort_by_key(|(k, _)| k.as_str());
                     for (agent, entries) in by_agent_sorted {
                         let last_summary = entries.last()
-                            .map(|(_, _, s)| s.as_str()).unwrap_or("");
+                            .map(|(_, _, s, _)| s.as_str()).unwrap_or("");
+                        // Model of the agent's latest safeguard that recorded one.
+                        let model = entries.iter().rev().find_map(|(_, _, _, m)| m.clone());
 
                         let sg_max_x = ui.available_rect_before_wrap().max.x;
                         let anim = app.sidebar_t;
@@ -230,11 +234,14 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 1.0;
                                     ui.add_space(3.0);
-                                    ui.add(Label::new(RichText::new(
-                                        format!("{agent}  ·  {}", entries.len()))
-                                        .font(FontId::proportional(F_MD))
-                                        .color(fade(Color32::from_rgb(0xff, 0xaa, 0xaa), anim)))
-                                        .wrap_mode(TextWrapMode::Wrap));
+                                    let mut job = egui::text::LayoutJob::default();
+                                    let fmt = |font: FontId, color: Color32| egui::TextFormat { font_id: font, color, ..Default::default() };
+                                    job.append(agent, 0.0, fmt(FontId::proportional(F_MD), fade(Color32::from_rgb(0xff, 0xaa, 0xaa), anim)));
+                                    if let Some(m) = &model {
+                                        job.append(m, 8.0, fmt(FontId::monospace(F_SM), fade(T3, anim)));
+                                    }
+                                    job.append(&format!("·  {}", entries.len()), 8.0, fmt(FontId::proportional(F_MD), fade(Color32::from_rgb(0xff, 0xaa, 0xaa), anim)));
+                                    ui.add(Label::new(job).wrap_mode(TextWrapMode::Wrap));
                                     ui.add(Label::new(RichText::new(last_summary)
                                         .font(FontId::proportional(F_SM))
                                         .color(fade(T3, anim)))
@@ -256,7 +263,7 @@ pub fn sidebar(ui: &mut Ui, app: &mut TraceApp) {
                             4.0_f32, DANGER,
                         );
                         if resp.clicked() {
-                            if let Some((gp, nid, _)) = entries.last() {
+                            if let Some((gp, nid, _, _)) = entries.last() {
                                 sg_jump = Some((gp.clone(), nid.clone()));
                             }
                         }
@@ -679,15 +686,13 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
         .and_then(|g| g.nodes.get(&node_id))
         .map(|n| n.node_type == graph::NodeType::Safeguard)
         .unwrap_or(false);
-    let agent_meta: Option<(String, String)> = app.graph.as_ref()
+    let agent_line: Option<String> = app.graph.as_ref()
         .and_then(|g| g.nodes.get(&node_id))
-        .and_then(|n| {
-            if let serde_json::Value::Object(ref m) = n.detail {
-                let model  = m.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let effort = m.get("effort").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                if !model.is_empty() { Some((model, effort)) } else { None }
-            } else { None }
-        });
+        .and_then(graph::agent_line);
+    let agent_ctx: Option<(u64, u64)> = app.graph.as_ref()
+        .and_then(|g| g.nodes.get(&node_id))
+        .and_then(|n| n.agent.as_ref())
+        .and_then(|a| Some((a.context_window_used?, a.context_window_max?)));
 
     // ── Header ────────────────────────────────────────────────────────────
     let header_fill = if is_safeguard {
@@ -775,9 +780,8 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     kv(ui, "by",     &created_by);
-                    if let Some((model, effort)) = &agent_meta {
-                        kv(ui, "model", model);
-                        if !effort.is_empty() { kv(ui, "effort", effort); }
+                    if !is_safeguard {
+                        if let Some(line) = &agent_line { kv(ui, "model", line); }
                     }
                     kv(ui, "size",   &format!("{radius:.0}px"));
                     kv(ui, "status", &status_str);
@@ -792,7 +796,7 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
                 });
             });
 
-            // Safeguard extra info
+            // Safeguard: which model hit the guardrail
             if is_safeguard {
                 hsep(ui);
                 egui::Frame::none()
@@ -800,50 +804,26 @@ pub fn detail_panel(ui: &mut Ui, app: &mut TraceApp) {
                     .inner_margin(pad)
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        if let Some(node) = app.graph.as_ref()
-                            .and_then(|g| g.nodes.get(&node_id))
-                        {
-                            if let serde_json::Value::Object(ref m) = node.detail {
-                                if let Some(text) = m.get("text").and_then(|v| v.as_str()) {
-                                    ui.painter().text(
-                                        ui.cursor().min,
-                                        egui::Align2::LEFT_TOP,
-                                        "Detail",
-                                        FontId::proportional(F_SM),
-                                        T3,
-                                    );
-                                    ui.add_space(14.0);
-                                    ui.add(egui::Label::new(
-                                        RichText::new(text).size(F_SM)
-                                            .color(Color32::from_rgb(0xff, 0xaa, 0xaa))
-                                    ).wrap_mode(egui::TextWrapMode::Wrap));
-                                    ui.add_space(4.0);
-                                }
-                                if let Some(model) = m.get("model").and_then(|v| v.as_str()) {
-                                    ui.horizontal(|ui| {
-                                        kv(ui, "model", model);
-                                        if let Some(prov) = m.get("provider")
-                                            .and_then(|v| v.as_str())
-                                        {
-                                            kv(ui, "provider", prov);
-                                        }
-                                    });
-                                }
-                                if let (Some(used), Some(max)) = (
-                                    m.get("context_used").and_then(|v| v.as_u64()),
-                                    m.get("context_max").and_then(|v| v.as_u64()),
-                                ) {
-                                    let pct = used as f32 / max.max(1) as f32;
-                                    ui.painter().text(
-                                        ui.cursor().min,
-                                        egui::Align2::LEFT_TOP,
-                                        format!("context  {used}k / {max}k  ({:.0}%)", pct * 100.0),
-                                        FontId::monospace(F_SM),
-                                        T3,
-                                    );
-                                    ui.add_space(14.0);
-                                }
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.label(RichText::new("Guardrail hit by").size(F_SM).color(T3));
+                        match &agent_line {
+                            Some(line) => {
+                                ui.add(egui::Label::new(
+                                    RichText::new(line).monospace().size(F_MD)
+                                        .color(Color32::from_rgb(0xff, 0xaa, 0xaa))
+                                ).wrap_mode(egui::TextWrapMode::Wrap));
                             }
+                            None => {
+                                ui.add(egui::Label::new(
+                                    RichText::new("Model not recorded. Agents can set TRACE_MODEL, TRACE_EFFORT and TRACE_PROVIDER when they push.")
+                                        .size(F_SM).color(T3)
+                                ).wrap_mode(egui::TextWrapMode::Wrap));
+                            }
+                        }
+                        if let Some((used, max)) = agent_ctx {
+                            let pct = used as f32 / max.max(1) as f32 * 100.0;
+                            ui.label(RichText::new(format!("context  {used} / {max}  ({pct:.0}%)"))
+                                .monospace().size(F_SM).color(T3));
                         }
                     });
             }
