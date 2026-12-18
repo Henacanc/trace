@@ -66,8 +66,23 @@ impl Default for AppConfig {
     }
 }
 
-/// ~/.trace/config.json; None when HOME isn't an absolute path.
-pub fn config_path() -> Option<PathBuf> { Some(crate::files::trace_home()?.join("config.json")) }
+/// ~/.trace/config.json; None when HOME isn't an absolute path. In tests it is only
+/// ever the path a test set, so no test can write the real file.
+#[cfg(not(test))]
+pub fn config_path() -> Option<PathBuf> {
+    Some(crate::files::trace_home()?.join("config.json"))
+}
+
+#[cfg(test)]
+pub fn config_path() -> Option<PathBuf> {
+    TEST_CONFIG_PATH.with(|c| c.borrow().clone())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Where this test thread's Settings panel saves; unset, nothing is saved.
+    pub static TEST_CONFIG_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
 
 pub fn load_config() -> AppConfig {
     match config_path() { Some(path) => load_config_from(&path), None => AppConfig::default() }
@@ -190,7 +205,7 @@ pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig, projects: usi
                 let hov = ctx.animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
                 let sel = st.page == page;
                 let col = if sel { TX1 } else { lerp_color(TX3, TX2, hov) };
-                p.galley(pos2(r.min.x, r.center().y - gal.size().y / 2.0), gal, col);
+                p.galley_with_override_text_color(pos2(r.min.x, r.center().y - gal.size().y / 2.0), gal, col);
                 if sel { sel_rect = Some(r); }
                 x = r.max.x + 26.0;
             }
@@ -533,7 +548,10 @@ fn page_about(ui: &mut Ui, config: &mut AppConfig, projects: usize) {
     if action_row(ui, &headline, &detail, if is_free { "See plans" } else { "Manage plan" }, None) {
         ui.ctx().open_url(egui::OpenUrl::new_tab("https://usetrace.dev/pricing"));
     }
-    ui.add_space(18.0);
+
+    divider(ui);
+    section_label(ui, "Account");
+    ui.add_space(12.0);
     account_section(ui, config);
 
     divider(ui);
@@ -579,25 +597,63 @@ struct SignIn {
     email: String,
     code: String,
     code_sent: bool,
+    /// A second code was asked for from the code step.
+    resent: bool,
     error: Option<String>,
-    /// A call in flight; its thread fills the slot.
+    /// Shown once, after signing out.
+    notice: Option<String>,
+    /// Move the keyboard focus to the field on the next frame.
+    focus: bool,
+    /// A call in flight; its thread fills the slot. `checking` says it is the code check.
     pending: Option<Slot>,
+    checking: bool,
 }
 
 /// Digits only, at most six: pasting "123 456" or "123-456" works.
 fn clean_code(raw: &str) -> String { raw.chars().filter(char::is_ascii_digit).take(6).collect() }
 
-/// Applies a server reply to the form and, for a token, to the config.
-fn absorb(st: &mut SignIn, config: &mut AppConfig, reply: Reply) {
+/// Applies a server reply to the form and, for a token, to the config. True when the
+/// config changed (signed in).
+fn absorb(st: &mut SignIn, config: &mut AppConfig, reply: Reply) -> bool {
     st.pending = None;
     match reply {
-        Reply::CodeSent(Ok(())) => { st.code_sent = true; st.code.clear(); st.error = None; }
-        Reply::CodeSent(Err(m)) | Reply::Token(Err(m)) => { st.code.clear(); st.error = Some(m); }
+        Reply::CodeSent(Ok(())) => {
+            st.resent = st.code_sent;
+            st.code_sent = true;
+            st.code.clear();
+            st.error = None;
+            st.focus = true;
+        }
+        Reply::CodeSent(Err(m)) | Reply::Token(Err(m)) => { st.code.clear(); st.error = Some(m); st.focus = true; }
         Reply::Token(Ok(token)) => match crate::account::sign_in_with(config, &token) {
-            Ok(_) => *st = SignIn::default(),
+            Ok(_) => { *st = SignIn::default(); return true; }
             Err(m) => st.error = Some(m),
         },
     }
+    false
+}
+
+const SIGN_IN_ID: &str = "settings_sign_in";
+
+/// Settings' part of every app frame: a sign-in answered while Settings was closed (or on
+/// another page) still signs in and is saved, then the panel is drawn if `open`. A click
+/// on its close control sets `open` to false.
+pub fn frame(ctx: &egui::Context, config: &mut AppConfig, open: &mut bool, projects: usize) {
+    if finish_sign_in(ctx, config) {
+        if let Err(e) = save_config(config) { eprintln!("[trace-app] settings: {e}"); }
+    }
+    if *open && paint_settings(ctx, config, projects) { *open = false; }
+}
+
+/// Applies a sign-in reply that is waiting, whether or not the form is drawn. True when
+/// the config changed and should be saved.
+fn finish_sign_in(ctx: &egui::Context, config: &mut AppConfig) -> bool {
+    let id = egui::Id::new(SIGN_IN_ID);
+    let Some(mut st) = ctx.data(|d| d.get_temp::<SignIn>(id)) else { return false };
+    let Some(reply) = st.pending.as_ref().and_then(|s| s.lock().ok().and_then(|mut g| g.take())) else { return false };
+    let changed = absorb(&mut st, config, reply);
+    ctx.data_mut(|d| d.insert_temp(id, st));
+    changed
 }
 
 /// Runs `call` on a thread; its reply lands in the returned slot and wakes the UI.
@@ -618,24 +674,27 @@ fn account_section(ui: &mut Ui, config: &mut AppConfig) {
 }
 
 fn account_section_with(ui: &mut Ui, config: &mut AppConfig, api: &str) {
+    let id = egui::Id::new(SIGN_IN_ID);
+    let mut st: SignIn = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
+
     if let Some(note) = config.session.note() {
-        ui.label(egui::RichText::new(note).small().weak());
-        ui.add_space(4.0);
+        help(ui, note);
+        ui.add_space(12.0);
     }
     if let Some(who) = crate::account::signed_in(config) {
         let plan = match who.plan.as_str() { "pro" => "Pro", "enterprise" => "Enterprise", _ => "Free" };
         if action_row(ui, &format!("Signed in as {}", who.email),
-            &format!("{plan} plan. Plan changes on the website reach this app within a week, or right away if you sign out and back in."),
+            &format!("On the {plan} plan. Plan changes on the website reach this app within a week, or right away if you sign out and back in."),
             "Sign out", None)
         {
             // Queued and sent by the app; a logout that doesn't go through is retried.
             crate::account::sign_out(config);
+            st = SignIn { email: who.email, notice: Some("Signed out. This computer is on Free now.".into()), ..Default::default() };
+            ui.ctx().data_mut(|d| d.insert_temp(id, st));
         }
         return;
     }
 
-    let id = egui::Id::new("settings_sign_in");
-    let mut st: SignIn = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
     if let Some(reply) = st.pending.as_ref().and_then(|s| s.lock().ok().and_then(|mut g| g.take())) {
         absorb(&mut st, config, reply);
     }
@@ -644,64 +703,109 @@ fn account_section_with(ui: &mut Ui, config: &mut AppConfig, api: &str) {
 
     ui.label(RichText::new("Sign in").font(FontId::proportional(15.0)).color(TX1));
     ui.add_space(4.0);
-    if st.code_sent {
-        help(ui, &format!("We sent a 6-digit code to {}. It works for 10 minutes.", st.email));
+    if let Some(n) = st.notice.as_deref().filter(|_| !st.code_sent) {
+        help(ui, &format!("{n} Sign in again with the email you paid with to turn Pro back on."));
+    } else if st.resent {
+        help(ui, &format!("We sent a new code to {}. Use the newest one; it works for 10 minutes.", st.email));
+    } else if st.code_sent {
+        help(ui, &format!("Enter the 6-digit code we sent to {}. It works for 10 minutes.", st.email));
     } else {
         help(ui, "Bought Pro? Sign in with the email you paid with and Pro turns on here.");
     }
-    ui.add_space(10.0);
+    ui.add_space(12.0);
 
     let w = ui.available_width();
     let mut submit = false;
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
         let field = if st.code_sent {
             let mut code = st.code.clone();
             let r = ui.add_enabled(!busy, egui::TextEdit::singleline(&mut code)
-                .hint_text("123456").font(FontId::monospace(14.0)).char_limit(16)
-                .desired_width(w - 128.0).margin(vec2(10.0, 7.0)));
+                .id(egui::Id::new("settings_sign_in_code"))
+                .hint_text("123456").font(FontId::monospace(16.0)).char_limit(16)
+                .desired_width(120.0).margin(vec2(12.0, 7.0)));
             st.code = clean_code(&code);
             r
         } else {
             ui.add_enabled(!busy, egui::TextEdit::singleline(&mut st.email)
+                .id(egui::Id::new("settings_sign_in_email"))
                 .hint_text("you@company.com").char_limit(254)
-                .desired_width(w - 128.0).margin(vec2(10.0, 7.0)))
+                .desired_width((w - 140.0).clamp(160.0, 320.0)).margin(vec2(12.0, 8.0)))
         };
+        if st.focus && !busy { field.request_focus(); st.focus = false; }
+        if field.changed() { st.notice = None; }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (label, ready) = if st.code_sent {
-                (if busy { "Checking…" } else { "Sign in" }, st.code.len() == 6)
-            } else {
-                (if busy { "Sending…" } else { "Send code" }, st.email.contains('@'))
-            };
-            if small_button(ui, label, ready && !busy).clicked() || (enter && ready && !busy) { submit = true; }
-        });
+        let (label, ready) = if st.code_sent {
+            (if busy && st.checking { "Checking…" } else if busy { "Sending…" } else { "Sign in" }, st.code.len() == 6)
+        } else {
+            (if busy { "Sending…" } else { "Send code" }, st.email.trim().contains('@'))
+        };
+        if primary_button(ui, label, ready && !busy, field.rect.height()).clicked() || (enter && ready && !busy) { submit = true; }
     });
 
+    let mut resend = false;
     if submit {
         st.error = None;
-        let client = crate::account::Api::new(api);
-        let email = st.email.trim().to_string();
-        st.pending = Some(if st.code_sent {
-            let code = st.code.clone();
-            spawn_call(ui.ctx(), move || Reply::Token(client.verify(&email, &code)))
-        } else {
-            spawn_call(ui.ctx(), move || Reply::CodeSent(client.request_code(&email)))
-        });
+        st.notice = None;
+        st.checking = st.code_sent;
     }
     if let Some(err) = &st.error {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.add(egui::Label::new(RichText::new(err).font(FontId::proportional(13.0)).color(crate::design::RED))
             .wrap_mode(egui::TextWrapMode::Wrap));
     }
     if st.code_sent && !busy {
-        ui.add_space(8.0);
-        if ui.add(egui::Label::new(RichText::new("Use a different email").font(FontId::proportional(13.0)).color(TX3))
-            .sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-        {
-            st = SignIn { email: st.email.clone(), ..Default::default() };
-        }
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 20.0;
+            if text_link(ui, "Send a new code").clicked() { resend = true; }
+            if text_link(ui, "Use a different email").clicked() {
+                st = SignIn { email: st.email.clone(), focus: true, ..Default::default() };
+            }
+        });
+    }
+
+    if submit || resend {
+        let client = crate::account::Api::new(api);
+        let email = st.email.trim().to_string();
+        st.error = None;
+        st.pending = Some(if submit && st.code_sent {
+            let code = st.code.clone();
+            spawn_call(ui.ctx(), move || Reply::Token(client.verify(&email, &code)))
+        } else {
+            st.checking = false;
+            spawn_call(ui.ctx(), move || Reply::CodeSent(client.request_code(&email)))
+        });
     }
     ui.ctx().data_mut(|d| d.insert_temp(id, st));
+}
+
+/// The one filled button in a form: white with black text when it can be used, a dim
+/// outline when it can't yet (an empty field). Same look as the solid buttons on Home.
+fn primary_button(ui: &mut Ui, label: &str, enabled: bool, height: f32) -> egui::Response {
+    let font = semibold(13.0);
+    let w = ui.painter().layout_no_wrap(label.into(), font.clone(), TX1).size().x;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w + 28.0, height.max(30.0)), if enabled { Sense::click() } else { Sense::hover() });
+    let ctx = ui.ctx().clone();
+    let hov = ctx.animate_bool_with_time(resp.id.with("h"), enabled && resp.hovered(), 0.1);
+    let press = ctx.animate_bool_with_time(resp.id.with("p"), enabled && resp.is_pointer_button_down_on(), 0.07);
+    let on = ctx.animate_bool_with_time(resp.id.with("on"), enabled, 0.12);
+    let r = rect.shrink(press * 0.75);
+    let p = ui.painter();
+    p.rect_filled(r, 6.0, lerp_color(RAISED, lerp_color(TX1, Color32::from_gray(0xd4), hov), on));
+    p.rect_stroke(r, 6.0, Stroke::new(1.0_f32, lerp_color(LINE, TX1, on)));
+    p.text(r.center(), egui::Align2::CENTER_CENTER, label, font, lerp_color(TX4, Color32::BLACK, on));
+    if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// Quiet text action: secondary grey, white on hover.
+fn text_link(ui: &mut Ui, label: &str) -> egui::Response {
+    let font = FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(label.into(), font, TX3);
+    let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.1);
+    ui.painter().galley_with_override_text_color(rect.min, galley, lerp_color(TX3, TX1, hov));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn diagnostics(plan: &str, projects: usize) -> String {

@@ -11,6 +11,8 @@ mod settings;
 mod sim;
 mod token;
 mod files;
+#[cfg(test)]
+mod ui_test;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -744,13 +746,9 @@ impl eframe::App for TraceApp {
 
         if !self.show_settings { self.paint_gear(ctx); }
 
-        // ── Settings overlay ─────────────────────────────────────────────────
-        if self.show_settings {
-            if settings::paint_settings(ctx, &mut self.config, self.projects.len()) {
-                self.show_settings = false;
-            }
-            ctx.request_repaint();
-        }
+        // ── Settings overlay (and a sign-in that finishes after it closed) ───
+        settings::frame(ctx, &mut self.config, &mut self.show_settings, self.projects.len());
+        if self.show_settings { ctx.request_repaint(); }
 
         // Zoom-to-node: smooth lerp pan toward target node
         if let Some(ref nid) = self.zoom_to_node.clone() {
