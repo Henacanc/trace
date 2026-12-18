@@ -525,10 +525,10 @@ fn page_about(ui: &mut Ui, config: &mut AppConfig, projects: usize) {
     let (headline, detail) = if is_free {
         (format!("Free — {projects} of {} project{} used", crate::add_project::FREE_PROJECT_LIMIT,
             if crate::add_project::FREE_PROJECT_LIMIT == 1 { "" } else { "s" }),
-         format!("Up to {} nodes per graph. Pro removes both limits for $9 a month.", crate::add_project::FREE_NODE_LIMIT))
+         format!("Up to {} nodes per graph, and 10 in each trace context. Pro removes both limits and returns 25, for $9 a month.", crate::add_project::FREE_NODE_LIMIT))
     } else {
         (format!("{plan_name} — {projects} project{}", if projects == 1 { "" } else { "s" }),
-         "Unlimited projects and nodes.".to_string())
+         "Unlimited projects and nodes, and 25 nodes in each trace context.".to_string())
     };
     if action_row(ui, &headline, &detail, if is_free { "See plans" } else { "Manage plan" }, None) {
         ui.ctx().open_url(egui::OpenUrl::new_tab("https://usetrace.dev/pricing"));

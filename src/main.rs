@@ -383,7 +383,7 @@ enum Commands {
         #[arg(long, default_value = "10")]
         top: usize,
     },
-    /// Return compact context for a task (hot: last 5 nodes, warm: top 5 by score)
+    /// Return compact context for a task (hot: last 5 nodes, warm: top 5 by score; 20 on Pro)
     Context {
         #[arg(long)]
         task: String,
@@ -1092,16 +1092,36 @@ fn cmd_score(task: &str, top_n: usize, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How many nodes `trace context` returns, as (hot, warm): 5 + 5 on Free, 5 + 20 on Pro
+/// and Enterprise. The plan is `plan` in ~/.trace/config.json, written by the app after
+/// sign-in. No file, a broken file or an unknown plan counts as Free.
+fn context_sizes() -> (usize, usize) {
+    let plan = trace_home()
+        .and_then(|h| std::fs::read(h.join("config.json")).ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("plan").and_then(|p| p.as_str()).map(str::to_owned))
+        .unwrap_or_default();
+    context_sizes_for(&plan)
+}
+
+fn context_sizes_for(plan: &str) -> (usize, usize) {
+    match plan.trim().to_ascii_lowercase().as_str() {
+        "pro" | "enterprise" => (5, 20),
+        _ => (5, 5),
+    }
+}
+
 fn cmd_context(task: &str, path: &Path) -> Result<()> {
     let graph = load_graph(path)?;
 
-    // Hot layer: last 5 nodes by timestamp (always included)
+    // Hot layer: the latest nodes by timestamp (always included)
     let mut by_time: Vec<&Node> = graph.nodes.values().collect();
     by_time.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
-    let hot: Vec<&Node> = by_time.into_iter().take(5).collect();
+    let (hot_n, warm_n) = context_sizes();
+    let hot: Vec<&Node> = by_time.into_iter().take(hot_n).collect();
     let hot_ids: std::collections::HashSet<&str> = hot.iter().map(|n| n.id.as_str()).collect();
 
-    // Warm layer: top 5 by task score, excluding hot nodes
+    // Warm layer: best task scores, excluding hot nodes (5 on Free, 20 on Pro)
     let lowered = task.to_lowercase();
     let tokens = query_tokens(&lowered);
     let in_degree = precompute_in_degree(&graph);
@@ -1110,7 +1130,7 @@ fn cmd_context(task: &str, path: &Path) -> Result<()> {
         .map(|n| (score_for_task(n, &tokens, &in_degree), n))
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
-    let warm: Vec<&Node> = scored.into_iter().take(5).map(|(_, n)| n).collect();
+    let warm: Vec<&Node> = scored.into_iter().take(warm_n).map(|(_, n)| n).collect();
 
     fn to_ctx(n: &Node) -> ContextNode {
         ContextNode {
@@ -1300,7 +1320,8 @@ fn route_context(url: &str, path: &Path) -> Result<String> {
 
     let mut by_time: Vec<&Node> = graph.nodes.values().collect();
     by_time.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
-    let hot: Vec<&Node> = by_time.into_iter().take(5).collect();
+    let (hot_n, warm_n) = context_sizes();
+    let hot: Vec<&Node> = by_time.into_iter().take(hot_n).collect();
     let hot_ids: std::collections::HashSet<&str> = hot.iter().map(|n| n.id.as_str()).collect();
 
     let lowered = task.to_lowercase();
@@ -1311,7 +1332,7 @@ fn route_context(url: &str, path: &Path) -> Result<String> {
         .map(|n| (score_for_task(n, &tokens, &in_degree), n))
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
-    let warm: Vec<&Node> = scored.into_iter().take(5).map(|(_, n)| n).collect();
+    let warm: Vec<&Node> = scored.into_iter().take(warm_n).map(|(_, n)| n).collect();
 
     fn to_ctx(n: &Node) -> ContextNode {
         ContextNode {
