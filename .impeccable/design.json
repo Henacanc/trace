@@ -1,0 +1,501 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T10:17:37+00:00",
+  "title": "Design System: Trace",
+  "extensions": {
+    "colorMeta": {
+      "field-black": {
+        "role": "neutral",
+        "displayName": "Field Black",
+        "canonical": "#000000",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "#0b0b0b",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "panel-raised": {
+        "role": "neutral",
+        "displayName": "Panel Raised",
+        "canonical": "#111111",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "hover-wash": {
+        "role": "neutral",
+        "displayName": "Hover Wash",
+        "canonical": "#181818",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#222222",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "hairline-strong": {
+        "role": "neutral",
+        "displayName": "Hairline Strong",
+        "canonical": "#3a3a3a",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "hairline-hover": {
+        "role": "neutral",
+        "displayName": "Hairline Hover",
+        "canonical": "#4a4a4a",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#f5f5f5",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Ink Soft",
+        "canonical": "#a3a3a3",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#8a8a8a",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "ink-faint": {
+        "role": "neutral",
+        "displayName": "Ink Faint",
+        "canonical": "#808080",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "accent-white": {
+        "role": "primary",
+        "displayName": "Accent White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "solid-hover": {
+        "role": "primary",
+        "displayName": "Solid Hover",
+        "canonical": "#e5e5e5",
+        "tonalRamp": [
+          "#262626",
+          "#424242",
+          "#5e5e5e",
+          "#7a7a7a",
+          "#969696",
+          "#b2b2b2",
+          "#d1d1d1",
+          "#f2f2f2"
+        ]
+      },
+      "danger-red": {
+        "role": "danger",
+        "displayName": "Danger Red",
+        "canonical": "#ef4444",
+        "tonalRamp": [
+          "#361616",
+          "#7a0a0a",
+          "#ae0f0f",
+          "#e21313",
+          "#ef3e3e",
+          "#f37272",
+          "#f8aaaa",
+          "#f8eded"
+        ]
+      },
+      "danger-ink": {
+        "role": "danger",
+        "displayName": "Danger Ink",
+        "canonical": "#fca5a5",
+        "tonalRamp": [
+          "#381414",
+          "#800404",
+          "#b70606",
+          "#ed0808",
+          "#f83535",
+          "#fa6b6b",
+          "#fca6a6",
+          "#f8ecec"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Hero h1 only; page heads at clamp(2.5rem, 5.5vw, 4.25rem)."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section h2, closing h2, price figure."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Step h3; auth h1 at 2rem."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "All prose, Ink Soft by default."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons, nav, field labels."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Commands, CLI output, node-type names, code inputs only."
+      }
+    },
+    "nodeTypeColors": {
+      "source": "app/src/graph.rs type_color (canonical); mirrored in site/assets/graph.js TYPES and site/index.html type list; change together",
+      "canvasLift": "all but human lifted 28% toward white on the canvas",
+      "siteSafeguard": "#ef4444 (site draws safeguard in danger-red; app uses #ff3333)",
+      "colors": {
+        "code": "#1a6b8a",
+        "decision": "#8a4f1a",
+        "research": "#2d6b3a",
+        "error": "#8a1a1a",
+        "discovery": "#7a7a1a",
+        "plan": "#5a2d7a",
+        "handoff": "#4a4a4a",
+        "safeguard": "#ff3333",
+        "plan_change": "#ff8800",
+        "context_limit": "#ffaa00",
+        "model_switch": "#00ccff",
+        "human": "#f5f0e8",
+        "benchmark": "#00bbaa"
+      }
+    },
+    "shadows": [
+      {
+        "name": "focus-halo",
+        "value": "0 0 0 3px rgba(255,255,255,.12)",
+        "purpose": "Input focus."
+      },
+      {
+        "name": "focus-halo-invalid",
+        "value": "0 0 0 3px rgba(239,68,68,.22)",
+        "purpose": "Invalid input focus."
+      },
+      {
+        "name": "dot-edge",
+        "value": "0 0 0 1px rgba(255,255,255,.16)",
+        "purpose": "Node-type dots."
+      },
+      {
+        "name": "dot-safeguard",
+        "value": "0 0 0 3px rgba(239,68,68,.25)",
+        "purpose": "Safeguard dot."
+      },
+      {
+        "name": "pressed-inset",
+        "value": "inset 0 0 0 1px #3a3a3a",
+        "purpose": "Pressed billing toggle."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "Exponential ease-out for all designed motion."
+      },
+      {
+        "name": "micro",
+        "value": ".12s-.2s",
+        "purpose": "Hover colour, press scale (.97), arrow nudge 2px."
+      },
+      {
+        "name": "arrival",
+        "value": ".9s rise, 80ms stagger, translateY 10px + blur 4px",
+        "purpose": "Hero entrance, reduced-motion gated."
+      },
+      {
+        "name": "canvas-fade",
+        "value": "1.6s",
+        "purpose": "Graph fade-in."
+      },
+      {
+        "name": "bar-draw",
+        "value": "1.6s (150,000); .8s after .3s (7,000)",
+        "purpose": "Token bars draw to scale in view."
+      },
+      {
+        "name": "step",
+        "value": ".45s translateX 14px",
+        "purpose": "Auth step views; .2s fade when reduced."
+      },
+      {
+        "name": "graph-drift",
+        "value": "5-14 px/s",
+        "purpose": "TraceField drift; one still frame when reduced."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "xs",
+        "value": "520px"
+      },
+      {
+        "name": "facts",
+        "value": "560px"
+      },
+      {
+        "name": "bars",
+        "value": "600px"
+      },
+      {
+        "name": "nav",
+        "value": "760px"
+      },
+      {
+        "name": "steps",
+        "value": "860px"
+      },
+      {
+        "name": "plans-auth",
+        "value": "900px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Solid Button",
+      "kind": "button",
+      "refersTo": "button-solid",
+      "description": "The one white call to action per block (Start free, Get Pro).",
+      "html": "<a class=\"ds-btn ds-btn-solid\" href=\"#\">Start free <svg class=\"ds-arrow\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 8h10M9 4l4 4-4 4\"/></svg></a>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border-radius:999px;font:500 14px/1 'Inter',ui-sans-serif,system-ui,sans-serif;letter-spacing:-0.005em;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s,transform .12s cubic-bezier(.16,1,.3,1)}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:2px solid #fff;outline-offset:3px}.ds-arrow{width:14px;height:14px;transition:transform .2s cubic-bezier(.16,1,.3,1)}.ds-btn:hover .ds-arrow{transform:translateX(2px)}.ds-btn-solid{background:var(--white, #fff);border:1px solid var(--white, #fff);color:#000;text-decoration:none}.ds-btn-solid:hover{background:#e5e5e5;border-color:#e5e5e5}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Secondary actions beside a solid button.",
+      "html": "<button class=\"ds-btn ds-btn-ghost\" type=\"button\">Copy setup prompt</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border-radius:999px;font:500 14px/1 'Inter',ui-sans-serif,system-ui,sans-serif;letter-spacing:-0.005em;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s,transform .12s cubic-bezier(.16,1,.3,1)}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:2px solid #fff;outline-offset:3px}.ds-arrow{width:14px;height:14px;transition:transform .2s cubic-bezier(.16,1,.3,1)}.ds-btn:hover .ds-arrow{transform:translateX(2px)}.ds-btn-ghost{background:transparent;border:1px solid var(--line-hi, #3a3a3a);color:var(--tx1, #f5f5f5)}.ds-btn-ghost:hover{background:var(--hover, #181818);border-color:#4a4a4a}"
+    },
+    {
+      "name": "Command Bar",
+      "kind": "custom",
+      "refersTo": "command-bar",
+      "description": "Install command in mono with a faint prompt and a Copy button.",
+      "html": "<div class=\"ds-cmd\"><span class=\"ds-prompt\">$</span><code>curl -fsSL https://usetrace.dev/install.sh | sh</code><button class=\"ds-copy\" type=\"button\">Copy</button></div>",
+      "css": ".ds-cmd{display:flex;align-items:center;gap:12px;height:48px;padding:0 6px 0 16px;border:1px solid var(--line, #222);border-radius:8px;background:rgba(11,11,11,.86);font:400 14px/1 'JetBrains Mono',ui-monospace,monospace;color:var(--tx1, #f5f5f5)}.ds-prompt{color:var(--tx4, #808080)}.ds-cmd code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:inherit}.ds-copy{height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--line, #222);background:var(--raised-2, #111);color:var(--tx2, #a3a3a3);font:500 13px/1 'Inter',sans-serif;cursor:pointer;transition:color .15s,border-color .15s}.ds-copy:hover{color:var(--tx1, #f5f5f5);border-color:var(--line-hi, #3a3a3a)}.ds-copy:focus-visible{outline:2px solid #fff;outline-offset:3px}.ds-copy:active{transform:scale(.96)}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Text field with white focus ring and red invalid state.",
+      "html": "<label class=\"ds-field\"><span>Email</span><input class=\"ds-input\" type=\"email\" placeholder=\"you@example.com\"></label>",
+      "css": ".ds-field{display:grid;gap:8px;font:500 14px/1.4 'Inter',sans-serif;color:var(--tx1, #f5f5f5)}.ds-input{height:46px;padding:0 14px;border-radius:8px;border:1px solid var(--line-hi, #3a3a3a);background:var(--raised, #0b0b0b);color:var(--tx1, #f5f5f5);font:400 15px/1 'Inter',sans-serif;caret-color:#fff;transition:border-color .15s,box-shadow .15s}.ds-input::placeholder{color:var(--tx4, #808080)}.ds-input:hover{border-color:#4a4a4a}.ds-input:focus,.ds-input:focus-visible{outline:none;border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.12)}"
+    },
+    {
+      "name": "Tag",
+      "kind": "chip",
+      "refersTo": "tag",
+      "description": "Pill used only for \"Measured example\" and \"Recommended\"; never a section kicker.",
+      "html": "<span class=\"ds-tag\">Measured example</span>",
+      "css": ".ds-tag{display:inline-flex;align-items:center;height:24px;padding:0 9px;border:1px solid var(--line-hi, #3a3a3a);border-radius:999px;font:500 12px/1 'Inter',sans-serif;color:var(--tx1, #f5f5f5)}"
+    },
+    {
+      "name": "Plan Card",
+      "kind": "card",
+      "refersTo": "plan-card",
+      "description": "Pricing plan; Pro carries a white border.",
+      "html": "<div class=\"ds-plan\"><div class=\"ds-plan-name\">Pro <span class=\"ds-tag\">Recommended</span></div><div class=\"ds-price\"><b>$9</b><span>per month</span></div><a class=\"ds-btn ds-btn-solid\" href=\"#\">Get Pro <svg class=\"ds-arrow\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 8h10M9 4l4 4-4 4\"/></svg></a></div>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border-radius:999px;font:500 14px/1 'Inter',ui-sans-serif,system-ui,sans-serif;letter-spacing:-0.005em;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s,transform .12s cubic-bezier(.16,1,.3,1)}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:2px solid #fff;outline-offset:3px}.ds-arrow{width:14px;height:14px;transition:transform .2s cubic-bezier(.16,1,.3,1)}.ds-btn:hover .ds-arrow{transform:translateX(2px)}.ds-plan{display:flex;flex-direction:column;gap:22px;padding:28px;border:1px solid #fff;border-radius:12px;background:#0e0e0e;color:var(--tx2, #a3a3a3);font:400 16px/1.6 'Inter',sans-serif}.ds-plan-name{display:flex;justify-content:space-between;align-items:center;color:var(--tx1, #f5f5f5);font-weight:500}.ds-tag{display:inline-flex;align-items:center;height:22px;padding:0 9px;border:1px solid #3a3a3a;border-radius:999px;font:500 11px/1 'Inter',sans-serif;color:#f5f5f5}.ds-price{display:flex;align-items:baseline;gap:8px}.ds-price b{font:500 3rem/1 'Inter Display','Inter',sans-serif;letter-spacing:-0.03em;color:#f5f5f5;font-variant-numeric:tabular-nums}.ds-price span{font-size:14px;color:#8a8a8a}.ds-btn-solid{background:#fff;border:1px solid #fff;color:#000;text-decoration:none}.ds-btn-solid:hover{background:#e5e5e5}"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "description": "Fixed 64px bar; wordmark, grey links, Sign in, small solid Start free.",
+      "html": "<nav class=\"ds-nav\"><span class=\"ds-wordmark\">TRACE</span><a href=\"#\">How it works</a><a href=\"#\">Pricing</a><a href=\"#\">FAQ</a><span class=\"ds-end\"><a href=\"#\">Sign in</a><a class=\"ds-sm\" href=\"#\">Start free</a></span></nav>",
+      "css": ".ds-nav{display:flex;align-items:center;gap:26px;height:64px;padding:0 24px;background:rgba(0,0,0,.72);backdrop-filter:blur(16px) saturate(140%);border-bottom:1px solid rgba(255,255,255,.07);font:400 14px/1 'Inter',sans-serif}.ds-wordmark{color:#f5f5f5;font-weight:600;letter-spacing:.14em}.ds-nav a{color:#a3a3a3;text-decoration:none;transition:color .15s}.ds-nav a:hover{color:#f5f5f5}.ds-nav a:focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:4px}.ds-end{margin-left:auto;display:flex;align-items:center;gap:18px}.ds-nav a.ds-sm{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:999px;background:#fff;color:#000;font-weight:500;font-size:13px}.ds-nav a.ds-sm:hover{background:#e5e5e5;color:#000}"
+    },
+    {
+      "name": "Token Comparison",
+      "kind": "custom",
+      "description": "Signature figure: two bars to scale, labelled Measured example.",
+      "html": "<figure class=\"ds-tokens\"><span class=\"ds-tag\">Measured example</span><div class=\"ds-row\"><div class=\"ds-lbl\"><b>With Trace</b><span>7,000 tokens</span></div><div class=\"ds-track\"><i class=\"ds-us\"></i></div></div><div class=\"ds-row\"><div class=\"ds-lbl\"><b>Re-exploring</b><span>150,000 tokens</span></div><div class=\"ds-track\"><i class=\"ds-them\"></i></div></div></figure>",
+      "css": ".ds-tokens{margin:0;display:grid;gap:28px;padding:32px;border:1px solid #222;border-radius:12px;background:#0b0b0b;font:400 14px/1.4 'Inter',sans-serif;color:#8a8a8a}.ds-tag{justify-self:start;display:inline-flex;align-items:center;height:24px;padding:0 9px;border:1px solid #3a3a3a;border-radius:999px;font:500 12px/1 'Inter',sans-serif;color:#f5f5f5}.ds-row{display:grid;gap:12px}.ds-lbl{display:flex;justify-content:space-between}.ds-lbl b{color:#f5f5f5;font-weight:500}.ds-lbl span{color:#f5f5f5;font-variant-numeric:tabular-nums}.ds-track{position:relative;height:14px;border-radius:3px;background:#141414;overflow:hidden}.ds-track i{position:absolute;inset:0 auto 0 0;border-radius:3px}.ds-us{width:4.667%;min-width:6px;background:#fff}.ds-them{width:100%;background:#6b6b6b}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Lit Graph",
+    "overview": "Trace is shown, not described. A field of typed nodes drifts and links across pure black, and everything else is quiet chrome around it: white type, grey prose, hairline rules. The page earns belief by drawing the mechanism (the graph, the context cost to scale, the real command beside each step) rather than by icon cards, logo strips or invented metrics.\n\nColour belongs to the data. The thirteen node-type hues from the desktop app appear only as graph dots; the interface itself is greyscale with one accent, white. Red is reserved for safeguards and danger. Depth comes from tonal panels and 1px hairlines, never from drop shadows or glow.",
+    "keyCharacteristics": [
+      "Pure black field (#000), greyscale UI, white as the single accent.",
+      "Inter Display Medium at tight negative tracking for headlines; Inter for text; JetBrains Mono for commands and CLI output.",
+      "8px and 12px radii on panels, full pills on buttons and tags, 1px hairlines everywhere.",
+      "Motion is slow and exponential (ease-out cubic-bezier(.16, 1, .3, 1)), and the graph drifts at 5 to 14 px per second."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "White is the only accent. Each content block has at most one solid white button; the nav's small \"Start free\" is the one standing exception.",
+        "section": "colors"
+      },
+      {
+        "name": "The Data Owns Colour Rule",
+        "body": "Node-type hues appear only as graph dots and the type-list dots. They never tint buttons, text, borders or backgrounds.",
+        "section": "colors"
+      },
+      {
+        "name": "The Red Means Danger Rule",
+        "body": "Red appears only on safeguards, errors and invalid fields. It is never used for emphasis or for a \"sale\" note.",
+        "section": "colors"
+      },
+      {
+        "name": "The Dim Half Rule",
+        "body": "A two-part headline sets its second clause in Ink Muted (`.dim`), for example \"Your agents forget. Trace remembers.\" This is the only headline emphasis device.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Every price, token count and table value uses `font-variant-numeric: tabular-nums`.",
+        "section": "typography"
+      },
+      {
+        "name": "The Black Scrim Rule",
+        "body": "The only gradients are black-to-transparent scrims that keep text legible over the canvas (`.hero::before`) and mask fades on overflowing code at mobile widths. There are no colour gradients.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Still Frame Rule",
+        "body": "Under prefers-reduced-motion:\n- The graph draws one still frame with no pointer tracking.\n- The entrance, bar draw and smooth scroll are off.\n- Auth steps cross-fade over .2s.\n- The toast only fades.\n- The spinner slows to 2s.",
+        "section": "motion"
+      }
+    ],
+    "dos": [
+      "**Do** keep the page Field Black (#000) with white (#ffffff) as the only accent.",
+      "**Do** keep text at Ink Faint (#808080, 5:1) or brighter, so every text pairing meets WCAG AA.",
+      "**Do** set UI text in Inter and headlines in Inter Display 500 at -0.03em to -0.035em. Keep JetBrains Mono for commands, CLI output and code.",
+      "**Do** label the 7,000 vs 150,000 token figures \"Measured example\" wherever they appear.",
+      "**Do** draw arrows as the inline SVG arrow (`M3 8h10M9 4l4 4-4 4`, 1.4 stroke).",
+      "**Do** gate every animation behind prefers-reduced-motion, and make the graph draw one still frame when it is set.",
+      "**Do** change node-type colours in `app/src/graph.rs`, `site/assets/graph.js` and the `site/index.html` type list together.",
+      "**Do** keep annual pricing display-only until billing supports it."
+    ],
+    "donts": [
+      "**Don't** use emojis anywhere.",
+      "**Don't** use purple gradients, or any colour gradient. Black scrims over the canvas are the only gradients.",
+      "**Don't** add testimonials, customer logos or invented metrics.",
+      "**Don't** use red (#ef4444) for anything but safeguards, errors and danger.",
+      "**Don't** add drop shadows or glow. Depth is panels and 1px hairlines, plus the spread rings listed above.",
+      "**Don't** put eyebrow or kicker labels above headings, and don't use the tag pill as a section label.",
+      "**Don't** use Unicode arrows (→, ←) in UI or copy.",
+      "**Don't** use node-type colours on interface chrome."
+    ]
+  }
+}

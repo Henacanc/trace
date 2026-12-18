@@ -26,6 +26,24 @@
         ],
         "createdAt": "2026-12-16T11:21:42.643Z",
         "reason": "Graph header simulates app screenshot — the dot is a static design element showing app state, not a live data feed"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-12-18T10:09:15.482Z",
+        "reason": "FAQ list: border-top is a hairline divider; each summary has 22px vertical padding. Static scan can't resolve /assets/site.css; served-page detect is clean."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "site/pricing/index.html"
+        ],
+        "createdAt": "2026-12-18T10:09:15.486Z",
+        "reason": "Static scan reads h1 as 16px because root-relative /assets/site.css is unresolved; served h1 is clamp(...) ~72px. Served-page detect is clean."
       }
     ]
   }

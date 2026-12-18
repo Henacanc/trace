@@ -82,7 +82,7 @@
     const b = document.createElement("div");
     b.className = "preview-badge";
     b.innerHTML = "<i></i>Preview · accounts aren't connected yet";
-    document.body.appendChild(b);
+    ($(".auth-main") || document.body).appendChild(b);
     $$("[data-preview-only]").forEach((el) => (el.hidden = false));
   }
 
@@ -191,7 +191,7 @@
     function syncPlan() {
       const plan = $("input[name=plan]:checked", planForm).value;
       state.plan = plan;
-      submit.innerHTML = plan === "free" ? "Continue" : `Continue to payment · $${PRICE[plan]}/mo <span class="arrow">→</span>`;
+      submit.innerHTML = plan === "free" ? "Continue" : `Continue to payment · $${PRICE[plan]}/mo <svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>`;
     }
     const pre = $(`input[name=plan][value="${state.plan}"]`, planForm);
     if (pre) pre.checked = true;
@@ -217,10 +217,8 @@
 
   // Pro gets a step for signing in to the app, which turns Pro on there.
   function showLicenseStep(on) {
-    const li = $("#license-step"), n = $("#session-n");
-    if (!li) return;
-    li.hidden = !on;
-    if (n) n.textContent = on ? "04" : "03";
+    const li = $("#license-step");
+    if (li) li.hidden = !on;
   }
   if (FLOW === "signup" && new URLSearchParams(location.search).get("step") === "done") {
     // Back from the payment provider: only paid plans go through it.
@@ -234,25 +232,7 @@
   const step = new URLSearchParams(location.search).get("step");
   show(order.includes(step) ? step : order[0], { noFocus: !!step });
 
-  // ── Side panel: a quiet graph that keeps growing ───────────────────────
+  // ── Side panel: the same graph as the landing page, quieter ─────────────
   const canvas = document.getElementById("auth-graph");
-  if (canvas && window.TraceGraph) {
-    const g = new TraceGraph(canvas, { mode: "ambient" });
-    const script = window.TRACE_SCRIPT || [];
-    if (reduced) {
-      script.forEach((it) => g.push(it));
-      for (let i = 0; i < 20; i++) g.push(g.nextFill());
-      g.settle();
-    } else {
-      script.slice(0, 6).forEach((it) => g.push(it));
-      g.settle(120);
-      let i = 6;
-      setInterval(() => {
-        if (document.hidden) return;
-        if (g.nodes.length > 60) { g.reset(); i = 0; }
-        g.push(i < script.length ? script[i] : g.nextFill());
-        i++;
-      }, 1400);
-    }
-  }
+  if (canvas && window.TraceField) new TraceField(canvas, { quiet: true });
 })();

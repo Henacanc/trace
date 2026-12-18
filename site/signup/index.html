@@ -4,74 +4,59 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-qOhFsq0QMV2REqNwk5hGH5bZE9SkX6gt6yeyKdYPv+U='; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.usetrace.dev; manifest-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Create your account — Trace</title>
-  <meta name="theme-color" content="#0a0a0a">
+  <title>Create your account: Trace</title>
+  <meta name="theme-color" content="#000000">
   <meta name="robots" content="noindex">
-  <link rel="preload" href="/assets/fonts/Inter-Regular.otf" as="font" type="font/otf" crossorigin>
-  <link rel="preload" href="/assets/fonts/Inter-SemiBold.otf" as="font" type="font/otf" crossorigin>
+  <script>document.documentElement.classList.add("js")</script>
+  <link rel="preload" href="/assets/fonts/inter-display-500.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/assets/site.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0a'/%3E%3Cg stroke='%23f5f5f5' stroke-width='2' fill='none'%3E%3Cpath d='M10 21 16 10l6 11z'/%3E%3C/g%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='10' cy='21' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='22' cy='21' r='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000'/%3E%3Cg stroke='%23f5f5f5' stroke-width='2' fill='none'%3E%3Cpath d='M10 21 16 10l6 11z'/%3E%3C/g%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='10' cy='21' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='22' cy='21' r='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
 </head>
 <body>
-<div class="auth-shell">
-
-  <aside class="auth-side" aria-hidden="true">
-    <canvas id="auth-graph"></canvas>
-    <a class="wordmark" href="/">
-      <svg viewBox="0 0 18 18"><path d="M4.5 13 9 4.5 13.5 13z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="9" cy="4.5" r="2" fill="currentColor"/><circle cx="4.5" cy="13" r="2" fill="currentColor"/><circle cx="13.5" cy="13" r="2" fill="currentColor"/></svg>
-      TRACE
-    </a>
-    <div class="quote">
-      <h2 class="h2">The next session starts where this one stopped.</h2>
-      <p>Each decision, fix and refusal your agents push lands here, next to your code, for the next session to pick up.</p>
-    </div>
-  </aside>
-
+<div class="auth">
   <main class="auth-main">
-    <div class="auth-card" data-flow="signup">
-      <a class="wordmark" href="/" style="justify-self:start" aria-label="Trace home">
+    <div class="auth-top">
+      <a class="wordmark" href="/" aria-label="Trace home">
         <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 13 9 4.5 13.5 13z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="9" cy="4.5" r="2" fill="currentColor"/><circle cx="4.5" cy="13" r="2" fill="currentColor"/><circle cx="13.5" cy="13" r="2" fill="currentColor"/></svg>
         TRACE
       </a>
+      <a class="textlink" href="/signin/">Sign in</a>
+    </div>
+
+    <div class="auth-card" data-flow="signup">
       <div class="progress" aria-hidden="true"><i></i><i></i><i></i></div>
 
-      <!-- 1 · Email -->
+      <!-- Email -->
       <section class="view" data-view="start" data-step="1" aria-labelledby="t-start">
         <div>
           <h1 id="t-start">Create your account</h1>
-          <p class="sub">Free needs no account. Sign up to get Pro or Team, or to hear about new versions.</p>
+          <p class="sub">Optional on Free: get the install steps and hear about new versions. Needed for Pro.</p>
         </div>
-        <div class="oauth" hidden><!-- GitHub/Google sign-in: unhide once the server has OAuth -->
-          <button class="btn" type="button" data-oauth="github">
-            <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-            GitHub
-          </button>
-          <button class="btn" type="button" data-oauth="google">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M15.68 8.18c0-.57-.05-1.11-.15-1.64H8v3.1h4.3a3.68 3.68 0 0 1-1.6 2.42v2h2.6c1.52-1.4 2.38-3.46 2.38-5.88Z"/><path fill="currentColor" opacity=".75" d="M8 16c2.16 0 3.97-.72 5.3-1.94l-2.6-2c-.71.48-1.63.77-2.7.77-2.08 0-3.84-1.4-4.47-3.29H.85v2.07A8 8 0 0 0 8 16Z"/><path fill="currentColor" opacity=".55" d="M3.53 9.54A4.8 4.8 0 0 1 3.28 8c0-.53.09-1.05.25-1.54V4.39H.85A8 8 0 0 0 0 8c0 1.29.31 2.51.85 3.61l2.68-2.07Z"/><path fill="currentColor" opacity=".85" d="M8 3.18c1.17 0 2.23.4 3.06 1.2l2.3-2.3A8 8 0 0 0 .85 4.4l2.68 2.07C4.16 4.58 5.92 3.18 8 3.18Z"/></svg>
-            Google
-          </button>
+        <div class="oauth" hidden><!-- GitHub/Google: unhide once the server has OAuth -->
+          <button class="btn block" type="button" data-oauth="github">GitHub</button>
+          <button class="btn block" type="button" data-oauth="google">Google</button>
         </div>
-        <div class="divider" hidden>or with email</div>
         <form id="email-form" novalidate>
           <div class="field" style="margin-bottom:16px">
-            <label for="email">Work email</label>
+            <label for="email">Email</label>
             <input class="input" id="email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@company.com" autofocus required aria-describedby="email-err">
             <span class="err" id="email-err" role="alert"></span>
           </div>
-          <button class="btn solid block lg" type="submit">Continue with email</button>
+          <button class="btn solid block lg" type="submit">Send me a code</button>
         </form>
         <div class="notice" id="start-notice" role="status" hidden>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.01"/></svg>
           <span></span>
         </div>
-        <p class="faint" style="font-size:14px">Have an account? <a class="textlink underline" href="/signin/">Sign in</a></p>
+        <p class="hint">No password. We email you a six-digit code each time you sign in.</p>
       </section>
 
-      <!-- 2 · Code -->
+      <!-- Code -->
       <section class="view" data-view="code" data-step="2" aria-labelledby="t-code" hidden>
         <div>
           <h1 id="t-code">Check your email</h1>
-          <p class="sub">We sent a six-digit code to <b data-email style="color:var(--tx1);font-weight:600"></b>. It's good for ten minutes.</p>
+          <p class="sub">We sent a six-digit code to <b data-email></b>. It works for ten minutes.</p>
         </div>
         <div class="notice" data-preview-only hidden>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.01"/></svg>
@@ -90,23 +75,23 @@
           <span class="err" role="alert"></span>
           <span class="hint row" id="code-status" hidden><span class="spinner" aria-hidden="true"></span>Checking…</span>
         </div>
-        <div class="row" style="justify-content:space-between">
-          <a class="textlink" href="#" data-go="start">← Use a different email</a>
-          <button class="btn ghost sm" type="button" id="resend" disabled>Resend code</button>
+        <div class="row between">
+          <a class="textlink row" href="#" data-go="start"><svg class="arrow back" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8H3M7 4 3 8l4 4"/></svg>Use a different email</a>
+          <button class="btn sm" type="button" id="resend" disabled>Resend code</button>
         </div>
       </section>
 
-      <!-- 3 · Plan -->
+      <!-- Plan -->
       <section class="view" data-view="plan" data-step="3" aria-labelledby="t-plan" hidden>
         <div>
           <h1 id="t-plan">Pick a plan</h1>
           <p class="sub">Change it or cancel whenever you like.</p>
         </div>
-        <form id="plan-form" class="choice" style="gap:10px">
+        <form id="plan-form" class="choice">
           <input type="radio" name="plan" value="free" id="p-free">
           <label for="p-free"><span class="radio"></span><span><b>Free</b><small>1 project, up to 500 nodes</small></span><span class="amt">$0</span></label>
           <input type="radio" name="plan" value="pro" id="p-pro" checked>
-          <label for="p-pro"><span class="radio"></span><span><b>Pro</b><small>Unlimited projects and nodes</small></span><span class="amt">$9<span class="faint" style="font-weight:400;font-size:13px">/mo</span></span></label>
+          <label for="p-pro"><span class="radio"></span><span><b>Pro</b><small>Unlimited projects and nodes, billed monthly</small></span><span class="amt">$9<small>/mo</small></span></label>
           <input type="radio" name="plan" value="team" id="p-team" disabled>
           <label for="p-team"><span class="radio"></span><span><b>Team</b><small>One shared graph for everyone on a repo</small></span><span class="soon">Coming soon</span></label>
           <div class="notice err" id="plan-notice" role="alert" hidden>
@@ -115,34 +100,41 @@
           </div>
           <button class="btn solid block lg" type="submit" style="margin-top:8px">Continue</button>
         </form>
-        <p class="textlink">Need invoicing or a contract? <a class="underline" href="mailto:hello@usetrace.dev?subject=Trace%20Enterprise">Contact us about Enterprise</a>. <a class="underline" href="/pricing/#compare" target="_blank" rel="noopener">Compare plans</a>.</p>
+        <p class="hint">Need invoicing or a contract? <a class="underline textlink" href="mailto:hello@usetrace.dev?subject=Trace%20Enterprise">Ask about Enterprise</a>.</p>
       </section>
 
-      <!-- 4 · Done -->
+      <!-- Done -->
       <section class="view" data-view="done" data-step="3" aria-labelledby="t-done" hidden>
         <div>
           <h1 id="t-done">You're in.</h1>
-          <p class="sub"><span id="done-who"><b data-email style="color:var(--tx1);font-weight:600"></b> · </span><span id="done-plan">Pro</span>. Three steps and your agents start writing.</p>
+          <p class="sub"><span id="done-who"><b data-email></b> · </span><span id="done-plan">Pro</span>. Your agents can start writing.</p>
         </div>
         <div class="notice" id="done-preview-pay" hidden>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.2v4M8 4.8v.01"/></svg>
           <span>Preview: checkout isn't connected, so no payment was taken.</span>
         </div>
         <ol class="checklist">
-          <li><span class="n">01</span><div><b>Install Trace</b><p>The CLI, plus the MCP server and CLAUDE.md protocol for Claude Code.</p>
-            <div class="cmd"><span class="prompt">$</span><code id="c1">curl -fsSL https://<wbr>usetrace.dev/<wbr>install.sh | bash</code><button class="copy" data-copy-from="#c1"><span>Copy</span></button></div></div></li>
-          <li><span class="n">02</span><div><b>Start a graph in your repo</b><p>Run it in the project's root folder.</p>
-            <div class="cmd"><span class="prompt">$</span><code id="c2">trace init --project "$(basename "$PWD")"</code><button class="copy" data-copy-from="#c2"><span>Copy</span></button></div></div></li>
-          <li id="license-step" hidden><span class="n">03</span><div><b>Turn on Pro in the app</b><p>Open Trace, go to Settings → About, and sign in with the email you used here. Pro turns on as soon as you're signed in.</p></div></li>
-          <li><span class="n" id="session-n">03</span><div><b>Start a session</b><p>Start Claude Code in the repo and give it a task. Run <span class="mono">trace status</span> afterwards to see what it wrote.</p></div></li>
+          <li><div><b>Install Trace</b><p>The CLI, the MCP server, and the protocol in CLAUDE.md for Claude Code.</p>
+            <div class="cmd"><span class="prompt" aria-hidden="true">$</span><code id="c1">curl -fsSL https://usetrace.dev/install.sh | bash</code><button class="copy" type="button" data-copy-from="#c1" aria-label="Copy install command"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="ok" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg><span class="label">Copy</span></button></div></div></li>
+          <li><div><b>Start a graph in your repo</b><p>Run it in the project's root folder.</p>
+            <div class="cmd"><span class="prompt" aria-hidden="true">$</span><code id="c2">trace init --project "$(basename "$PWD")"</code><button class="copy" type="button" data-copy-from="#c2" aria-label="Copy trace init"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="ok" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg><span class="label">Copy</span></button></div></div></li>
+          <li id="license-step" hidden><div><b>Turn on Pro in the app</b><p>Open Trace, go to Settings → About, and sign in with this email. Pro turns on as soon as you're signed in.</p></div></li>
+          <li><div><b>Start a session</b><p>Open Claude Code in the repo and give it a task. Run <code>trace status</code> afterwards to see what it wrote.</p></div></li>
         </ol>
         <div class="row">
           <a class="btn solid" href="/">Done</a>
-          <button class="btn ghost" type="button" data-copy-from="#agent-prompt"><span>Copy a setup prompt for your agent</span></button>
+          <button class="btn" type="button" data-copy-from="#agent-prompt" data-toast="Setup prompt copied. Paste it to your agent."><span class="label">Copy setup prompt for your agent</span></button>
         </div>
       </section>
     </div>
+
+    <p class="auth-foot">Questions? <a class="underline textlink" href="mailto:hello@usetrace.dev">hello@usetrace.dev</a></p>
   </main>
+
+  <aside class="auth-side" aria-hidden="true">
+    <canvas id="auth-graph"></canvas>
+    <p class="caption"><b>Your graph lives in your repo.</b>An account only holds your email and your plan.</p>
+  </aside>
 </div>
 
 <pre id="agent-prompt" hidden>Set up Trace in this repo (https://usetrace.dev). Trace is a local knowledge graph that coding agents write to.

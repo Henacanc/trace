@@ -1,7 +1,7 @@
 # usetrace.dev
 
 Static site: landing page, pricing, sign-up and sign-in. No build step, no dependencies.
-Same tokens as the desktop app (black, white, red; Inter).
+Same palette as the desktop app: black, white as the one accent, red only for safeguards and errors, and the app's node-type colours in the graph. Inter for text, JetBrains Mono for code only (both self-hosted, Latin subsets, in `assets/fonts/`).
 
 ```
 index.html            landing page
@@ -11,8 +11,8 @@ signin/index.html     email → code → signed in
 llms.txt              the same information, for agents
 assets/config.js      set authEndpoint here
 assets/auth.js        sign-up / sign-in flows
-assets/graph.js       the growing graph (hero demo, auth side panel)
-assets/site.js        nav, scroll reveals, copy buttons, hero terminal
+assets/graph.js       TraceField: the drifting node graph behind the hero and the auth side panel
+assets/site.js        nav, copy buttons, toast, token bars, billing toggle
 ```
 
 Preview locally: `python3 -m http.server -d site 8080`, then open http://localhost:8080.
@@ -60,6 +60,9 @@ Pages use root-relative paths, so serve `site/` as the web root.
   invoicing, custom terms, help setting up and priority email support.
 - **Legal pages.** Terms and a privacy policy are not written yet; link them from the sign-up
   form and footer once they exist.
+- **Annual billing is display-only.** The Monthly/Annual toggle shows $7.20/mo ($86.40/yr, 20% off),
+  but with Annual selected, Get Pro shows "Annual billing coming soon" and stays on the page.
+  Add the yearly Stripe price, then make `[data-paid]` links carry the period.
 - **Policies (confirmed):** monthly billing; cancel any time, effective at the end of the paid
   month; seats are people and agents are free; seats can change at any time.
 
@@ -67,5 +70,10 @@ Pages use root-relative paths, so serve `site/` as the web root.
 
 - Every number and limit on these pages comes from the code (`app/src/add_project.rs`,
   `mcp/main.go`). Change them together.
-- The hero demo and the app screenshot use a synthetic project (`acme-web`); no real graph.
+- The hero graph is decorative: random nodes in the app's type colours, labelled only by type and
+  agent role. The terminal examples use a synthetic project (`acme-web`) with real CLI output.
+- The 7,000 vs 150,000 token comparison is one measured session on our own repo and stays
+  labelled "Measured example". Don't round it up or drop the label.
+- Motion: the hero entrance, the token bars and the graph all stop under
+  `prefers-reduced-motion` (the graph draws one still frame).
 - No testimonials or customer logos until there are real ones.

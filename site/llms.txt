@@ -22,7 +22,7 @@ At a context limit: push a `handoff` node with state, next steps and blockers, t
 ## Plans
 
 - Free: 1 project, up to 500 nodes per graph
-- Pro: $9/month, unlimited projects and nodes
+- Pro: $9/month, unlimited projects and nodes (annual billing, $86.40/year, coming soon)
 - Enterprise: invoicing and custom terms, by email
 - Team (shared graphs, per seat): coming soon
 
