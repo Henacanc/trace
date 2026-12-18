@@ -2,6 +2,7 @@
 package config
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"net"
 	"net/url"
@@ -81,6 +82,11 @@ func Load(getenv func(string) string) (Config, error) {
 	if n := len(c.AdminSecret); n > 0 && n < 24 {
 		problems = append(problems, "ADMIN_SECRET must be at least 24 characters")
 	}
+	problems = append(problems, sharedSecrets([]struct{ name, val string }{
+		{"JWT_SECRET", string(c.JWTSecret)}, {"STRIPE_SECRET_KEY", c.StripeSecretKey},
+		{"STRIPE_WEBHOOK_SECRET", c.StripeWebhookSecret}, {"RESEND_API_KEY", c.ResendAPIKey},
+		{"ADMIN_SECRET", c.AdminSecret}, {"LICENSE_SIGNING_KEY", c.LicenseSigningKey},
+	})...)
 	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("config: %s", strings.Join(problems, "; "))
 	}
@@ -118,4 +124,19 @@ func parseBool(v string) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("not a boolean: %q", v)
+}
+
+// sharedSecrets reports secrets set to the same value: leaking one would leak the other,
+// and each has its own job (the admin secret must not also sign sessions). Values are
+// compared after trimming, as Load reads them, and never printed.
+func sharedSecrets(secrets []struct{ name, val string }) []string {
+	var problems []string
+	for i, a := range secrets {
+		for _, b := range secrets[i+1:] {
+			if a.val != "" && subtle.ConstantTimeCompare([]byte(a.val), []byte(b.val)) == 1 {
+				problems = append(problems, a.name+" and "+b.name+" must be different secrets")
+			}
+		}
+	}
+	return problems
 }

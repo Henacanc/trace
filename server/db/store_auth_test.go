@@ -64,7 +64,7 @@ func TestConsumeCode(t *testing.T) {
 			t.Fatalf("want ErrCodeExpired, got %v", err)
 		}
 	})
-	t.Run("locked after five wrong tries, even for the right code", func(t *testing.T) {
+	t.Run("five wrong tries lock the code for that address only", func(t *testing.T) {
 		s := db.NewStore(dbtest.New(t))
 		s.PutCode(ctx, "a@b.c", []byte("h"), t0) //nolint:errcheck
 		for i := 1; i <= 4; i++ {
@@ -76,11 +76,22 @@ func TestConsumeCode(t *testing.T) {
 			t.Fatalf("5th wrong try: want ErrCodeLocked, got %v", err)
 		}
 		if err := s.ConsumeCode(ctx, "a@b.c", "203.0.113.1", []byte("h"), t0); !errors.Is(err, db.ErrCodeLocked) {
-			t.Fatalf("right code after lockout: want ErrCodeLocked, got %v", err)
+			t.Fatalf("right code from the locked address: want ErrCodeLocked, got %v", err)
 		}
-		// A new code clears the lock.
-		s.PutCode(ctx, "a@b.c", []byte("h2"), t0.Add(time.Minute)) //nolint:errcheck
-		if err := s.ConsumeCode(ctx, "a@b.c", "203.0.113.1", []byte("h2"), t0.Add(time.Minute)); err != nil {
+		// The same code still works from a clean address: the lock is per address + email.
+		if err := s.ConsumeCode(ctx, "a@b.c", "192.0.2.7", []byte("h"), t0); err != nil {
+			t.Fatalf("right code from a clean address: %v", err)
+		}
+	})
+	t.Run("a new code clears the address's lock", func(t *testing.T) {
+		s := db.NewStore(dbtest.New(t))
+		s.PutCode(ctx, "a@b.c", []byte("h"), t0) //nolint:errcheck
+		for i := 0; i < 5; i++ {
+			s.ConsumeCode(ctx, "a@b.c", "203.0.113.1", []byte("bad"), t0) //nolint:errcheck
+		}
+		// Same instant: a new code must not inherit the old code's wrong tries.
+		s.PutCode(ctx, "a@b.c", []byte("h2"), t0) //nolint:errcheck
+		if err := s.ConsumeCode(ctx, "a@b.c", "203.0.113.1", []byte("h2"), t0); err != nil {
 			t.Fatalf("new code after lockout: %v", err)
 		}
 	})
@@ -109,7 +120,7 @@ func guessWrong(t *testing.T, s *db.Store, email, ip string, n int, now time.Tim
 // signInFrom puts a fresh code for email and tries the right one from ip.
 func signInFrom(s *db.Store, email, ip string, now time.Time) error {
 	ctx := context.Background()
-	if err := s.PutCode(ctx, email, []byte("h"), now); err != nil && !errors.Is(err, db.ErrTooManyCodes) {
+	if err := s.PutCode(ctx, email, []byte("h"), now); err != nil && !errors.Is(err, db.ErrTooManyCodes) && !errors.Is(err, db.ErrTooManyToday) {
 		return err
 	}
 	return s.ConsumeCode(ctx, email, ip, []byte("h"), now)
@@ -132,19 +143,99 @@ func TestOneAddressCantLockSomeoneElseOut(t *testing.T) {
 	}
 }
 
-func TestWrongCodesPerEmailAreCappedAcrossAddresses(t *testing.T) {
+// No lock per email alone: wrong codes from many addresses never stop the owner, on a
+// clean address, from signing in with the right code (F1). What bounds guessing across
+// addresses is the daily send cap.
+func TestWrongCodesFromManyAddressesNeverLockTheOwnerOut(t *testing.T) {
 	s := db.NewStore(dbtest.New(t))
 	now := t0
-	ips := db.WrongCodesPerEmail / db.WrongCodesPerIP
-	for i := 0; i < ips; i++ {
+	for i := 0; i < 12; i++ { // 120 wrong guesses from 12 addresses, each locked for the day
 		now = guessWrong(t, s, "a@b.c", fmt.Sprintf("10.0.0.%d", i+1), db.WrongCodesPerIP, now)
 	}
-	now = now.Add(11 * time.Minute)
-	if err := signInFrom(s, "a@b.c", "192.0.2.7", now); !errors.Is(err, db.ErrEmailLocked) {
-		t.Fatalf("after %d wrong codes from %d addresses: want ErrEmailLocked, got %v", db.WrongCodesPerEmail, ips, err)
+	if err := signInFrom(s, "a@b.c", "192.0.2.7", now.Add(11*time.Minute)); err != nil {
+		t.Fatalf("owner from a clean address: %v", err)
 	}
-	if err := signInFrom(s, "x@y.z", "10.0.0.1", now); err != nil {
-		t.Fatalf("other addresses are unaffected: %v", err)
+}
+
+// Guesses on one code from many addresses are bounded: CodeMaxWrongTotal wrong tries in
+// all burn the code (it never works again), which locks no one out, since the owner just
+// requests a new one. With the daily send cap this bounds guesses per email per day at
+// CodeSendsPerDay * CodeMaxWrongTotal, however many addresses guess.
+func TestManyAddressesGuessingBurnTheCodeNotTheEmail(t *testing.T) {
+	s := db.NewStore(dbtest.New(t))
+	ctx := context.Background()
+	if err := s.PutCode(ctx, "a@b.c", []byte("h"), t0); err != nil {
+		t.Fatal(err)
+	}
+	wrong := 0
+	for i := 0; wrong < db.CodeMaxWrongTotal; i++ {
+		ip := fmt.Sprintf("10.0.0.%d", i+1)
+		for j := 0; j < db.CodeMaxAttempts-1 && wrong < db.CodeMaxWrongTotal; j++ { // stay under the per-address lock
+			s.ConsumeCode(ctx, "a@b.c", ip, []byte("bad"), t0) //nolint:errcheck
+			wrong++
+		}
+	}
+	if err := s.ConsumeCode(ctx, "a@b.c", "192.0.2.7", []byte("h"), t0); !errors.Is(err, db.ErrCodeExpired) {
+		t.Fatalf("right code after %d wrong tries from many addresses: want ErrCodeExpired, got %v", wrong, err)
+	}
+	// The email isn't locked: a new code works from anywhere, including a guessing address.
+	if err := s.PutCode(ctx, "a@b.c", []byte("h2"), t0.Add(11*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ConsumeCode(ctx, "a@b.c", "10.0.0.1", []byte("h2"), t0.Add(11*time.Minute)); err != nil {
+		t.Fatalf("new code: %v", err)
+	}
+	if db.CodeMaxWrongTotal <= db.CodeMaxAttempts {
+		t.Fatal("one address alone must never be able to burn a code")
+	}
+}
+
+func TestPutCodeAllowsTenSendsPerDay(t *testing.T) {
+	s := db.NewStore(dbtest.New(t))
+	ctx := context.Background()
+	now := t0
+	for i := 1; i <= db.CodeSendsPerDay; i++ {
+		if err := s.PutCode(ctx, "a@b.c", []byte{byte(i)}, now); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+		now = now.Add(11 * time.Minute) // past the 10-minute window each time
+	}
+	err := s.PutCode(ctx, "a@b.c", []byte{99}, now)
+	if !errors.Is(err, db.ErrTooManyToday) {
+		t.Fatalf("send %d within a day: want ErrTooManyToday, got %v", db.CodeSendsPerDay+1, err)
+	}
+	if until, _ := s.CodesResumeAt(ctx, "a@b.c", now); !until.Equal(t0.Add(24 * time.Hour)) {
+		t.Fatalf("sends resume at %v, want %v", until, t0.Add(24*time.Hour))
+	}
+	// The cap is per email.
+	if err := s.PutCode(ctx, "x@y.z", []byte{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	// A refused send doesn't replace the code that was sent.
+	if err := s.ConsumeCode(ctx, "a@b.c", "203.0.113.1", []byte{byte(db.CodeSendsPerDay)}, now.Add(-11*time.Minute+time.Minute)); err != nil {
+		t.Fatalf("the last code sent still works: %v", err)
+	}
+	// A day after the first send, codes go out again.
+	if err := s.PutCode(ctx, "a@b.c", []byte{7}, t0.Add(24*time.Hour)); err != nil {
+		t.Fatalf("next day: %v", err)
+	}
+}
+
+func TestCleanupKeepsTodaysSendCount(t *testing.T) {
+	s := db.NewStore(dbtest.New(t))
+	ctx := context.Background()
+	now := time.Now().UTC().Add(-2 * time.Hour) // Cleanup uses the database clock
+	for i := 0; i < db.CodeSendsPerDay; i++ {
+		if err := s.PutCode(ctx, "a@b.c", []byte{byte(i)}, now); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(11 * time.Minute)
+	}
+	if _, _, err := s.Cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutCode(ctx, "a@b.c", []byte{1}, now); !errors.Is(err, db.ErrTooManyToday) {
+		t.Fatalf("cleanup must not reset the daily cap: %v", err)
 	}
 }
 

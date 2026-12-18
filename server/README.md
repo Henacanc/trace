@@ -17,7 +17,9 @@ ahead of a deploy.
 ## Configuration
 
 All variables are required except those with a default. A missing or invalid value stops
-startup with one message listing every problem.
+startup with one message listing every problem. So does using one value for two secrets
+(`JWT_SECRET`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `RESEND_API_KEY`,
+`ADMIN_SECRET`, `LICENSE_SIGNING_KEY`): generate each one separately.
 
 | Variable | |
 |---|---|
@@ -64,8 +66,8 @@ Signed-in routes take the session cookie (website) or `Authorization: Bearer <to
 
 | Route | Auth | Body → reply |
 |---|---|---|
-| `POST /auth/signup` | | `{ email, intent? }` → `{ ok }`; emails a 6-digit code. 3 per address per 10 min (429) |
-| `POST /auth/verify` | | `{ email, code, want_token? }` → `{ user, new_user, expires_at, token? }` and the cookie. Codes expire in 10 min; 5 wrong tries lock the code |
+| `POST /auth/signup` | | `{ email, intent? }` → `{ ok }`; emails a 6-digit code. 3 per address per 10 min, 10 per address per 24 h (429 with `Retry-After`) |
+| `POST /auth/verify` | | `{ email, code, want_token? }` → `{ user, new_user, expires_at, token? }` and the cookie. Codes expire in 10 min; 5 wrong tries from one client lock the code for that client |
 | `GET /auth/me` | user | `{ user }` |
 | `POST /auth/refresh` | user | → `{ user, expires_at, token? }`: a new 30-day session whose token has the current plan; the old session ends. Bearer callers get `token`, cookie callers a new cookie. Single-use (a second refresh of the same session gets 401), and refused 90 days after the original sign-in |
 | `POST /auth/logout-all` | user | ends every session of this user (all devices); clears the cookie |
@@ -82,8 +84,16 @@ Signed-in routes take the session cookie (website) or `Authorization: Bearer <to
 | `POST /admin/license/revoke` | admin | `{ license_key }`; no replacement |
 
 `/auth/*` allows 20 requests per client per minute. A client is an IPv4 address or an
-IPv6 /64. Wrong sign-in codes: 5 per code, 10 a day per email from one client, 50 a day
-per email in total.
+IPv6 /64. Wrong sign-in codes lock per client and email: 5 per code, 10 a day. There is
+no lock per email alone, so wrong guesses from other clients never stop the owner signing
+in with the right code. Guessing from many clients is bounded per code instead: 25 wrong
+tries in all burn the code (the owner requests a new one), so with 10 codes a day an
+email takes at most 250 guesses a day, 1 in 4,000 for a 6-digit code.
+
+No CAPTCHA yet. The cost: anyone who knows an email can spend its 10 codes for the day
+(3 per 10 min), and its owner can't get a new code until the first is 24 hours old.
+Signed-in sessions are unaffected. If that or guessing from many clients shows up, add a
+CAPTCHA to `/auth/signup`.
 
 ## Known limits
 

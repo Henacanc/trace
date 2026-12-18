@@ -628,10 +628,7 @@ fn account_section_with(ui: &mut Ui, config: &mut AppConfig, api: &str) {
             &format!("{plan} plan. Plan changes on the website reach this app within a week, or right away if you sign out and back in."),
             "Sign out", None)
         {
-            if let Some(token) = crate::account::token(config).map(str::to_string) {
-                let api = crate::account::Api::new(&crate::account::token_server(config));
-                std::thread::spawn(move || api.logout(&token));
-            }
+            // Queued and sent by the app; a logout that doesn't go through is retried.
             crate::account::sign_out(config);
         }
         return;

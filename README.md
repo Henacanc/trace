@@ -111,3 +111,13 @@ TRACE_CLAUDE_ID=aria   # your name, a persona, a project role — any string wor
 - Storage: `graph.json` — plain JSON, human-readable
 - UI: `trace-app`, a native egui desktop app
 - No cloud, no database, no server, no network calls
+
+## Cloned before v0.1.4?
+
+The git history was rewritten on 2026-12-17 to strip compiled binaries, so every commit
+up to and including v0.1.4 has a new hash. A clone made before then can't pull or push cleanly:
+delete it and clone again.
+
+```bash
+git clone https://github.com/henacanc/trace.git
+```

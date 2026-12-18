@@ -89,7 +89,17 @@ func (s *Server) Signup(w http.ResponseWriter, r *http.Request) {
 		httpx.Internal(w, "new code", err)
 		return
 	}
-	err = s.Store.PutCode(r.Context(), email, s.codeHash(email, code), s.now())
+	now := s.now()
+	err = s.Store.PutCode(r.Context(), email, s.codeHash(email, code), now)
+	if errors.Is(err, db.ErrTooManyToday) {
+		wait := time.Duration(db.CodeDay)
+		if until, uerr := s.Store.CodesResumeAt(r.Context(), email, now); uerr == nil && until.After(now) {
+			wait = until.Sub(now)
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+		httpx.Error(w, http.StatusTooManyRequests, "We've sent 10 codes to this address today. Use the newest one, or try again tomorrow.")
+		return
+	}
 	if errors.Is(err, db.ErrTooManyCodes) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(db.CodeSendWindow.Seconds())))
 		httpx.Error(w, http.StatusTooManyRequests, "We've sent 3 codes to this address in the last 10 minutes. Use the newest one, or wait a few minutes.")

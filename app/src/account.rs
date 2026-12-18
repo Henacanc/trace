@@ -171,8 +171,22 @@ fn store_session(config: &mut AppConfig, token: &str, server: &str) -> Result<Cl
     Ok(claims)
 }
 
-/// Forgets the token and goes back to Free.
+/// Signs out here and queues the session to be ended on the server (see `end_logouts`):
+/// the app is Free at once, and a logout the server doesn't confirm (offline, an error,
+/// the app closed first) is retried at later launches instead of leaving the session
+/// usable on the server until it expires.
 pub fn sign_out(config: &mut AppConfig) {
+    if let Some(token) = config.session.token.clone() {
+        let server = token_server(config);
+        queue_logout(config, PendingLogout { server, token });
+        config.session.flush_requested = true;
+    }
+    forget_session(config);
+}
+
+/// Forgets the token and goes back to Free, without queueing a logout: for sessions the
+/// server has already ended or refuses (expired, revoked, unreadable).
+pub fn forget_session(config: &mut AppConfig) {
     config.session.token = None;
     config.extra.remove(SERVER_KEY);
     config.extra.remove(FILE_KEY);
@@ -180,6 +194,96 @@ pub fn sign_out(config: &mut AppConfig) {
         .map(|e| format!("Signed out, but the system keyring wouldn't remove the old sign-in ({e})."));
     config.extra.remove("account_email");
     config.extra.insert("plan".into(), "free".into());
+}
+
+/// A session signed out here whose end the server hasn't confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingLogout { pub server: String, pub token: String }
+
+/// Where the queue goes when there is no keyring: config.json (0600), like the token.
+const PENDING_FILE_KEY: &str = "logout_pending";
+/// A queue longer than this drops its oldest entries.
+const MAX_PENDING: usize = 16;
+/// Serializes read-modify-write of the keyring queue (the UI thread queues, a worker ends).
+static PENDING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn parse_pending(raw: &str) -> Vec<PendingLogout> {
+    raw.lines().filter_map(|l| l.split_once('\t'))
+        .map(|(server, token)| PendingLogout { server: server.into(), token: token.into() })
+        .filter(|p| safe_base(&p.server) && !p.token.is_empty())
+        .collect()
+}
+
+fn join_pending(list: &[PendingLogout]) -> String {
+    list.iter().map(|p| format!("{}\t{}", p.server, p.token)).collect::<Vec<_>>().join("\n")
+}
+
+fn file_pending(config: &AppConfig) -> Vec<PendingLogout> {
+    config.extra.get(PENDING_FILE_KEY).and_then(|v| v.as_str()).map(parse_pending).unwrap_or_default()
+}
+
+fn set_file_pending(config: &mut AppConfig, list: &[PendingLogout]) {
+    if list.is_empty() { config.extra.remove(PENDING_FILE_KEY); }
+    else { config.extra.insert(PENDING_FILE_KEY.into(), join_pending(list).into()); }
+}
+
+fn queue_logout(config: &mut AppConfig, entry: PendingLogout) {
+    let _g = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let store = config.session.pending.clone();
+    if let Ok(current) = store.get() {
+        let mut list = current.as_deref().map(parse_pending).unwrap_or_default();
+        list.retain(|p| p.token != entry.token);
+        list.push(entry.clone());
+        let skip = list.len().saturating_sub(MAX_PENDING);
+        if store.set(&join_pending(&list[skip..])).is_ok() { return; }
+    }
+    // No keyring: the private config file, where the token itself was kept.
+    let mut list = file_pending(config);
+    list.retain(|p| p.token != entry.token);
+    list.push(entry);
+    let skip = list.len().saturating_sub(MAX_PENDING);
+    set_file_pending(config, &list[skip..]);
+}
+
+/// The queued sign-outs still worth sending: a token past its expiry is refused by the
+/// server anyway, so it is left out (and dropped the next time the queue is written).
+pub fn pending_logouts(config: &AppConfig, now: i64) -> Vec<PendingLogout> {
+    let mut list = config.session.pending.get().ok().flatten().as_deref().map(parse_pending).unwrap_or_default();
+    for p in file_pending(config) {
+        if !list.iter().any(|q| q.token == p.token) { list.push(p); }
+    }
+    list.retain(|p| decode_claims(&p.token).is_some_and(|c| now < c.exp));
+    list
+}
+
+/// Asks each server to end its session (blocking: run it off the UI thread). Sessions the
+/// server ended, or no longer knows, leave the keyring queue; the rest stay for the next
+/// try. Returns the tokens that ended, for `drop_ended`.
+pub fn end_logouts(store: &dyn crate::token::Store, list: &[PendingLogout], now: i64) -> Vec<String> {
+    let ended: Vec<String> = list.iter()
+        .filter(|p| Api::new(&p.server).logout(&p.token))
+        .map(|p| p.token.clone()).collect();
+    let _g = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(Some(raw)) = store.get() {
+        let rest: Vec<PendingLogout> = parse_pending(&raw).into_iter()
+            .filter(|p| !ended.contains(&p.token) && still_valid(p, now))
+            .collect();
+        let _ = if rest.is_empty() { store.delete() } else { store.set(&join_pending(&rest)) };
+    }
+    ended
+}
+
+fn still_valid(p: &PendingLogout, now: i64) -> bool { decode_claims(&p.token).is_some_and(|c| now < c.exp) }
+
+/// Removes ended sessions from the config-file queue (the keyring one is handled by
+/// `end_logouts`). Returns true when config.json should be saved.
+pub fn drop_ended(config: &mut AppConfig, ended: &[String], now: i64) -> bool {
+    let before = file_pending(config);
+    let after: Vec<PendingLogout> = before.iter()
+        .filter(|p| !ended.contains(&p.token) && still_valid(p, now)).cloned().collect();
+    if after.len() == before.len() { return false; }
+    set_file_pending(config, &after);
+    true
 }
 
 /// Applies a background refresh. Returns true when the config changed and should be saved.
@@ -190,7 +294,7 @@ pub fn apply_refresh(config: &mut AppConfig, result: Result<String, RefreshError
             let server = token_server(config);
             store_session(config, &token, &server).is_ok()
         }
-        Err(RefreshError::SignedOut) => { sign_out(config); true }
+        Err(RefreshError::SignedOut) => { forget_session(config); true }
         Err(RefreshError::Unreachable) => false,
     }
 }
@@ -263,9 +367,13 @@ impl Api {
         }
     }
 
-    /// Ends the session on the server. Best effort: signing out locally never waits on it.
-    pub fn logout(&self, token: &str) {
-        let _ = self.post("/auth/logout", Some(token), serde_json::json!({}));
+    /// Ends the session on the server. True when it has ended: the server confirmed, or
+    /// no longer knows the session (401). Offline or a server error is false: try again.
+    pub fn logout(&self, token: &str) -> bool {
+        match self.post("/auth/logout", Some(token), serde_json::json!({})) {
+            Ok(_) | Err(CallError::Status(401, _)) => true,
+            Err(_) => false,
+        }
     }
 }
 
@@ -415,7 +523,7 @@ mod tests {
         let api = Api::new(&base);
         assert_eq!(api.refresh("tok-1"), Ok("tok-2".into()));
         assert_eq!(api.refresh("tok-1"), Err(RefreshError::SignedOut));
-        api.logout("tok-2");
+        assert!(api.logout("tok-2"));
         let seen = seen.lock().unwrap();
         assert!(seen[0].starts_with("POST /auth/refresh | Bearer tok-1"), "{}", seen[0]);
         assert!(seen[2].starts_with("POST /auth/logout | Bearer tok-2"), "{}", seen[2]);
@@ -454,7 +562,7 @@ mod tests {
         assert_eq!(api.refresh(&token), Err(RefreshError::SignedOut), "the old session ended");
         crate::settings::save_config_to(std::path::Path::new(&path), &cfg).unwrap();
 
-        api.logout(&fresh);
+        assert!(api.logout(&fresh));
         assert_eq!(api.refresh(&fresh), Err(RefreshError::SignedOut), "logout ended it on the server");
     }
 
@@ -579,6 +687,118 @@ mod tests {
         assert_eq!(token_server(&cfg), "http://127.0.0.1:7001", "a refresh keeps the issuer");
         sign_out(&mut cfg);
         assert_eq!(token_server(&cfg), "https://staging.example");
+    }
+
+    // ── Z-4: a sign-out the server didn't confirm is retried, not forgotten ──────
+
+    fn two_stores() -> (Arc<Memory>, Arc<Memory>, AppConfig) {
+        let (session, pending) = (Arc::new(Memory::default()), Arc::new(Memory::default()));
+        let cfg = AppConfig { session: Slot::with_stores(session.clone(), pending.clone()), ..Default::default() };
+        (session, pending, cfg)
+    }
+
+    #[test]
+    fn signing_out_queues_the_session_until_the_server_ends_it() {
+        let (session, pending, mut cfg) = two_stores();
+        cfg.account_api = "http://127.0.0.1:7001".into();
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        sign_out(&mut cfg);
+        assert_eq!(session.get().unwrap(), None, "no longer signed in here");
+        assert_eq!(signed_in(&cfg), None);
+        assert_eq!(cfg.extra["plan"], "free");
+        let queued = pending_logouts(&cfg, IAT);
+        assert_eq!(queued, vec![PendingLogout { server: "http://127.0.0.1:7001".into(), token: GO_TOKEN.into() }]);
+        assert!(cfg.session.flush_requested, "the app should try to end it now");
+        assert!(!serde_json::to_string(&cfg).unwrap().contains(GO_TOKEN), "queued in the keyring, not config.json");
+
+        let mut next = relaunch(&cfg, session);
+        next.session = Slot::with_stores(next.session.store.clone(), pending);
+        assert_eq!(pending_logouts(&next, IAT), queued, "the queue survives a restart");
+    }
+
+    #[test]
+    fn a_failed_logout_stays_queued_and_a_confirmed_one_leaves() {
+        let (base, seen) = fake(vec![(503, r#"{"error":"down"}"#), (200, r#"{"ok":true}"#)]);
+        let (_, pending, mut cfg) = two_stores();
+        cfg.account_api = base;
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        sign_out(&mut cfg);
+
+        let ended = end_logouts(pending.as_ref(), &pending_logouts(&cfg, IAT), IAT);
+        assert!(ended.is_empty());
+        assert_eq!(pending_logouts(&cfg, IAT).len(), 1, "a 503 is not an ended session");
+
+        let ended = end_logouts(pending.as_ref(), &pending_logouts(&cfg, IAT), IAT);
+        assert_eq!(ended, vec![GO_TOKEN.to_string()]);
+        assert!(pending_logouts(&cfg, IAT).is_empty());
+        assert_eq!(pending.get().unwrap(), None, "an empty queue leaves nothing in the keyring");
+        assert!(seen.lock().unwrap().iter().all(|r| r.starts_with(&format!("POST /auth/logout | Bearer {GO_TOKEN}"))));
+    }
+
+    #[test]
+    fn a_session_the_server_no_longer_knows_counts_as_ended() {
+        let (base, _) = fake(vec![(401, r#"{"error":"Your session has ended."}"#)]);
+        let (_, pending, mut cfg) = two_stores();
+        cfg.account_api = base;
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        sign_out(&mut cfg);
+        assert_eq!(end_logouts(pending.as_ref(), &pending_logouts(&cfg, IAT), IAT).len(), 1);
+        assert!(pending_logouts(&cfg, IAT).is_empty());
+    }
+
+    #[test]
+    fn offline_keeps_it_queued() {
+        let (_, pending, mut cfg) = two_stores();
+        cfg.account_api = "http://127.0.0.1:9".into(); // nothing listens
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        sign_out(&mut cfg);
+        assert!(end_logouts(pending.as_ref(), &pending_logouts(&cfg, IAT), IAT).is_empty());
+        assert_eq!(pending_logouts(&cfg, IAT).len(), 1);
+    }
+
+    #[test]
+    fn expired_sessions_leave_the_queue_without_a_call() {
+        let (_, _, mut cfg) = two_stores();
+        cfg.account_api = "http://127.0.0.1:9".into();
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        sign_out(&mut cfg);
+        assert!(pending_logouts(&cfg, EXP).is_empty(), "the server refuses an expired token anyway");
+    }
+
+    #[test]
+    fn signing_out_twice_while_offline_queues_both() {
+        use base64::Engine as _;
+        let other = format!("x.{}.y", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            format!(r#"{{"email":"b@c.d","plan":"free","user_id":"u2","iat":{IAT},"exp":{EXP}}}"#)));
+        let (_, _, mut cfg) = two_stores();
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        sign_out(&mut cfg);
+        sign_in_with(&mut cfg, &other).unwrap();
+        sign_out(&mut cfg);
+        let tokens: Vec<String> = pending_logouts(&cfg, IAT).into_iter().map(|p| p.token).collect();
+        assert_eq!(tokens, vec![GO_TOKEN.to_string(), other]);
+    }
+
+    #[test]
+    fn a_session_the_server_already_ended_is_not_queued() {
+        let (_, _, mut cfg) = two_stores();
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        assert!(apply_refresh(&mut cfg, Err(RefreshError::SignedOut)));
+        assert_eq!(signed_in(&cfg), None);
+        assert!(pending_logouts(&cfg, IAT).is_empty());
+    }
+
+    #[test]
+    fn without_a_keyring_the_queue_lives_in_the_private_file() {
+        let mut cfg = AppConfig { session: Slot::with_stores(Arc::new(NoKeyring), Arc::new(NoKeyring)), ..Default::default() };
+        sign_in_with(&mut cfg, GO_TOKEN).unwrap();
+        sign_out(&mut cfg);
+        assert_eq!(pending_logouts(&cfg, IAT).len(), 1);
+        let next = relaunch(&cfg, Arc::new(NoKeyring));
+        assert_eq!(pending_logouts(&next, IAT).len(), 1, "kept in config.json (0600) for the next launch");
+        let mut next = next;
+        drop_ended(&mut next, &[GO_TOKEN.to_string()], IAT);
+        assert!(pending_logouts(&next, IAT).is_empty());
     }
 
     #[test]

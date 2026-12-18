@@ -203,6 +203,8 @@ pub struct TraceApp {
     should_quit: bool,
     /// A background token refresh started at launch; applied on the UI thread when it lands.
     refresh: Option<std::sync::mpsc::Receiver<Result<String, account::RefreshError>>>,
+    /// Sign-outs being sent to the server; answers the tokens that ended.
+    logouts: Option<std::sync::mpsc::Receiver<Vec<String>>>,
 }
 
 impl TraceApp {
@@ -287,8 +289,10 @@ impl TraceApp {
             #[cfg(feature = "tray")]
             should_quit: false,
             refresh: None,
+            logouts: None,
         };
         app.start_account_check(&cc.egui_ctx);
+        app.start_logouts(&cc.egui_ctx);
 
         app.reload_graph();
         if let Ok(meta) = std::fs::metadata(&app.graph_path) {
@@ -367,7 +371,8 @@ impl TraceApp {
         match account::launch_action(&self.config, now) {
             account::Launch::Nothing => {}
             account::Launch::SignOut => {
-                account::sign_out(&mut self.config);
+                // Expired or unreadable: the server refuses it already, nothing to end there.
+                account::forget_session(&mut self.config);
                 if let Err(e) = settings::save_config(&self.config) { eprintln!("[trace-app] settings: {e}"); }
             }
             account::Launch::Refresh => {
@@ -382,6 +387,40 @@ impl TraceApp {
                 self.refresh = Some(rx);
             }
         }
+    }
+
+    /// Sends queued sign-outs to their servers off the UI thread. Ones that don't go
+    /// through (offline, a server error) stay queued for the next launch.
+    fn start_logouts(&mut self, ctx: &egui::Context) {
+        self.config.session.flush_requested = false;
+        if self.logouts.is_some() { self.config.session.flush_requested = true; return; } // after this run
+        let now = chrono::Utc::now().timestamp();
+        let list = account::pending_logouts(&self.config, now);
+        if list.is_empty() {
+            if account::drop_ended(&mut self.config, &[], now) {
+                if let Err(e) = settings::save_config(&self.config) { eprintln!("[trace-app] settings: {e}"); }
+            }
+            return;
+        }
+        let store = self.config.session.pending.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(account::end_logouts(store.as_ref(), &list, now));
+            ctx.request_repaint();
+        });
+        self.logouts = Some(rx);
+    }
+
+    fn finish_logouts(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.logouts {
+            let Ok(ended) = rx.try_recv() else { return };
+            self.logouts = None;
+            if account::drop_ended(&mut self.config, &ended, chrono::Utc::now().timestamp()) {
+                if let Err(e) = settings::save_config(&self.config) { eprintln!("[trace-app] settings: {e}"); }
+            }
+        }
+        if self.config.session.flush_requested { self.start_logouts(ctx); }
     }
 
     fn finish_account_check(&mut self) {
@@ -565,6 +604,7 @@ impl TraceApp {
 impl eframe::App for TraceApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.finish_account_check();
+        self.finish_logouts(ctx);
         // Debug-only: TRACE_DEV_SHOT=<file.ppm> grabs the rendered frame after ~3 s and exits.
         // Works with the monitor asleep, unlike grabbing the X window.
         #[cfg(debug_assertions)]

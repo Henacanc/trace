@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,12 +25,16 @@ import (
 const testSeed = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
 
 type fakePay struct {
-	mu       sync.Mutex
-	checkout *billing.Checkout
-	portal   [2]string // customer, return URL
-	fail     bool
-	subs     map[string]billing.Sub // Stripe's current record of each subscription
-	frozen   bool                   // when set, webhook() no longer mirrors events into subs
+	mu         sync.Mutex
+	checkout   *billing.Checkout
+	started    int               // Checkout sessions created
+	sessions   map[string]string // session id -> status
+	cancelled  []string          // subscriptions cancelled and refunded as duplicates
+	failCancel bool
+	portal     [2]string // customer, return URL
+	fail       bool
+	subs       map[string]billing.Sub // Stripe's current record of each subscription
+	frozen     bool                   // when set, webhook() no longer mirrors events into subs
 }
 
 func (f *fakePay) setSub(s billing.Sub) {
@@ -101,14 +106,54 @@ func (f *fakePay) Subscription(_ context.Context, id string) (billing.Sub, error
 	return s, nil
 }
 
-func (f *fakePay) CheckoutURL(_ context.Context, c billing.Checkout) (string, error) {
+func (f *fakePay) StartCheckout(_ context.Context, c billing.Checkout) (billing.Session, error) {
+	time.Sleep(15 * time.Millisecond) // a real Stripe round trip, so concurrent requests overlap
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return billing.Session{}, errors.New("stripe down")
+	}
+	f.checkout = &c
+	f.started++
+	id := fmt.Sprintf("cs_%d", f.started)
+	if f.sessions == nil {
+		f.sessions = map[string]string{}
+	}
+	f.sessions[id] = "open"
+	return billing.Session{ID: id, URL: fmt.Sprintf("https://checkout.stripe.test/c/%d", f.started), ExpiresAt: c.ExpiresAt}, nil
+}
+
+func (f *fakePay) CheckoutStatus(_ context.Context, id string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
 		return "", errors.New("stripe down")
 	}
-	f.checkout = &c
-	return "https://checkout.stripe.test/c/1", nil
+	st, ok := f.sessions[id]
+	if !ok {
+		return "", errors.New("no such checkout session")
+	}
+	return st, nil
+}
+
+func (f *fakePay) setSession(id, status string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[id] = status
+}
+
+func (f *fakePay) CancelAndRefund(_ context.Context, subID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail || f.failCancel {
+		return errors.New("stripe down")
+	}
+	f.cancelled = append(f.cancelled, subID)
+	if sub, ok := f.subs[subID]; ok {
+		sub.Status = "canceled"
+		f.subs[subID] = sub
+	}
+	return nil
 }
 
 func (f *fakePay) PortalURL(_ context.Context, customer, ret string) (string, error) {

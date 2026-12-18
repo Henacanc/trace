@@ -3,6 +3,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -18,6 +19,14 @@ type Checkout struct {
 	PriceID    string
 	SuccessURL string
 	CancelURL  string
+	ExpiresAt  time.Time // zero means Stripe's default (24 h); Stripe accepts 30 min to 24 h
+}
+
+// Session is a Checkout session we started.
+type Session struct {
+	ID        string
+	URL       string
+	ExpiresAt time.Time
 }
 
 // Stripe creates Checkout and billing-portal sessions.
@@ -35,8 +44,8 @@ func newStripe(key, baseURL string) *Stripe {
 	return &Stripe{api: client.New(key, stripe.NewBackendsWithConfig(cfg))}
 }
 
-// CheckoutURL starts a subscription Checkout and returns the page to send the person to.
-func (s *Stripe) CheckoutURL(ctx context.Context, c Checkout) (string, error) {
+// StartCheckout starts a subscription Checkout and returns the session to send the person to.
+func (s *Stripe) StartCheckout(ctx context.Context, c Checkout) (Session, error) {
 	p := &stripe.CheckoutSessionParams{
 		Mode:              stripe.String(string(stripe.CheckoutSessionModeSubscription)),
 		ClientReferenceID: stripe.String(c.UserID),
@@ -50,12 +59,74 @@ func (s *Stripe) CheckoutURL(ctx context.Context, c Checkout) (string, error) {
 	} else {
 		p.CustomerEmail = stripe.String(c.Email)
 	}
+	if !c.ExpiresAt.IsZero() {
+		p.ExpiresAt = stripe.Int64(c.ExpiresAt.Unix())
+	}
 	p.Context = ctx
 	sess, err := s.api.CheckoutSessions.New(p)
 	if err != nil {
-		return "", fmt.Errorf("stripe checkout: %w", err)
+		return Session{}, fmt.Errorf("stripe checkout: %w", err)
 	}
-	return sess.URL, nil
+	out := Session{ID: sess.ID, URL: sess.URL}
+	if sess.ExpiresAt > 0 {
+		out.ExpiresAt = time.Unix(sess.ExpiresAt, 0).UTC()
+	}
+	return out, nil
+}
+
+// CheckoutStatus returns a Checkout session's status: "open", "complete" or "expired".
+func (s *Stripe) CheckoutStatus(ctx context.Context, id string) (string, error) {
+	p := &stripe.CheckoutSessionParams{}
+	p.Context = ctx
+	sess, err := s.api.CheckoutSessions.Get(id, p)
+	if err != nil {
+		return "", fmt.Errorf("stripe checkout status: %w", err)
+	}
+	return string(sess.Status), nil
+}
+
+// CancelAndRefund ends a subscription at once and refunds what its latest invoice took.
+// It is for a duplicate purchase and is safe to call again: an already-cancelled
+// subscription is not cancelled twice, and the refund uses a fixed idempotency key and
+// treats "already refunded" as done.
+func (s *Stripe) CancelAndRefund(ctx context.Context, subID string) error {
+	gp := &stripe.SubscriptionParams{}
+	gp.Context = ctx
+	gp.AddExpand("latest_invoice")
+	sub, err := s.api.Subscriptions.Get(subID, gp)
+	if err != nil {
+		return fmt.Errorf("stripe subscription: %w", err)
+	}
+	if sub.Status != stripe.SubscriptionStatusCanceled && sub.Status != stripe.SubscriptionStatusIncompleteExpired {
+		cp := &stripe.SubscriptionCancelParams{Prorate: stripe.Bool(false), InvoiceNow: stripe.Bool(false)}
+		cp.Context = ctx
+		if _, err := s.api.Subscriptions.Cancel(subID, cp); err != nil {
+			return fmt.Errorf("stripe cancel: %w", err)
+		}
+	}
+	inv := sub.LatestInvoice
+	if inv == nil || !inv.Paid {
+		return nil // nothing was taken
+	}
+	rp := &stripe.RefundParams{}
+	switch {
+	case inv.PaymentIntent != nil && inv.PaymentIntent.ID != "":
+		rp.PaymentIntent = stripe.String(inv.PaymentIntent.ID)
+	case inv.Charge != nil && inv.Charge.ID != "":
+		rp.Charge = stripe.String(inv.Charge.ID)
+	default:
+		return nil // paid without a charge (a 100% coupon or customer balance)
+	}
+	rp.Context = ctx
+	rp.SetIdempotencyKey("trace-duplicate-refund-" + subID)
+	if _, err := s.api.Refunds.New(rp); err != nil {
+		var se *stripe.Error
+		if errors.As(err, &se) && se.Code == stripe.ErrorCodeChargeAlreadyRefunded {
+			return nil
+		}
+		return fmt.Errorf("stripe refund: %w", err)
+	}
+	return nil
 }
 
 // PortalURL opens Stripe's billing portal (card, invoices, cancel) for a customer.

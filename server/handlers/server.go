@@ -24,7 +24,9 @@ type Mailer interface {
 
 // Payments starts Stripe Checkout and portal sessions.
 type Payments interface {
-	CheckoutURL(ctx context.Context, c billing.Checkout) (string, error)
+	StartCheckout(ctx context.Context, c billing.Checkout) (billing.Session, error)
+	CheckoutStatus(ctx context.Context, sessionID string) (string, error)
+	CancelAndRefund(ctx context.Context, subID string) error
 	PortalURL(ctx context.Context, customerID, returnURL string) (string, error)
 	Subscription(ctx context.Context, id string) (billing.Sub, error)
 }

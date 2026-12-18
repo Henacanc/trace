@@ -113,3 +113,38 @@ func TestTrustProxyMustBeABoolean(t *testing.T) {
 		}
 	}
 }
+
+// L2: one value reused for two secrets means leaking one leaks both (e.g. the admin
+// secret pasted as the JWT secret lets anyone holding admin forge sessions).
+func TestLoadRefusesTheSameValueForTwoSecrets(t *testing.T) {
+	shared := strings.Repeat("x", 40)
+	pairs := [][2]string{
+		{"JWT_SECRET", "ADMIN_SECRET"},
+		{"STRIPE_SECRET_KEY", "RESEND_API_KEY"},
+		{"STRIPE_WEBHOOK_SECRET", "JWT_SECRET"},
+		{"LICENSE_SIGNING_KEY", "ADMIN_SECRET"},
+	}
+	for _, p := range pairs {
+		m := full()
+		m[p[0]], m[p[1]] = shared, shared
+		_, err := Load(env(m))
+		if err == nil {
+			t.Fatalf("%s and %s share a value: want an error", p[0], p[1])
+		}
+		if !strings.Contains(err.Error(), p[0]) || !strings.Contains(err.Error(), p[1]) || strings.Contains(err.Error(), shared) {
+			t.Fatalf("error must name both variables and never print the secret: %v", err)
+		}
+	}
+	// Surrounding spaces don't make two values different.
+	m := full()
+	m["JWT_SECRET"], m["ADMIN_SECRET"] = shared, "  "+shared+"\n"
+	if _, err := Load(env(m)); err == nil {
+		t.Fatal("whitespace must not hide a reused secret")
+	}
+}
+
+func TestLoadAcceptsDistinctSecrets(t *testing.T) {
+	if _, err := Load(env(full())); err != nil {
+		t.Fatal(err)
+	}
+}

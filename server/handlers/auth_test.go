@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"trace-server/middleware"
 
@@ -54,6 +55,25 @@ func TestSignupLimitsCodesPerEmail(t *testing.T) {
 		t.Fatal("429 should say when to retry")
 	}
 	e.now = e.now.Add(11 * time.Minute)
+	e.do("POST", "/auth/signup", map[string]any{"email": "a@example.com"}).want(t, 200)
+}
+
+func TestSignupCapsCodesPerEmailPerDay(t *testing.T) {
+	e := newEnv(t)
+	start := e.now
+	for i := 0; i < 10; i++ {
+		e.do("POST", "/auth/signup", map[string]any{"email": "a@example.com"}).want(t, 200)
+		e.now = e.now.Add(11 * time.Minute)
+	}
+	r := e.do("POST", "/auth/signup", map[string]any{"email": "a@example.com"}).want(t, 429)
+	if msg := r.body["error"].(string); !strings.Contains(msg, "10 codes") || !strings.Contains(msg, "today") {
+		t.Fatalf("message: %s", msg)
+	}
+	wait := start.Add(24 * time.Hour).Sub(e.now)
+	if got := r.Header().Get("Retry-After"); got != strconv.Itoa(int(wait.Seconds())) {
+		t.Fatalf("Retry-After %q, want %d (when the first code is a day old)", got, int(wait.Seconds()))
+	}
+	e.now = start.Add(24 * time.Hour)
 	e.do("POST", "/auth/signup", map[string]any{"email": "a@example.com"}).want(t, 200)
 }
 

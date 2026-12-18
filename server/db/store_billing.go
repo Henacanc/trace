@@ -31,6 +31,81 @@ func recordEvent(ctx context.Context, tx pgx.Tx, id, typ string) error {
 	return nil
 }
 
+// RecordEvent marks a Stripe event as applied, or returns ErrDuplicateEvent.
+func (s *Store) RecordEvent(ctx context.Context, id, typ string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := recordEvent(ctx, tx, id, typ); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// EventSeen says whether a Stripe event was already applied.
+func (s *Store) EventSeen(ctx context.Context, id string) (bool, error) {
+	var seen bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM stripe_events WHERE id = $1)`, id).Scan(&seen)
+	return seen, err
+}
+
+// OpenCheckout is the Checkout session a person was last sent to.
+type OpenCheckout struct {
+	SessionID string
+	URL       string
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
+// WithCheckout runs decide while holding a lock on the user, so one person's Checkout
+// requests run one at a time. decide gets their current plan and the Checkout they were
+// last sent to (nil if none) and returns the one to send them to now; a different one
+// than open is stored. Whatever decide returns is passed back, with its error.
+func (s *Store) WithCheckout(ctx context.Context, userID string,
+	decide func(plan models.Plan, open *OpenCheckout) (*OpenCheckout, error)) (*OpenCheckout, error) {
+	if !isUUID(userID) {
+		return nil, ErrUnknownUser
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var plan models.Plan
+	err = tx.QueryRow(ctx, `SELECT plan FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&plan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrUnknownUser
+	}
+	if err != nil {
+		return nil, err
+	}
+	var open *OpenCheckout
+	var o OpenCheckout
+	err = tx.QueryRow(ctx, `SELECT session_id, url, expires_at, created_at FROM checkout_sessions WHERE user_id = $1`,
+		userID).Scan(&o.SessionID, &o.URL, &o.ExpiresAt, &o.CreatedAt)
+	switch {
+	case err == nil:
+		open = &o
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	next, err := decide(plan, open)
+	if err != nil {
+		return next, err
+	}
+	if next != nil && (open == nil || next.SessionID != open.SessionID) {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO checkout_sessions (user_id, session_id, url, expires_at, created_at) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (user_id) DO UPDATE SET session_id = $2, url = $3, expires_at = $4, created_at = $5`,
+			userID, next.SessionID, next.URL, next.ExpiresAt, next.CreatedAt); err != nil {
+			return nil, err
+		}
+	}
+	return next, tx.Commit(ctx)
+}
+
 // ForgetEvent un-records an event so Stripe's next retry applies it again. Used when a
 // step after the commit (the license email) failed.
 func (s *Store) ForgetEvent(ctx context.Context, id string) error {
@@ -73,6 +148,9 @@ func (s *Store) CompleteCheckout(ctx context.Context, eventID, userID, customerI
 	var res CheckoutResult
 	if !live.Pro { // recorded, but a subscription that doesn't pay for Pro changes nothing
 		return res, tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM checkout_sessions WHERE user_id = $1`, userID); err != nil {
+		return CheckoutResult{}, err
 	}
 	err = tx.QueryRow(ctx, `
 		UPDATE users SET

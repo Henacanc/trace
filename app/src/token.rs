@@ -64,12 +64,20 @@ impl Store for Memory {
 pub struct Slot {
     pub(crate) token: Option<String>,
     pub(crate) store: Arc<dyn Store>,
+    /// Sessions signed out here that the server hasn't confirmed ended yet, kept in a
+    /// keyring entry of their own (see account::sign_out).
+    pub(crate) pending: Arc<dyn Store>,
+    /// Set by a sign-out: the app should try to end the queued sessions now.
+    pub(crate) flush_requested: bool,
     /// Shown in Settings when the keyring couldn't be used.
     pub(crate) note: Option<String>,
 }
 
 impl Slot {
-    pub fn with_store(store: Arc<dyn Store>) -> Self { Slot { token: None, store, note: None } }
+    pub fn with_store(store: Arc<dyn Store>) -> Self { Slot::with_stores(store, default_pending()) }
+    pub fn with_stores(store: Arc<dyn Store>, pending: Arc<dyn Store>) -> Self {
+        Slot { token: None, store, pending, flush_requested: false, note: None }
+    }
     pub fn note(&self) -> Option<&str> { self.note.as_deref() }
 }
 
@@ -86,6 +94,10 @@ impl std::fmt::Debug for Slot {
 
 #[cfg(not(test))]
 fn default_store() -> Arc<dyn Store> { Arc::new(Keyring { user: "session".into() }) }
+#[cfg(not(test))]
+fn default_pending() -> Arc<dyn Store> { Arc::new(Keyring { user: "pending-logout".into() }) }
 
 #[cfg(test)]
 fn default_store() -> Arc<dyn Store> { Arc::new(Memory::default()) }
+#[cfg(test)]
+fn default_pending() -> Arc<dyn Store> { Arc::new(Memory::default()) }

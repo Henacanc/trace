@@ -2,10 +2,13 @@ package billing
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 )
 
 func fakeStripe(t *testing.T, reply string) (*Stripe, *url.Values, *string) {
@@ -27,12 +30,12 @@ func fakeStripe(t *testing.T, reply string) (*Stripe, *url.Values, *string) {
 
 func TestCheckoutNewCustomer(t *testing.T) {
 	s, form, path := fakeStripe(t, `{"id":"cs_1","object":"checkout.session","url":"https://checkout.stripe.com/c/cs_1"}`)
-	got, err := s.CheckoutURL(context.Background(), Checkout{
+	got, err := s.StartCheckout(context.Background(), Checkout{
 		UserID: "u-1", Email: "a@b.c", PriceID: "price_pro",
 		SuccessURL: "https://usetrace.dev/signup/?step=done&plan=pro", CancelURL: "https://usetrace.dev/signup/?step=plan",
 	})
-	if err != nil || got != "https://checkout.stripe.com/c/cs_1" {
-		t.Fatalf("%q %v", got, err)
+	if err != nil || got.URL != "https://checkout.stripe.com/c/cs_1" || got.ID != "cs_1" {
+		t.Fatalf("%+v %v", got, err)
 	}
 	f := *form
 	want := map[string]string{
@@ -56,7 +59,7 @@ func TestCheckoutNewCustomer(t *testing.T) {
 
 func TestCheckoutReturningCustomer(t *testing.T) {
 	s, form, _ := fakeStripe(t, `{"id":"cs_1","url":"https://checkout.stripe.com/c/cs_1"}`)
-	if _, err := s.CheckoutURL(context.Background(), Checkout{UserID: "u-1", Email: "a@b.c", CustomerID: "cus_9", PriceID: "p"}); err != nil {
+	if _, err := s.StartCheckout(context.Background(), Checkout{UserID: "u-1", Email: "a@b.c", CustomerID: "cus_9", PriceID: "p"}); err != nil {
 		t.Fatal(err)
 	}
 	if (*form).Get("customer") != "cus_9" || (*form).Get("customer_email") != "" {
@@ -82,7 +85,7 @@ func TestStripeErrorIsReturned(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := newStripe("sk_test_x", srv.URL)
-	if _, err := s.CheckoutURL(context.Background(), Checkout{UserID: "u", Email: "a@b.c", PriceID: "bad"}); err == nil {
+	if _, err := s.StartCheckout(context.Background(), Checkout{UserID: "u", Email: "a@b.c", PriceID: "bad"}); err == nil {
 		t.Fatal("want an error")
 	}
 }
@@ -99,5 +102,97 @@ func TestSubscriptionReadsStripesRecord(t *testing.T) {
 		got.UserID != "u-1" || !got.Has("price_pro") || got.Has("") || got.Has("price_other") ||
 		got.PeriodEnd == nil || got.PeriodEnd.Unix() != 1800000000 {
 		t.Fatalf("%s %+v", *path, got)
+	}
+}
+
+func TestCheckoutExpiresAndReportsExpiry(t *testing.T) {
+	s, form, _ := fakeStripe(t, `{"id":"cs_1","url":"https://checkout.stripe.com/c/cs_1","expires_at":1800001800}`)
+	exp := time.Unix(1800001800, 0)
+	got, err := s.StartCheckout(context.Background(), Checkout{UserID: "u", Email: "a@b.c", PriceID: "p", ExpiresAt: exp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (*form).Get("expires_at") != "1800001800" || !got.ExpiresAt.Equal(exp) {
+		t.Fatalf("expires_at sent %q, session %+v", (*form).Get("expires_at"), got)
+	}
+}
+
+func TestCheckoutStatus(t *testing.T) {
+	s, _, path := fakeStripe(t, `{"id":"cs_1","object":"checkout.session","status":"complete"}`)
+	got, err := s.CheckoutStatus(context.Background(), "cs_1")
+	if err != nil || got != "complete" || *path != "/v1/checkout/sessions/cs_1" {
+		t.Fatalf("%q %v %s", got, err, *path)
+	}
+}
+
+// stripeRoutes answers by "METHOD path" and records every call.
+func stripeRoutes(t *testing.T, routes map[string]string) (*Stripe, *[]string, *[]http.Header, *[]string) {
+	t.Helper()
+	var calls, bodies []string
+	var headers []http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm() //nolint:errcheck
+		key := r.Method + " " + r.URL.Path
+		calls, headers, bodies = append(calls, key), append(headers, r.Header.Clone()), append(bodies, r.PostForm.Encode())
+		reply, ok := routes[key]
+		if !ok {
+			t.Errorf("unexpected Stripe call %s", key)
+			w.WriteHeader(404)
+			reply = `{"error":{"type":"invalid_request_error","message":"no route"}}`
+		}
+		if strings.HasPrefix(reply, "400 ") {
+			w.WriteHeader(400)
+			reply = reply[4:]
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, reply)
+	}))
+	t.Cleanup(srv.Close)
+	return newStripe("sk_test_x", srv.URL), &calls, &headers, &bodies
+}
+
+func TestCancelAndRefundDuplicate(t *testing.T) {
+	s, calls, headers, bodies := stripeRoutes(t, map[string]string{
+		"GET /v1/subscriptions/sub_2":    `{"id":"sub_2","status":"active","latest_invoice":{"id":"in_1","paid":true,"payment_intent":"pi_1"}}`,
+		"DELETE /v1/subscriptions/sub_2": `{"id":"sub_2","status":"canceled"}`,
+		"POST /v1/refunds":               `{"id":"re_1","status":"succeeded"}`,
+	})
+	if err := s.CancelAndRefund(context.Background(), "sub_2"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"GET /v1/subscriptions/sub_2", "DELETE /v1/subscriptions/sub_2", "POST /v1/refunds"}
+	if strings.Join(*calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls %v", *calls)
+	}
+	if !strings.Contains((*bodies)[2], "payment_intent=pi_1") {
+		t.Fatalf("refund body %q", (*bodies)[2])
+	}
+	if (*headers)[2].Get("Idempotency-Key") != "trace-duplicate-refund-sub_2" {
+		t.Fatalf("refund must be idempotent per subscription, got %q", (*headers)[2].Get("Idempotency-Key"))
+	}
+}
+
+func TestCancelAndRefundIsSafeToRetry(t *testing.T) {
+	s, calls, _, _ := stripeRoutes(t, map[string]string{
+		"GET /v1/subscriptions/sub_2": `{"id":"sub_2","status":"canceled","latest_invoice":{"id":"in_1","paid":true,"payment_intent":"pi_1"}}`,
+		"POST /v1/refunds":            `400 {"error":{"type":"invalid_request_error","code":"charge_already_refunded","message":"already refunded"}}`,
+	})
+	if err := s.CancelAndRefund(context.Background(), "sub_2"); err != nil {
+		t.Fatalf("a retry after a full refund must succeed: %v", err)
+	}
+	for _, c := range *calls {
+		if strings.HasPrefix(c, "DELETE") {
+			t.Fatal("an already-cancelled subscription must not be cancelled again")
+		}
+	}
+}
+
+func TestCancelAndRefundUnpaidSkipsRefund(t *testing.T) {
+	s, calls, _, _ := stripeRoutes(t, map[string]string{
+		"GET /v1/subscriptions/sub_2":    `{"id":"sub_2","status":"incomplete","latest_invoice":{"id":"in_1","paid":false}}`,
+		"DELETE /v1/subscriptions/sub_2": `{"id":"sub_2","status":"canceled"}`,
+	})
+	if err := s.CancelAndRefund(context.Background(), "sub_2"); err != nil || len(*calls) != 2 {
+		t.Fatalf("%v %v", err, *calls)
 	}
 }

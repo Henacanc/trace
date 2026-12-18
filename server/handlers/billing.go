@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -46,22 +47,72 @@ func (s *Server) Checkout(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "Choose Free or Pro.")
 		return
 	}
-	if user.Plan != models.PlanFree {
-		httpx.Error(w, http.StatusConflict, "You're already on "+planName(user.Plan)+". Manage billing from your account.")
-		return
-	}
-	url, err := s.Pay.CheckoutURL(r.Context(), billing.Checkout{
-		UserID: user.ID, Email: user.Email, CustomerID: user.StripeCustomerID, PriceID: s.Cfg.StripePricePro,
-		SuccessURL: s.Cfg.SiteOrigin + "/signup/?step=done&plan=pro",
-		CancelURL:  s.Cfg.SiteOrigin + "/signup/?step=plan",
+	// One person has at most one payable Checkout: a second click, tab or retry gets the
+	// session already open, and nothing new starts while a paid one is being confirmed.
+	// Requests for the same person run one at a time (WithCheckout locks the user).
+	ctx, cancel := context.WithTimeout(r.Context(), checkoutTimeout)
+	defer cancel()
+	now := s.now()
+	var refusal error
+	sess, err := s.Store.WithCheckout(ctx, user.ID, func(plan models.Plan, open *db.OpenCheckout) (*db.OpenCheckout, error) {
+		if plan != models.PlanFree {
+			refusal = errors.New("You're already on " + planName(plan) + ". Manage billing from your account.")
+			return nil, refusal
+		}
+		if open != nil {
+			status, err := s.Pay.CheckoutStatus(ctx, open.SessionID)
+			if err != nil {
+				return nil, err
+			}
+			switch status {
+			case "open":
+				return open, nil
+			case "complete":
+				// Paid; the webhook makes the account Pro shortly. If it never does (a
+				// payment Stripe later declined), stop blocking after a while.
+				if now.Before(open.ExpiresAt.Add(confirmWindow)) {
+					refusal = errors.New("Your payment went through and is being confirmed. Refresh in a minute.")
+					return nil, refusal
+				}
+			}
+		}
+		started, err := s.Pay.StartCheckout(ctx, billing.Checkout{
+			UserID: user.ID, Email: user.Email, CustomerID: user.StripeCustomerID, PriceID: s.Cfg.StripePricePro,
+			SuccessURL: s.Cfg.SiteOrigin + "/signup/?step=done&plan=pro",
+			CancelURL:  s.Cfg.SiteOrigin + "/signup/?step=plan",
+			ExpiresAt:  now.Add(checkoutTTL),
+		})
+		if err != nil {
+			return nil, err
+		}
+		exp := started.ExpiresAt
+		if exp.IsZero() {
+			exp = now.Add(checkoutTTL)
+		}
+		return &db.OpenCheckout{SessionID: started.ID, URL: started.URL, ExpiresAt: exp, CreatedAt: now}, nil
 	})
-	if err != nil {
+	switch {
+	case refusal != nil:
+		httpx.Error(w, http.StatusConflict, refusal.Error())
+		return
+	case err != nil:
 		httpx.LogError("checkout", err)
 		httpx.Error(w, http.StatusBadGateway, "Payment is unavailable right now. Try again in a minute.")
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]string{"url": url})
+	httpx.JSON(w, http.StatusOK, map[string]string{"url": sess.URL})
 }
+
+const (
+	// checkoutTTL is how long a Checkout we start stays payable. Stripe's minimum is 30
+	// minutes; a short life keeps the "reuse the open one" window small.
+	checkoutTTL = 31 * time.Minute
+	// confirmWindow is how long after a paid Checkout's expiry we wait for its webhook
+	// before letting the person start another.
+	confirmWindow = time.Hour
+	// checkoutTimeout bounds the Stripe calls made while the person's row is locked.
+	checkoutTimeout = 20 * time.Second
+)
 
 // Portal opens Stripe's billing portal, where people change cards, see invoices and cancel.
 func (s *Server) Portal(w http.ResponseWriter, r *http.Request) {
@@ -245,6 +296,13 @@ func (s *Server) completeCheckout(w http.ResponseWriter, r *http.Request, eventI
 		httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
 		return
 	}
+	if dup, err := s.duplicateSubscription(r.Context(), cs.ClientReferenceID, live.ID); err != nil {
+		httpx.Internal(w, "check duplicate", err)
+		return
+	} else if dup {
+		s.refundDuplicate(w, r, eventID, cs.ClientReferenceID, live.ID)
+		return
+	}
 	res, err := s.Store.CompleteCheckout(r.Context(), eventID, cs.ClientReferenceID, string(cs.Customer), string(cs.Subscription),
 		db.LiveSub{Pro: s.paysForPro(live), RenewsAt: live.PeriodEnd, At: s.now()}, s.sign(models.PlanPro))
 	switch {
@@ -274,5 +332,50 @@ func (s *Server) completeCheckout(w http.ResponseWriter, r *http.Request, eventI
 		httpx.Error(w, http.StatusInternalServerError, "License email failed; retry.")
 		return
 	}
+	httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
+}
+
+// duplicateSubscription says whether subID would be a second Pro subscription for the
+// user: they already pay for Pro through a different subscription that Stripe says is
+// still live.
+func (s *Server) duplicateSubscription(ctx context.Context, userID, subID string) (bool, error) {
+	u, err := s.Store.UserByID(ctx, userID)
+	if errors.Is(err, db.ErrUnknownUser) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if u.Plan != models.PlanPro || u.StripeSubscriptionID == "" || u.StripeSubscriptionID == subID {
+		return false, nil
+	}
+	current, err := s.Pay.Subscription(ctx, u.StripeSubscriptionID)
+	if err != nil {
+		return false, err
+	}
+	return s.paysForPro(current), nil
+}
+
+// refundDuplicate cancels and refunds a second paid subscription, then records the event.
+// A failure answers 500 so Stripe retries; CancelAndRefund is safe to repeat.
+func (s *Server) refundDuplicate(w http.ResponseWriter, r *http.Request, eventID, userID, subID string) {
+	seen, err := s.Store.EventSeen(r.Context(), eventID)
+	if err != nil {
+		httpx.Internal(w, "event seen", err)
+		return
+	}
+	if seen {
+		httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
+		return
+	}
+	if err := s.Pay.CancelAndRefund(r.Context(), subID); err != nil {
+		httpx.Internal(w, "refund duplicate subscription", err)
+		return
+	}
+	if err := s.Store.RecordEvent(r.Context(), eventID, "checkout.session.completed"); err != nil && !errors.Is(err, db.ErrDuplicateEvent) {
+		httpx.Internal(w, "record event", err)
+		return
+	}
+	log.Printf("webhook %s: user %s already pays for Pro; duplicate subscription %s cancelled and refunded", eventID, userID, subID)
 	httpx.JSON(w, http.StatusOK, map[string]bool{"received": true})
 }
