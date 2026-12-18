@@ -22,7 +22,7 @@ At a context limit: push a `handoff` node with state, next steps and blockers, t
 ## Plans
 
 - Free: everything you need to get started, no card required. 1 project, up to 500 nodes, 10 nodes from `trace context`, the CLI, MCP server and desktop app, support through GitHub issues
-- Pro: $9/month, everything in Free plus unlimited projects and nodes, 25 nodes from `trace context` (2.5x the context), email support with a 24-hour response, priority on new features; graph PNG export and the skills marketplace are coming soon (annual billing, $86.40/year, coming soon)
+- Pro: $9/month, everything in Free plus unlimited projects and nodes, 25 nodes from `trace context` (2.5x the context), email support with a 24-hour response, priority on new features, and the skills marketplace (`trace skill install`); graph PNG export is coming soon (annual billing, $86.40/year, coming soon)
 - Enterprise: for teams with custom needs, by email (hello@usetrace.dev)
 - Team (shared graphs, per seat): coming soon
 

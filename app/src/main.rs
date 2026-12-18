@@ -8,6 +8,7 @@ mod icons;
 mod panel;
 mod render;
 mod settings;
+mod skills_page;
 mod sim;
 mod token;
 mod files;
@@ -42,6 +43,12 @@ struct CanvasViewState {
     pan_x: f32,
     pan_y: f32,
     zoom:  f32,
+}
+
+/// A project's folder name, from its graph path (…/name/.trace/graph.json).
+fn skill_project_name(graph: &std::path::Path) -> String {
+    let dir = graph.parent().map(|d| if d.ends_with(".trace") { d.parent().unwrap_or(d) } else { d });
+    dir.and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "this project".into())
 }
 
 fn view_state_path(graph_path: &str) -> Option<PathBuf> {
@@ -747,7 +754,13 @@ impl eframe::App for TraceApp {
         if !self.show_settings { self.paint_gear(ctx); }
 
         // ── Settings overlay (and a sign-in that finishes after it closed) ───
-        settings::frame(ctx, &mut self.config, &mut self.show_settings, self.projects.len());
+        let project_name = self.projects.iter().find(|p| std::path::Path::new(&p.graph) == self.graph_path)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| crate::skill_project_name(&self.graph_path));
+        let project = (self.view == AppView::Project)
+            .then_some(settings::ProjectRef { name: &project_name, graph: &self.graph_path })
+            .filter(|p| !p.graph.as_os_str().is_empty());
+        settings::frame(ctx, &mut self.config, &mut self.show_settings, self.projects.len(), project);
         if self.show_settings { ctx.request_repaint(); }
 
         // Zoom-to-node: smooth lerp pan toward target node

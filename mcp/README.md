@@ -17,6 +17,8 @@ A Go MCP server that gives Claude native tool access to a [Trace](https://github
 | `trace_request` | Fuzzy keyword search |
 | `trace_status` | Graph statistics |
 | `trace_handoff` | Mark a Claude-to-Claude handoff |
+| `trace_init` | Create a Trace project in the current folder (asks first) |
+| `trace_skill_install` | Install a skill from the registry (Pro); returns its instructions so the session can follow them now |
 
 ## Build & install
 

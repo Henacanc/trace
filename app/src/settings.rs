@@ -129,13 +129,19 @@ pub fn save_config_to(path: &std::path::Path, config: &AppConfig) -> Result<(), 
 // ── UI state (kept in egui temp memory) ───────────────────────────────────────
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page { General, Keyboard, About }
+enum Page { General, Keyboard, Skills, About }
 
 impl Page {
-    const ALL: [Page; 3] = [Page::General, Page::Keyboard, Page::About];
+    const ALL: [Page; 4] = [Page::General, Page::Keyboard, Page::Skills, Page::About];
     fn label(self) -> &'static str {
-        match self { Page::General => "General", Page::Keyboard => "Keyboard", Page::About => "About" }
+        match self { Page::General => "General", Page::Keyboard => "Keyboard", Page::Skills => "Skills", Page::About => "About" }
     }
+}
+
+/// The project open in the app, for pages that act on it (Skills).
+pub struct ProjectRef<'a> {
+    pub name: &'a str,
+    pub graph: &'a std::path::Path,
 }
 
 #[derive(Clone)]
@@ -146,7 +152,7 @@ const PANEL_H: f32 = 480.0;
 const PAD: f32 = 32.0;
 
 /// Settings as a centered panel over the dimmed app. Returns true when the user asks to close it.
-pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig, projects: usize) -> bool {
+pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig, projects: usize, project: Option<ProjectRef>) -> bool {
     let state_id = egui::Id::new("settings_ui_state");
     let frame = ctx.frame_nr();
     let mut st = ctx.data(|d| d.get_temp::<UiState>(state_id))
@@ -238,6 +244,7 @@ pub fn paint_settings(ctx: &egui::Context, config: &mut AppConfig, projects: usi
                             match st.page {
                                 Page::General  => page_general(ui, config),
                                 Page::Keyboard => page_keyboard(ui, config),
+                                Page::Skills   => crate::skills_page::page(ui, config, project.as_ref()),
                                 Page::About    => page_about(ui, config, projects),
                             }
                             let err_id = egui::Id::new("settings_save_error");
@@ -267,6 +274,7 @@ fn initial_page() -> Page {
     match std::env::var("TRACE_DEV_PAGE").as_deref() {
         Ok("keyboard") => return Page::Keyboard,
         Ok("about")    => return Page::About,
+        Ok("skills")   => return Page::Skills,
         _ => {}
     }
     Page::General
@@ -638,11 +646,11 @@ const SIGN_IN_ID: &str = "settings_sign_in";
 /// Settings' part of every app frame: a sign-in answered while Settings was closed (or on
 /// another page) still signs in and is saved, then the panel is drawn if `open`. A click
 /// on its close control sets `open` to false.
-pub fn frame(ctx: &egui::Context, config: &mut AppConfig, open: &mut bool, projects: usize) {
+pub fn frame(ctx: &egui::Context, config: &mut AppConfig, open: &mut bool, projects: usize, project: Option<ProjectRef>) {
     if finish_sign_in(ctx, config) {
         if let Err(e) = save_config(config) { eprintln!("[trace-app] settings: {e}"); }
     }
-    if *open && paint_settings(ctx, config, projects) { *open = false; }
+    if *open && paint_settings(ctx, config, projects, project) { *open = false; }
 }
 
 /// Applies a sign-in reply that is waiting, whether or not the form is drawn. True when
@@ -842,12 +850,12 @@ fn style_inputs(ui: &mut Ui) {
     v.override_text_color = None;
 }
 
-fn section_label(ui: &mut Ui, text: &str) {
+pub(crate) fn section_label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text.to_uppercase()).font(semibold(11.0)).color(TX3)
         .extra_letter_spacing(1.4));
 }
 
-fn help(ui: &mut Ui, text: &str) {
+pub(crate) fn help(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).font(FontId::proportional(13.0)).color(TX3))
         .wrap_mode(egui::TextWrapMode::Wrap));
 }
@@ -905,7 +913,7 @@ fn paint_keycap(p: &Painter, r: Rect, key: &str) {
 }
 
 /// Outlined button that grows a little while held. Disabled buttons are dimmed and ignore clicks.
-fn small_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
+pub(crate) fn small_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
     let font = FontId::proportional(13.0);
     let w = ui.painter().layout_no_wrap(label.into(), font.clone(), TX1).size().x;
     let (rect, resp) = ui.allocate_exact_size(vec2(w + 24.0, 30.0), if enabled { Sense::click() } else { Sense::hover() });
@@ -922,7 +930,7 @@ fn small_button(ui: &mut Ui, label: &str, enabled: bool) -> egui::Response {
 
 /// Title + description on the left, one button on the right. Returns true when the button is clicked.
 /// With `feedback`, the button briefly shows that text after a click (e.g. "Copied").
-fn action_row(ui: &mut Ui, title: &str, detail: &str, button: &str, feedback: Option<&str>) -> bool {
+pub(crate) fn action_row(ui: &mut Ui, title: &str, detail: &str, button: &str, feedback: Option<&str>) -> bool {
     let id = egui::Id::new(("settings_action", title));
     let now = ui.input(|i| i.time);
     let last: f64 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(f64::NEG_INFINITY);

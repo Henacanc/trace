@@ -25,6 +25,8 @@ pub struct Harness {
     shots: Option<std::path::PathBuf>,
     /// Settings is drawn while open; closed frames do only what the app's main loop does.
     pub open: bool,
+    /// The open project (name, graph path), as the app passes it; None on Home.
+    pub project: Option<(String, std::path::PathBuf)>,
 }
 
 impl Harness {
@@ -35,7 +37,7 @@ impl Harness {
         Harness {
             ctx, config, size: egui::vec2(w, h), ppp: 2.0, time: 0.0, events: vec![],
             pointer: Pos2::new(-10.0, -10.0), last: None, textures: HashMap::new(), shots,
-            open: true,
+            open: true, project: None,
         }
     }
 
@@ -53,11 +55,13 @@ impl Harness {
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.ppp);
         let config = &mut self.config;
         let open = &mut self.open;
+        let project = self.project.clone();
         let out = self.ctx.run(input, |ctx| {
+            let project = project.as_ref().map(|(name, graph)| settings::ProjectRef { name, graph });
             egui::CentralPanel::default()
                 .frame(egui::Frame::none().fill(crate::design::BG))
                 .show(ctx, |_| {});
-            settings::frame(ctx, config, open, 1); // the same call App::update makes
+            settings::frame(ctx, config, open, 1, project); // the same call App::update makes
         });
         for (id, delta) in &out.textures_delta.set { apply_texture(&mut self.textures, *id, delta); }
         for id in &out.textures_delta.free { self.textures.remove(id); }
@@ -100,6 +104,30 @@ impl Harness {
         hit
     }
 
+    /// Clicks the `label` (a button) on the same row as the text exactly `anchor`.
+    pub fn click_in_row(&mut self, anchor: &str, label: &str) {
+        self.scroll_to(anchor);
+        let at = self.find_in_row(anchor, label).unwrap_or_else(|| panic!("no {label:?} by {anchor:?}: {:?}", self.texts()));
+        self.click_at(at.center());
+    }
+
+    /// The `label` text nearest the row of the visible text exactly `anchor`.
+    pub fn find_in_row(&self, anchor: &str, label: &str) -> Option<Rect> {
+        let (mut row, mut labels) = (None, vec![]);
+        if let Some(o) = &self.last {
+            for s in &o.shapes {
+                let clip = s.clip_rect;
+                collect_text(&s.shape, &mut |t, r| if clip.contains(r.center()) {
+                    if t == anchor { row = Some(r) }
+                    if t == label { labels.push(r) }
+                });
+            }
+        }
+        let row = row?;
+        labels.into_iter().filter(|r| (r.center().y - row.center().y).abs() < 24.0)
+            .min_by(|a, b| (a.center().y - row.center().y).abs().total_cmp(&(b.center().y - row.center().y).abs()))
+    }
+
     /// Scrolls down over the middle of the window until `needle` is in view.
     pub fn scroll_to(&mut self, needle: &str) {
         let mid = Pos2::new(self.size.x / 2.0, self.size.y * 0.6);
@@ -118,7 +146,10 @@ impl Harness {
     pub fn click(&mut self, needle: &str) {
         self.scroll_to(needle);
         let r = self.find(needle).unwrap_or_else(|| panic!("no {needle:?} on screen: {:?}", self.texts()));
-        let at = r.center();
+        self.click_at(r.center());
+    }
+
+    pub fn click_at(&mut self, at: Pos2) {
         self.pointer = at;
         self.events.push(Event::PointerMoved(at));
         self.frame();
@@ -477,5 +508,164 @@ fn sign_in_finishes_after_settings_is_closed() {
     assert_eq!(settings::load_config_from(&saved).extra["plan"], "pro", "and it is saved");
 
     settings::TEST_CONFIG_PATH.with(|c| *c.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ── Settings → Skills ────────────────────────────────────────────────────────
+
+/// A stand-in for the `trace` CLI's `skill` commands. It answers like `trace skill list
+/// --json` (the contract the CLI's own tests pin), keeps installed skills as files next to
+/// itself, logs every call with its TRACE_GRAPH, and fails installs of "broken".
+fn fake_trace(dir: &std::path::Path, can_install: bool) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let script = dir.join("trace");
+    let body = format!(r#"#!/bin/sh
+D="{d}"
+echo "$* GRAPH=$TRACE_GRAPH" >> "$D/calls.log"
+item() {{ printf '{{"name":"%s","version":"%s","description":"%s"}}' "$1" "$2" "$3"; }}
+case "$1 $2" in
+"skill list")
+  inst=""; sep=""
+  for n in docker git-workflow postgres; do
+    if [ -f "$D/inst-$n" ]; then inst="$inst$sep$(item $n $(cat "$D/inst-$n") "x")"; sep=","; fi
+  done
+  printf '{{"project":"/p","has_project":true,"plan":"x","can_install":{can},"installed":[%s],"available":[%s,%s,%s],"error":null}}\n' \
+    "$inst" "$(item docker 1.0.0 'Pinned, non-root images.')" "$(item git-workflow 1.0.0 'Small reviewed commits.')" "$(item postgres 1.1.0 'Safe migrations and queries.')"
+  ;;
+"skill install")
+  if [ "$3" = broken ]; then echo "Error: broken/CLAUDE.md doesn't match the registry's index" >&2; exit 1; fi
+  echo 1.1.0 > "$D/inst-$3"; echo '{{"ok":true}}' ;;
+"skill remove") rm -f "$D/inst-$3"; echo '{{"ok":true}}' ;;
+*) echo "error: unrecognized subcommand '$1'" >&2; exit 2 ;;
+esac
+"#, d = dir.display(), can = can_install);
+    std::fs::write(&script, body).unwrap();
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap(); }
+    script
+}
+
+fn skills_harness(tag: &str, can_install: bool) -> (Harness, std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("trace-ui-skills-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = fake_trace(&dir.join("bin"), can_install);
+    let graph = dir.join("demo/.trace/graph.json");
+    std::fs::create_dir_all(graph.parent().unwrap()).unwrap();
+    std::fs::write(&graph, "{}").unwrap();
+    let config = AppConfig { trace_bin: bin.display().to_string(), ..Default::default() };
+    let mut ui = Harness::new(config, 960.0, 640.0);
+    ui.project = Some(("demo".into(), graph.clone()));
+    ui.settle();
+    (ui, dir, graph)
+}
+
+fn calls(dir: &std::path::Path) -> String { std::fs::read_to_string(dir.join("bin/calls.log")).unwrap_or_default() }
+
+#[cfg(unix)]
+#[test]
+fn skills_page_installs_and_removes_for_the_open_project() {
+    let (mut ui, dir, graph) = skills_harness("pro", true);
+    ui.click("Skills");
+    ui.wait_for("the registry list", |h| h.shows("Safe migrations and queries."));
+    assert!(ui.shows("demo"), "says which project: {:?}", ui.texts());
+    assert!(calls(&dir).contains(&format!("skill list --json GRAPH={}", graph.display())));
+    ui.shot("07-skills-pro");
+
+    ui.click_in_row("postgres", "Install");
+    ui.wait_for("postgres installed", |h| h.find_in_row("postgres", "Remove").is_some());
+    assert!(calls(&dir).contains(&format!("skill install postgres --json GRAPH={}", graph.display())));
+    assert!(ui.shows("Installed postgres"), "{:?}", ui.texts());
+    assert!(ui.find_in_row("docker", "Install").is_some(), "the others still offer Install");
+    ui.shot("08-skills-installed");
+
+    ui.click_in_row("postgres", "Remove");
+    ui.wait_for("postgres removed", |h| h.find_in_row("postgres", "Install").is_some());
+    assert!(calls(&dir).contains("skill remove postgres --json"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn skills_page_on_free_browses_but_does_not_install() {
+    let (mut ui, dir, _) = skills_harness("free", false);
+    ui.click("Skills");
+    ui.wait_for("the registry list", |h| h.shows("Safe migrations and queries."));
+    assert!(ui.shows("Skills are part of Pro"), "{:?}", ui.texts());
+    ui.click_in_row("postgres", "Install"); // disabled: nothing happens
+    ui.settle();
+    assert!(!calls(&dir).contains("skill install"), "{}", calls(&dir));
+    ui.shot("09-skills-free");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn skills_page_shows_why_an_install_failed() {
+    let (mut ui, dir, _) = skills_harness("broken", true);
+    // Make the fake CLI fail postgres installs the way a bad download does.
+    let script = dir.join("bin/trace");
+    let body = std::fs::read_to_string(&script).unwrap().replace(r#"if [ "$3" = broken ]"#, r#"if [ "$3" = postgres ]"#);
+    std::fs::write(&script, body).unwrap();
+    ui.click("Skills");
+    ui.wait_for("the registry list", |h| h.shows("Safe migrations and queries."));
+    ui.click_in_row("postgres", "Install");
+    ui.wait_for("the error", |h| h.shows("doesn't match the registry's index"));
+    assert!(!ui.shows("Error: "), "the CLI's prefix is dropped: {:?}", ui.texts());
+    assert!(ui.find_in_row("postgres", "Install").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn skills_page_without_a_project_says_to_open_one() {
+    let (mut ui, dir, _) = skills_harness("home", true);
+    ui.project = None;
+    ui.click("Skills");
+    assert!(ui.shows("Open a project"), "{:?}", ui.texts());
+    assert!(!calls(&dir).contains("skill list"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn skills_page_with_an_old_cli_says_to_update() {
+    let (mut ui, dir, _) = skills_harness("old", true);
+    let script = dir.join("bin/trace");
+    let body = std::fs::read_to_string(&script).unwrap().replace(r#"case "$1 $2" in"#, r#"case "old $1" in"#);
+    std::fs::write(&script, body).unwrap();
+    ui.click("Skills");
+    ui.wait_for("the update note", |h| h.shows("Update the trace CLI"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Settings → Skills against a real `trace` CLI. TRACE_UI_REAL_TRACE names it (or a wrapper
+/// that sets HOME and TRACE_SKILLS_REGISTRY). Run by hand:
+/// `TRACE_UI_REAL_TRACE=… cargo test -- --ignored skills_page_against_a_real_cli`
+#[test]
+#[ignore]
+fn skills_page_against_a_real_cli() {
+    let bin = std::env::var("TRACE_UI_REAL_TRACE").expect("set TRACE_UI_REAL_TRACE");
+    let dir = std::env::temp_dir().join(format!("trace-ui-real-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("demo");
+    std::fs::create_dir_all(&project).unwrap();
+    assert!(std::process::Command::new(&bin).args(["init", "--project", "demo"]).current_dir(&project).status().unwrap().success());
+    std::fs::write(project.join("CLAUDE.md"), "# Demo\n").unwrap();
+    let graph = project.join(".trace/graph.json");
+    let mut ui = Harness::new(AppConfig { trace_bin: bin, ..Default::default() }, 960.0, 640.0);
+    ui.project = Some(("demo".into(), graph));
+    ui.settle();
+    ui.click("Skills");
+    ui.wait_for("the registry", |h| h.shows("git-workflow"));
+    if ui.shows("Skills are part of Pro") {
+        ui.shot("12-real-free");
+    } else {
+        ui.shot("10-real-pro");
+        ui.click_in_row("postgres", "Install");
+        ui.wait_for("installed", |h| h.find_in_row("postgres", "Remove").is_some());
+        ui.shot("11-real-installed");
+        let md = std::fs::read_to_string(project.join("CLAUDE.md")).unwrap();
+        assert!(md.contains("@.trace/skills/postgres/CLAUDE.md"), "{md}");
+        assert!(project.join(".trace/skills/postgres/migration-checklist.md").exists());
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

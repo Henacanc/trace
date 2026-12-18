@@ -11,6 +11,8 @@ use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 
+mod skill;
+
 // ── Registry types ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -383,10 +385,42 @@ enum Commands {
         #[arg(long, default_value = "10")]
         top: usize,
     },
-    /// Return compact context for a task (hot: last 5 nodes, warm: top 5 by score; 20 on Pro)
+    /// Return compact context for a task (hot: last 5 nodes, warm: top 5 by score, 20 on Pro)
     Context {
         #[arg(long)]
         task: String,
+    },
+    /// Browse and install skills: instructions for your agents, from the Trace registry
+    Skill {
+        #[command(subcommand)]
+        action: SkillCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum SkillCmd {
+    /// List the registry's skills and which are installed here
+    List {
+        /// Machine-readable output (used by the app)
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show a skill's files and the instructions it gives your agents
+    Info { name: String },
+    /// Install a skill into this project (Pro)
+    Install {
+        name: String,
+        /// Also print the skill's instructions (used by trace-mcp)
+        #[arg(long)]
+        print: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an installed skill from this project
+    Remove {
+        name: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1096,12 +1130,16 @@ fn cmd_score(task: &str, top_n: usize, path: &Path) -> Result<()> {
 /// and Enterprise. The plan is `plan` in ~/.trace/config.json, written by the app after
 /// sign-in. No file, a broken file or an unknown plan counts as Free.
 fn context_sizes() -> (usize, usize) {
-    let plan = trace_home()
+    context_sizes_for(&current_plan())
+}
+
+/// `plan` from ~/.trace/config.json, written by the app after sign-in; "" when unknown.
+fn current_plan() -> String {
+    trace_home()
         .and_then(|h| std::fs::read(h.join("config.json")).ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .and_then(|v| v.get("plan").and_then(|p| p.as_str()).map(str::to_owned))
-        .unwrap_or_default();
-    context_sizes_for(&plan)
+        .unwrap_or_default()
 }
 
 fn context_sizes_for(plan: &str) -> (usize, usize) {
@@ -1604,6 +1642,12 @@ fn main() -> Result<()> {
         Commands::Serve { port, host, allow_remote } => cmd_serve(port, &host, allow_remote, &path),
         Commands::Score { task, top } => cmd_score(&task, top, &path),
         Commands::Context { task } => cmd_context(&task, &path),
+        Commands::Skill { action } => match action {
+            SkillCmd::List { json } => skill::cmd_list(&path, &current_plan(), json),
+            SkillCmd::Info { name } => skill::cmd_info(&name, &path),
+            SkillCmd::Install { name, print, json } => skill::cmd_install(&name, &path, &current_plan(), print, json),
+            SkillCmd::Remove { name, json } => skill::cmd_remove(&name, &path, json),
+        },
     }
 }
 

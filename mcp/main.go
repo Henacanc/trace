@@ -168,6 +168,7 @@ type callArgs struct {
 	From        string   `json:"from"`
 	To          string   `json:"to"`
 	ProjectName string   `json:"project_name"`
+	Name        string   `json:"name"`
 	// Who hit a guardrail, recorded on the node (override TRACE_MODEL / TRACE_EFFORT / TRACE_PROVIDER).
 	Model    string `json:"model"`
 	Effort   string `json:"effort"`
@@ -310,6 +311,20 @@ var toolsJSON = json.RawMessage(`[
         }
       },
       "required": ["project_name"]
+    }
+  },
+  {
+    "name": "trace_skill_install",
+    "description": "Install a skill from the Trace skills registry into this project (Pro plan): text instructions for coding agents, such as postgres, docker or git-workflow. It writes .trace/skills/<name>/ and adds an @import line to the project's CLAUDE.md, and returns the skill's instructions so you can follow them now. Ask the user first before calling this; say which skill and that it edits CLAUDE.md. The trace skill list command shows what exists.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Skill name, e.g. postgres"
+        }
+      },
+      "required": ["name"]
     }
   }
 ]`)
@@ -559,6 +574,15 @@ func handleToolsCall(req rpcRequest) {
 		out, err = runTrace(nil, "handoff", "--from", args.From, "--to", args.To)
 	case "trace_init":
 		out, err = runTrace(nil, "init", "--project", args.ProjectName)
+	case "trace_skill_install":
+		if !validSkillName(args.Name) {
+			writeResult(req.ID, map[string]any{
+				"content": []map[string]any{{"type": "text", "text": "Error: a skill name is lowercase letters, digits and dashes, like postgres."}},
+				"isError": true,
+			})
+			return
+		}
+		out, err = runTrace(nil, "skill", "install", args.Name, "--print")
 	default:
 		writeErr(req.ID, -32602, "unknown tool: "+params.Name)
 		return
@@ -573,7 +597,8 @@ func handleToolsCall(req rpcRequest) {
 	}
 
 	// Auto-push safeguard node when a refusal is detected in the output
-	if looksLikeRefusal(out) && params.Name != "trace_push" {
+	// Skill text (CREATE POLICY, "unsafe", "not allowed") is content, not a refusal.
+	if looksLikeRefusal(out) && params.Name != "trace_push" && params.Name != "trace_skill_install" {
 		claudeID := getenv("TRACE_CLAUDE_ID", "mcp")
 		summary := fmt.Sprintf("Refusal detected in %s response", params.Name)
 		if len(summary) > 80 {
@@ -694,6 +719,20 @@ func runTraceEnv(stdin []byte, env []string, args ...string) (string, error) {
 		return string(out), fmt.Errorf("trace %s: %w", args[0], err)
 	}
 	return string(out), nil
+}
+
+// validSkillName matches the CLI's rule: 1-40 of a-z, 0-9 and '-', not starting or
+// ending with '-', so the name can't be read as a flag or a path.
+func validSkillName(name string) bool {
+	if len(name) == 0 || len(name) > 40 || name[0] == '-' || name[len(name)-1] == '-' {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func truncate(s string, n int) string {

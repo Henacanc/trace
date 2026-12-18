@@ -41,6 +41,8 @@ trace-app     # the desktop app: see the graph live
 | `trace handoff --from <id> --to <id>` | Mark a Claude-to-Claude handoff |
 | `trace export --format markdown` | Export full graph as markdown |
 | `trace serve [--port 8765]` | Start the visualizer |
+| `trace skill list` / `info <name>` | Browse the skills registry |
+| `trace skill install <name>` / `remove <name>` | Add or remove a skill in this project (install is Pro) |
 
 ### Push flags
 
@@ -97,6 +99,21 @@ Run `trace-app`, the desktop app (built with `cargo build --release -p trace-app
 - Nodes glow brighter when recently updated
 - Pan and zoom the graph freely
 - Reloads when the graph file changes
+
+## Skills
+
+Skills are instructions for your agents from the [Trace skills registry](https://github.com/Henacanc/trace-skills):
+`postgres`, `docker`, `git-workflow`. `trace skill install postgres` writes
+`.trace/skills/postgres/` and adds `@.trace/skills/postgres/CLAUDE.md` to the project's
+CLAUDE.md, inside a block that `trace skill remove` takes back out. New Claude Code
+sessions in the project load it.
+
+- Installing is part of Pro; listing, `info` and removing work on every plan.
+- Only `.md` and `.txt` files are installed, nothing is run, and every file must match
+  the sha256 and size in the registry's index before anything is written.
+- `trace skill info <name>` prints exactly what a skill tells your agents. Read it
+  before installing.
+- `TRACE_SKILLS_REGISTRY` points at another registry (https, or http on this computer).
 
 ## Environment
 
