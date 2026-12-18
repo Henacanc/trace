@@ -49,6 +49,57 @@
     });
   });
 
+  // Scroll reveals: each block rises 24px and fades in over 600ms; items in a group
+  // follow each other 80ms apart. Motion-sensitive visitors get the page as is.
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!reduced && "IntersectionObserver" in window) {
+    const groups = ".steps, .plans, .types, .faq";
+    const targets = [];
+    $$(".section .section-head, .section .tokens, .billing-row, .section .plans-note, .closing-box, .page-head .wrap > *").forEach((el) => targets.push(el));
+    $$(groups).forEach((g) => Array.from(g.children).forEach((c, i) => { c.style.setProperty("--d", Math.min(i, 8) * 80 + "ms"); targets.push(c); }));
+    const io = new IntersectionObserver((es) => es.forEach((e) => {
+      if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+    }), { threshold: 0.15 });
+    targets.forEach((el) => { el.classList.add("reveal"); io.observe(el); });
+  }
+
+  // Custom cursor: a dot that trails the pointer and a ring that trails further.
+  // Only for a mouse or trackpad, and never when motion is reduced.
+  if (!reduced && matchMedia("(pointer: fine) and (hover: hover)").matches) {
+    const root = document.documentElement;
+    const dot = document.createElement("div"); dot.className = "cursor-dot"; dot.setAttribute("aria-hidden", "true");
+    dot.appendChild(document.createElement("i"));
+    const ring = document.createElement("div"); ring.className = "cursor-ring"; ring.setAttribute("aria-hidden", "true");
+    ring.style.transform = dot.style.transform = "translate3d(-100px, -100px, 0)";
+    document.body.append(ring, dot);
+    root.classList.add("has-cursor");
+    const target = { x: -100, y: -100 }, d = { x: -100, y: -100 }, r = { x: -100, y: -100 };
+    let running = false;
+    const place = (el, p) => { el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`; };
+    const step = () => {
+      d.x += (target.x - d.x) * 0.15; d.y += (target.y - d.y) * 0.15;
+      r.x += (target.x - r.x) * 0.08; r.y += (target.y - r.y) * 0.08;
+      place(dot, d); place(ring, r);
+      // Stop once both have caught up; the next move starts the loop again.
+      if (Math.abs(target.x - r.x) + Math.abs(target.y - r.y) > 0.1) requestAnimationFrame(step);
+      else running = false;
+    };
+    const interactive = "a, button, summary, label, select, [role=button], [data-copy], [data-copy-from]";
+    document.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "mouse") return;
+      target.x = e.clientX; target.y = e.clientY;
+      if (!root.classList.contains("cursor-in")) { d.x = r.x = target.x; d.y = r.y = target.y; root.classList.add("cursor-in"); }
+      root.classList.toggle("cursor-hover", !!(e.target.closest && e.target.closest(interactive)));
+      root.classList.toggle("cursor-text", !!(e.target.closest && e.target.closest("input, textarea")));
+      if (!running) { running = true; requestAnimationFrame(step); }
+    }, { passive: true });
+    document.addEventListener("pointerdown", () => {
+      dot.classList.add("flash"); setTimeout(() => dot.classList.remove("flash"), 100);
+    });
+    document.documentElement.addEventListener("pointerleave", () => root.classList.remove("cursor-in"));
+    window.addEventListener("blur", () => root.classList.remove("cursor-in"));
+  }
+
   // The graph behind the hero.
   const heroCanvas = $("#field");
   if (heroCanvas && window.TraceField) new TraceField(heroCanvas, { pointerHost: $(".hero") });

@@ -43,55 +43,51 @@
     </div>
   </section>
 
-  <section aria-label="Plans">
+  <section aria-labelledby="plans-title">
     <div class="wrap">
-      <div class="billing" role="group" aria-label="Billing period">
-        <button type="button" data-billing="monthly" aria-pressed="true">Monthly</button>
-        <button type="button" data-billing="annual" aria-pressed="false">Annual<span class="save">save 20%</span></button>
+      <h2 class="sr-only" id="plans-title">Plans</h2>
+      <div class="billing-row">
+        <p class="billing" role="group" aria-label="Billing period"><button type="button" data-billing="monthly" aria-pressed="true">Monthly</button><span aria-hidden="true"> / </span><button type="button" data-billing="annual" aria-pressed="false">Annual (save 20%)</button></p>
       </div>
       <div class="plans">
         <article class="plan">
-          <div class="plan-name">Free</div>
-          <div class="price"><b>$0</b></div>
-          <div class="per">No account needed</div>
-          <p class="for">One project, to try it on real work.</p>
-          <ul>
+          <h3 class="plan-name">Free</h3>
+          <p class="price"><b>$0</b></p>
+          <p class="for">Everything you need to get started. No card required.</p>
+          <ul class="features">
             <li>1 project</li>
-            <li>Up to 500 nodes per graph</li>
-            <li>CLI, desktop app and MCP server</li>
-            <li>Unlimited agents</li>
+            <li>500 nodes</li>
+            <li>10 context nodes injected</li>
+            <li>CLI and MCP server</li>
+            <li>Desktop app</li>
+            <li>Support through GitHub issues</li>
           </ul>
-          <a class="btn block" href="/signup/?plan=free">Start free</a>
+          <a class="btn block" href="/signup/?plan=free">Get started free</a>
         </article>
         <article class="plan pro">
-          <div class="plan-name">Pro <span class="tag">Recommended</span></div>
-          <div class="price"><b data-monthly="$9" data-annual="$7.20">$9</b><span>per month</span></div>
-          <div class="per" data-monthly="Billed monthly" data-annual="$86.40 billed once a year">Billed monthly</div>
+          <p class="plan-flag">Recommended</p>
+          <h3 class="plan-name">Pro</h3>
+          <p class="price" aria-live="polite"><b data-monthly="$9" data-annual="$7.20">$9</b><span data-monthly="/mo" data-annual="/mo, $86.40 a year">/mo</span></p>
           <p class="for">For one developer, across every repo they work in.</p>
-          <ul>
-            <li>Unlimited projects</li>
-            <li>Unlimited nodes</li>
-            <li>Everything in Free</li>
-            <li>Turns on in the app when you sign in</li>
+          <ul class="features">
+            <li class="lead">Everything in Free, plus</li>
+            <li>Unlimited projects and nodes</li>
+            <li>25 context nodes <span class="aside">2.5x more context</span></li>
+            <li>Graph PNG export <span class="later">soon</span></li>
+            <li>Skills marketplace <span class="later">soon</span></li>
+            <li>Email support, 24h response</li>
+            <li>Priority on new features</li>
           </ul>
-          <a class="btn solid block" href="/signup/?plan=pro" data-paid>Get Pro <svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
-          <p class="soon" data-annual-note role="status" hidden>Annual billing coming soon. Pro is monthly for now.</p>
+          <a class="btn solid block" href="/signup/?plan=pro" data-paid><span>Get Pro — <span data-monthly="$9/mo" data-annual="$7.20/mo">$9/mo</span></span></a>
+          <p class="soon" data-annual-note role="status" hidden>Annual billing is coming soon. Pro is monthly for now.</p>
         </article>
-        <article class="plan">
-          <div class="plan-name">Enterprise</div>
-          <div class="price"><b>Custom</b></div>
-          <div class="per">Invoiced</div>
-          <p class="for">For companies that need invoicing, a contract or help rolling Trace out.</p>
-          <ul>
-            <li>Everything in Pro</li>
-            <li>Invoicing and custom terms</li>
-            <li>Help setting up</li>
-            <li>Priority email support</li>
-          </ul>
-          <a class="btn block" href="mailto:hello@usetrace.dev?subject=Trace%20Enterprise">Contact us</a>
+        <article class="plan ent">
+          <h3 class="plan-name">Enterprise</h3>
+          <p class="ent-line">Built for teams with custom needs.</p>
+          <a class="btn block ent-mail" href="mailto:hello@usetrace.dev?subject=Trace%20Enterprise">hello@usetrace.dev <svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
         </article>
       </div>
-      <p class="plans-note">Prices in US dollars. Taxes may apply. Cancel any time; Pro stays on until the end of the month you've paid for. Team, one shared graph billed per seat, is coming soon: <a class="underline" href="mailto:hello@usetrace.dev?subject=Trace%20Team">tell me when it's ready</a>.</p>
+      <p class="plans-note">Cancel anytime. No questions asked.</p>
     </div>
   </section>
 
@@ -104,26 +100,21 @@
         <table class="compare">
           <thead><tr><th scope="col"><span class="sr-only">Feature</span></th><th scope="col">Free</th><th scope="col">Pro</th><th scope="col">Enterprise</th></tr></thead>
           <tbody>
-            <tr class="group"><th scope="rowgroup" colspan="4">Graphs</th></tr>
             <tr><th scope="row">Projects</th><td>1</td><td>Unlimited</td><td>Unlimited</td></tr>
-            <tr><th scope="row">Nodes per graph</th><td>500</td><td>Unlimited</td><td>Unlimited</td></tr>
-            <tr><th scope="row">Agents per graph</th><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td></tr>
-            <tr><th scope="row">All 13 node types, safeguards included</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr class="group"><th scope="rowgroup" colspan="4">Tools</th></tr>
-            <tr><th scope="row"><code>trace</code> CLI</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">MCP server for Claude Code</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Desktop app with the live graph</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr class="group"><th scope="rowgroup" colspan="4">Data</th></tr>
-            <tr><th scope="row">Graphs stored in your repo</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Works offline</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Export to Markdown</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-            <tr class="group"><th scope="rowgroup" colspan="4">Account</th></tr>
-            <tr><th scope="row">Account required</th><td>No</td><td>Yes</td><td>Yes</td></tr>
-            <tr><th scope="row">Billing</th><td>None</td><td>Monthly</td><td>Invoice</td></tr>
-            <tr><th scope="row">Support</th><td>Email</td><td>Email</td><td>Priority email</td></tr>
+            <tr><th scope="row">Nodes per project</th><td>500</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr><th scope="row">Context nodes injected</th><td>10</td><td>25</td><td>25</td></tr>
+            <tr><th scope="row">CLI + MCP server</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Desktop app</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">PNG export</th><td><span class="sr-only">Not included</span><span aria-hidden="true">—</span></td><td><span class="soon-v">Soon</span></td><td><span class="soon-v">Soon</span></td></tr>
+            <tr><th scope="row">Skills marketplace</th><td><span class="sr-only">Not included</span><span aria-hidden="true">—</span></td><td><span class="soon-v">Soon</span></td><td><span class="soon-v">Soon</span></td></tr>
+            <tr><th scope="row">Support</th><td>GitHub issues</td><td>Email, 24h response</td><td>Priority email</td></tr>
+            <tr><th scope="row">Team graphs</th><td><span class="sr-only">Not included</span><span aria-hidden="true">—</span></td><td><span class="sr-only">Not included</span><span aria-hidden="true">—</span></td><td><span class="soon-v">Soon</span></td></tr>
+            <tr><th scope="row">SSO + admin + audit log</th><td><span class="sr-only">Not included</span><span aria-hidden="true">—</span></td><td><span class="sr-only">Not included</span><span aria-hidden="true">—</span></td><td><span class="soon-v">Soon</span></td></tr>
+            <tr><th scope="row">On-premise</th><td><span class="sr-only">Not included</span><span aria-hidden="true">—</span></td><td><span class="sr-only">Not included</span><span aria-hidden="true">—</span></td><td><span class="soon-v">Soon</span></td></tr>
           </tbody>
         </table>
       </div>
+      <p class="plans-note">Prices in US dollars. Taxes may apply. Pro stays on until the end of the month you've paid for. Team, one shared graph billed per seat, is coming soon: <a class="underline" href="mailto:hello@usetrace.dev?subject=Trace%20Team">tell me when it's ready</a>.</p>
     </div>
   </section>
 

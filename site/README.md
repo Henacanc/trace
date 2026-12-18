@@ -56,8 +56,15 @@ Pages use root-relative paths, so serve `site/` as the web root.
   purchase email says to sign in; it still includes a license key for later CLI use.
 - **Team is "Coming soon".** Shown as a row under the plans and disabled in sign-up. Shared
   graphs are not built; graphs are local files.
-- **Enterprise is by email** (hello@usetrace.dev, subject "Trace Enterprise"). The card promises
-  invoicing, custom terms, help setting up and priority email support.
+- **Enterprise is by email** (hello@usetrace.dev, subject "Trace Enterprise"). The column says
+  only "Built for teams with custom needs." and the address: no price and no feature list, since
+  team graphs, SSO and the like aren't built. The compare table lists them for Enterprise as "Soon".
+- **Plan limits the code enforces.** `trace context` returns 10 nodes on Free and 25 on Pro and
+  Enterprise (5 hot + 5 or 20 warm), from `plan` in `~/.trace/config.json`. PNG export and the
+  skills marketplace are marked "soon" until they exist; gate PNG export to Pro when it ships.
+- **Free is a real plan, not a demo.** Its card lists what it has, with no crossed-out gaps; Pro
+  opens with "Everything in Free, plus". "Priority on new features" is the owner's promise, not a
+  built mechanism.
 - **Legal pages.** Terms and a privacy policy are not written yet; link them from the sign-up
   form and footer once they exist.
 - **Annual billing is display-only.** The Monthly/Annual toggle shows $7.20/mo ($86.40/yr, 20% off),

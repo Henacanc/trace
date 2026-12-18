@@ -32,10 +32,10 @@ Terminal and editor, Claude Code (via the MCP server and the protocol the instal
 - Name: Trace (wordmark TRACE). Headline: "Your agents forget. Trace remembers."
 - Voice: plain, mechanical, specific; says what the tool does, no buzzwords, no hype.
 - No emojis, no fake testimonials, no customer logos, no invented metrics.
-- Graph colors come from the desktop app's node-type palette.
+- Hero and auth graph: white nodes, red safeguards. The node-type palette appears only in the node-type list.
 
 ## Evidence on Hand
-- Measured example (owner's own real session): `trace context` used about 7,000 tokens; a fresh session re-exploring the repo to reach the same answer used about 150,000. Always labelled as a measured example from one session, never as a general benchmark.
+- Measured example (owner's own real session): `trace context` used about 7,000 tokens; a fresh session re-exploring the repo used about 150,000. Site headline: "7,000 tokens. Better answer." (a fresh session gets a rough picture; Trace gives the exact decisions). Never say "same answer". Always labelled as a measured example from one session, never as a general benchmark.
 - App screenshot: site/assets/app-graph.png.
 - No testimonials, logos, user counts or press exist; don't fabricate them.
 

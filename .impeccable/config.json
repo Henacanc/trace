@@ -10,13 +10,13 @@
           "landing.html"
         ],
         "createdAt": "2026-12-16T11:19:26.589Z",
-        "reason": "10px graph header chrome text is intentional app UI metadata — not body content"
+        "reason": "10px graph header chrome text is intentional app UI metadata \u2014 not body content"
       },
       {
         "rule": "overused-font",
         "value": "inter",
         "createdAt": "2026-12-16T11:21:39.290Z",
-        "reason": "Design spec requires Inter explicitly — deliberate choice, not AI default"
+        "reason": "Design spec requires Inter explicitly \u2014 deliberate choice, not AI default"
       },
       {
         "rule": "pulsing-dot",
@@ -25,7 +25,7 @@
           "landing.html"
         ],
         "createdAt": "2026-12-16T11:21:42.643Z",
-        "reason": "Graph header simulates app screenshot — the dot is a static design element showing app state, not a live data feed"
+        "reason": "Graph header simulates app screenshot \u2014 the dot is a static design element showing app state, not a live data feed"
       },
       {
         "rule": "cramped-padding",
@@ -44,6 +44,15 @@
         ],
         "createdAt": "2026-12-18T10:09:15.486Z",
         "reason": "Static scan reads h1 as 16px because root-relative /assets/site.css is unresolved; served h1 is clamp(...) ~72px. Served-page detect is clean."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-12-18T11:13:23.237Z",
+        "reason": "Static scan can't resolve root-relative /assets/site.css; served page uses clamp() display sizes and detect on the served URL reports no hierarchy issue."
       }
     ]
   }

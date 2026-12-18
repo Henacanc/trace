@@ -1,30 +1,21 @@
 /* Trace: the graph field behind the hero and the sign-up page. Plain canvas, no dependencies.
-   Decorative: nodes are random, coloured like the desktop app's node types. */
+   Decorative: nodes are random. Palette is the app's: white nodes, red safeguards,
+   white edges at 20%, on black. No other colours. */
 (function () {
   "use strict";
 
-  // The desktop app's node-type colours (app/src/graph.rs, type_color).
+  // Node types and how often agents push them; the type only shows in the hover label.
   const TYPES = [
-    ["code", "#1a6b8a", 9], ["decision", "#8a4f1a", 4], ["research", "#2d6b3a", 4],
-    ["error", "#8a1a1a", 2], ["discovery", "#7a7a1a", 2], ["plan", "#5a2d7a", 2],
-    ["handoff", "#4a4a4a", 1], ["safeguard", "#ff3333", 1], ["plan_change", "#ff8800", 1],
-    ["context_limit", "#ffaa00", 1], ["model_switch", "#00ccff", 1], ["human", "#f5f0e8", 1],
-    ["benchmark", "#00bbaa", 1],
+    ["code", 9], ["decision", 4], ["research", 4], ["error", 2], ["discovery", 2], ["plan", 2],
+    ["handoff", 1], ["safeguard", 1], ["plan_change", 1], ["context_limit", 1], ["model_switch", 1],
+    ["human", 1], ["benchmark", 1],
   ];
   const AGENTS = ["backend", "frontend", "reviewer", "devops"];
-  const BAG = TYPES.flatMap(([t, c, w]) => Array(w).fill({ type: t, color: c }));
+  const BAG = TYPES.flatMap(([t, w]) => Array(w).fill({ type: t }));
+  const NODE = 0.7;   // white node alpha
+  const EDGE = 0.2;   // white edge alpha
+  const RED = "239,68,68"; // #ef4444, safeguards only
   const pick = (a) => a[Math.floor(Math.random() * a.length)];
-
-  function rgba(hex, a) {
-    const n = parseInt(hex.slice(1), 16);
-    return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
-  }
-  // Lift the app's darker type colours so they read on pure black (keeps the hue).
-  function lift(hex, k) {
-    const n = parseInt(hex.slice(1), 16);
-    const f = (v) => Math.round(v + (255 - v) * k);
-    return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((v) => f(v).toString(16).padStart(2, "0")).join("");
-  }
 
   class TraceField {
     constructor(canvas, opts = {}) {
@@ -49,6 +40,8 @@
       if (!this.quiet && !this.reduced && matchMedia("(pointer: fine)").matches) {
         const host = opts.pointerHost || canvas.parentElement;
         host.addEventListener("pointermove", (e) => {
+          // No highlight or label under the text column: it would draw behind the copy.
+          if (e.target.closest && e.target.closest(".hero-inner")) { this.pointer = null; return; }
           const r = canvas.getBoundingClientRect();
           this.pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
         });
@@ -80,8 +73,10 @@
       const n = {
         x: Math.random() * (this.w || 1), y: Math.random() * (this.h || 1),
         vx: Math.cos(dir) * speed, vy: Math.sin(dir) * speed,
+        dir, speed, turn: (Math.random() - 0.5) * 0.25, // heading wanders slowly; velocity eases toward it
+        h: 0,                                            // pointer highlight, eased
         r: t.type === "plan" ? 4.2 : t.type === "safeguard" ? 3.8 : 2.2 + Math.random() * 1.6,
-        type: t.type, color: t.type === "safeguard" ? "#ef4444" : lift(t.color, t.type === "human" ? 0 : 0.28),
+        type: t.type,
         by: pick(AGENTS),
         born: initial ? -1e9 : performance.now(), dying: 0,
       };
@@ -102,10 +97,17 @@
 
     frame(now) {
       if (!this.visible || document.hidden) { this.running = false; return; }
-      const dt = Math.min(0.05, (now - this.last) / 1000);
+      // A tight clamp keeps a dropped frame from turning into a visible jump.
+      const dt = Math.min(1 / 30, (now - this.last) / 1000);
       this.last = now;
       const pad = 40;
+      const ease = 1 - Math.pow(1 - 0.04, dt * 60); // per-frame lerp of 0.04, frame-rate independent
       for (const n of this.nodes) {
+        n.turn += (Math.random() - 0.5) * 0.3 * dt;
+        n.turn = Math.max(-0.3, Math.min(0.3, n.turn));
+        n.dir += n.turn * dt;
+        n.vx += (Math.cos(n.dir) * n.speed - n.vx) * ease;
+        n.vy += (Math.sin(n.dir) * n.speed - n.vy) * ease;
         n.x += n.vx * dt; n.y += n.vy * dt;
         if (n.x < -pad) n.x = this.w + pad; else if (n.x > this.w + pad) n.x = -pad;
         if (n.y < -pad) n.y = this.h + pad; else if (n.y > this.h + pad) n.y = -pad;
@@ -133,7 +135,12 @@
       const c = this.ctx, L = this.link, base = this.quiet ? 0.5 : 1;
       c.clearRect(0, 0, this.w, this.h);
       const P = this.pointer;
-      const near = (n) => (P ? Math.max(0, 1 - Math.hypot(n.x - P.x, n.y - P.y) / 150) : 0);
+      // Highlights ease toward the pointer's pull instead of snapping (0.15 per frame).
+      for (const n of this.nodes) {
+        const want = P ? Math.max(0, 1 - Math.hypot(n.x - P.x, n.y - P.y) / 150) : 0;
+        n.h += (want - n.h) * 0.15;
+      }
+      const near = (n) => n.h;
 
       // Proximity links: faint, fade with distance.
       c.lineWidth = 1;
@@ -146,16 +153,14 @@
           const d = Math.hypot(dx, dy);
           if (d > L) continue;
           const k = (1 - d / L) * Math.min(this.life(a, now), this.life(b, now));
-          const glow = Math.max(near(a), near(b));
-          c.strokeStyle = `rgba(255,255,255,${(0.055 + 0.18 * glow) * k * base})`;
+          c.strokeStyle = `rgba(255,255,255,${EDGE * k * base})`; // fades with distance, never above 20%
           c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
         }
       }
       // "connects" links: brighter, survive any distance.
       for (const [a, b] of this.edges) {
         const k = Math.min(this.life(a, now), this.life(b, now));
-        const red = a.type === "safeguard" || b.type === "safeguard";
-        c.strokeStyle = red ? `rgba(239,68,68,${0.3 * k * base})` : `rgba(255,255,255,${(0.16 + 0.3 * Math.max(near(a), near(b))) * k * base})`;
+        c.strokeStyle = `rgba(255,255,255,${EDGE * k * base})`;
         c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
       }
       // Nodes.
@@ -164,23 +169,29 @@
         const k = this.life(n, now), h = near(n);
         const r = n.r * (0.6 + 0.4 * k) * (1 + 0.5 * h);
         if (n.type === "safeguard") {
-          c.strokeStyle = `rgba(239,68,68,${0.45 * k * base})`; c.lineWidth = 1.2;
+          c.strokeStyle = `rgba(${RED},${0.5 * k * base})`; c.lineWidth = 1.2;
           c.beginPath(); c.arc(n.x, n.y, r + 4, 0, Math.PI * 2); c.stroke();
         }
-        c.fillStyle = rgba(n.color, (0.75 + 0.25 * h) * k * base);
+        c.fillStyle = n.type === "safeguard" ? `rgba(${RED},${k * base})` : `rgba(255,255,255,${(NODE + (1 - NODE) * h) * k * base})`;
         c.beginPath(); c.arc(n.x, n.y, r, 0, Math.PI * 2); c.fill();
         if (h > best && h > 0.55) { best = h; label = n; }
       }
+      // The label fades in and follows its node; it fades out when the pointer leaves.
+      if (label !== this.labelNode && label) { this.labelNode = label; }
+      this.labelA = (this.labelA || 0) + ((label ? 1 : 0) - (this.labelA || 0)) * 0.2;
+      if (!label && this.labelA > 0.02 && this.labelNode && this.nodes.includes(this.labelNode)) label = this.labelNode;
       // The node under the pointer names itself.
       if (label) {
         const text = `${label.type} · ${label.by}`;
         c.font = '500 12px "JetBrains Mono", ui-monospace, monospace';
         const w = c.measureText(text).width;
         const x = Math.min(this.w - w - 22, label.x + 12), y = label.y - 12;
+        c.globalAlpha = Math.min(1, this.labelA);
         c.fillStyle = "rgba(11,11,11,0.92)"; c.strokeStyle = "rgba(255,255,255,0.14)"; c.lineWidth = 1;
         c.beginPath(); c.roundRect(x - 8, y - 13, w + 16, 24, 6); c.fill(); c.stroke();
         c.fillStyle = label.type === "safeguard" ? "#fca5a5" : "#f5f5f5";
         c.textBaseline = "middle"; c.fillText(text, x, y - 1);
+        c.globalAlpha = 1;
       }
     }
   }

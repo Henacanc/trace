@@ -64,13 +64,13 @@
         </ul>
       </div>
     </div>
-    <p class="hero-hint" aria-hidden="true">A simulated graph in the app's node colours. Point at a dot.</p>
+    <p class="hero-hint" aria-hidden="true">A simulated graph. Point at a dot.</p>
   </section>
 
   <section class="section" id="tokens" aria-labelledby="tokens-title">
     <div class="wrap">
       <div class="section-head">
-        <h2 id="tokens-title">7,000 tokens vs 150,000 tokens. <span class="dim">Same answer.</span></h2>
+        <h2 id="tokens-title">7,000 tokens. <span class="dim">Better answer.</span></h2>
         <p>Measured once on our own repo: a fresh session rebuilt what the last one knew by reading the repo again. Started with Trace, it read ten nodes picked for the task.</p>
       </div>
       <figure class="tokens" aria-labelledby="tokens-cap">
@@ -85,7 +85,7 @@
           </div>
           <div class="bar-row them">
             <div class="bar-label">
-              <div><b>Re-explored the repo</b><small>Read files and history to rebuild the same understanding</small></div>
+              <div><b>Re-explored the repo</b><small>Read files and history to piece the picture back together</small></div>
               <div class="bar-value">150,000<span>tokens</span></div>
             </div>
             <div class="track" aria-hidden="true"><div class="fill"></div></div>
@@ -93,7 +93,8 @@
           </div>
         </div>
         <figcaption class="tokens-foot" id="tokens-cap">
-          <span>One real session on our own repo: the same task, reaching the same answer, once starting from <code>trace context</code> and once re-exploring the repo. Bars are to scale. Your numbers will depend on your repo and the task.</span>
+          <span class="tokens-say">A fresh session re-reading files gets a rough picture. Trace gives Claude the exact decisions, bugs and context it needs — structured, linked, always current.</span>
+          <span class="tokens-small">One real session on our own repo, the same task run both ways. Bars are to scale. Your numbers will depend on your repo and the task.</span>
         </figcaption>
       </figure>
     </div>
@@ -138,7 +139,7 @@ node_001</pre>
         <div class="step">
           <div>
             <h3>The next session picks it up</h3>
-            <p>At the start of a task, <code>trace context</code> returns two lists. Hot: the five latest nodes. Warm: the five that best match the task, scored by keywords, recency and links. Full detail is one <code>trace pull</code> away.</p>
+            <p>At the start of a task, <code>trace context</code> returns two lists. Hot: the five latest nodes. Warm: the five that best match the task (twenty on Pro), scored by keywords, recency and links. Full detail is one <code>trace pull</code> away.</p>
           </div>
           <div class="term">
             <div class="term-bar"><span>reviewer agent, next session</span>
@@ -191,53 +192,48 @@ node_001</pre>
         <h2 id="pricing-title">Free for one project. <span class="dim">$9 for all of them.</span></h2>
         <p>Every plan runs as many agents as you like, on your machine. Pay for projects, never for agents.</p>
       </div>
-      <div class="billing" role="group" aria-label="Billing period">
-        <button type="button" data-billing="monthly" aria-pressed="true">Monthly</button>
-        <button type="button" data-billing="annual" aria-pressed="false">Annual<span class="save">save 20%</span></button>
+      <div class="billing-row">
+        <p class="billing" role="group" aria-label="Billing period"><button type="button" data-billing="monthly" aria-pressed="true">Monthly</button><span aria-hidden="true"> / </span><button type="button" data-billing="annual" aria-pressed="false">Annual (save 20%)</button></p>
       </div>
       <div class="plans">
         <article class="plan">
-          <div class="plan-name">Free</div>
-          <div class="price"><b>$0</b></div>
-          <div class="per">No account needed</div>
-          <p class="for">One project, to try it on real work.</p>
-          <ul>
+          <h3 class="plan-name">Free</h3>
+          <p class="price"><b>$0</b></p>
+          <p class="for">Everything you need to get started. No card required.</p>
+          <ul class="features">
             <li>1 project</li>
-            <li>Up to 500 nodes per graph</li>
-            <li>CLI, desktop app and MCP server</li>
-            <li>Unlimited agents</li>
+            <li>500 nodes</li>
+            <li>10 context nodes injected</li>
+            <li>CLI and MCP server</li>
+            <li>Desktop app</li>
+            <li>Support through GitHub issues</li>
           </ul>
-          <a class="btn block" href="/signup/?plan=free">Start free</a>
+          <a class="btn block" href="/signup/?plan=free">Get started free</a>
         </article>
         <article class="plan pro">
-          <div class="plan-name">Pro <span class="tag">Recommended</span></div>
-          <div class="price"><b data-monthly="$9" data-annual="$7.20">$9</b><span>per month</span></div>
-          <div class="per" data-monthly="Billed monthly" data-annual="$86.40 billed once a year">Billed monthly</div>
+          <p class="plan-flag">Recommended</p>
+          <h3 class="plan-name">Pro</h3>
+          <p class="price" aria-live="polite"><b data-monthly="$9" data-annual="$7.20">$9</b><span data-monthly="/mo" data-annual="/mo, $86.40 a year">/mo</span></p>
           <p class="for">For one developer, across every repo they work in.</p>
-          <ul>
-            <li>Unlimited projects</li>
-            <li>Unlimited nodes</li>
-            <li>Everything in Free</li>
-            <li>Turns on in the app when you sign in</li>
+          <ul class="features">
+            <li class="lead">Everything in Free, plus</li>
+            <li>Unlimited projects and nodes</li>
+            <li>25 context nodes <span class="aside">2.5x more context</span></li>
+            <li>Graph PNG export <span class="later">soon</span></li>
+            <li>Skills marketplace <span class="later">soon</span></li>
+            <li>Email support, 24h response</li>
+            <li>Priority on new features</li>
           </ul>
-          <a class="btn solid block" href="/signup/?plan=pro" data-paid>Get Pro <svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
-          <p class="soon" data-annual-note role="status" hidden>Annual billing coming soon. Pro is monthly for now.</p>
+          <a class="btn solid block" href="/signup/?plan=pro" data-paid><span>Get Pro — <span data-monthly="$9/mo" data-annual="$7.20/mo">$9/mo</span></span></a>
+          <p class="soon" data-annual-note role="status" hidden>Annual billing is coming soon. Pro is monthly for now.</p>
         </article>
-        <article class="plan">
-          <div class="plan-name">Enterprise</div>
-          <div class="price"><b>Custom</b></div>
-          <div class="per">Invoiced</div>
-          <p class="for">Invoicing, a contract, or help rolling it out.</p>
-          <ul>
-            <li>Everything in Pro</li>
-            <li>Invoicing and custom terms</li>
-            <li>Help setting up</li>
-            <li>Priority email support</li>
-          </ul>
-          <a class="btn block" href="mailto:hello@usetrace.dev?subject=Trace%20Enterprise">Contact us</a>
+        <article class="plan ent">
+          <h3 class="plan-name">Enterprise</h3>
+          <p class="ent-line">Built for teams with custom needs.</p>
+          <a class="btn block ent-mail" href="mailto:hello@usetrace.dev?subject=Trace%20Enterprise">hello@usetrace.dev <svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
         </article>
       </div>
-      <p class="plans-note">Prices in US dollars. Cancel any time. Team, one shared graph billed per seat, is coming soon. <a class="underline" href="/pricing/#compare">Compare plans</a></p>
+      <p class="plans-note">Cancel anytime. No questions asked.</p>
     </div>
   </section>
 
