@@ -99,6 +99,8 @@ func (s *Server) Routes() http.Handler {
 		r.Get("/stats", s.AdminStats)
 		r.Post("/users/{id}/plan", s.AdminSetPlan)
 		r.Post("/license/revoke", s.AdminRevoke)
+		r.Get("/licenses", s.AdminLicenses)
+		r.Get("/signups", s.AdminSignups)
 	})
 	return r
 }

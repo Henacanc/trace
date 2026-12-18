@@ -184,9 +184,12 @@ func (s *Store) UpsertUser(ctx context.Context, email string) (models.User, bool
 	return u.InUTC(), created, err
 }
 
-// CreateSession records session jti for userID until expires.
+// CreateSession records session jti for userID until expires, and stamps the user's
+// last sign-in.
 func (s *Store) CreateSession(ctx context.Context, jti, userID string, expires time.Time) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, $3)`, jti, userID, expires)
+	_, err := s.pool.Exec(ctx, `
+		WITH s AS (INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, $3) RETURNING user_id, signed_in_at)
+		UPDATE users SET last_sign_in_at = s.signed_in_at FROM s WHERE users.id = s.user_id`, jti, userID, expires)
 	return err
 }
 

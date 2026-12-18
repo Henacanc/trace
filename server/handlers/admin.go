@@ -20,7 +20,7 @@ func adminUser(a db.AdminUser) map[string]any {
 	return map[string]any{
 		"id": a.ID, "email": a.Email, "plan": a.Plan, "plan_renews_at": a.PlanRenewsAt, "created_at": a.CreatedAt,
 		"stripe_customer_id": a.StripeCustomerID, "stripe_subscription_id": a.StripeSubscriptionID,
-		"live_licenses": a.LiveLicenses,
+		"live_licenses": a.LiveLicenses, "last_sign_in_at": a.LastSignInAt,
 	}
 }
 
@@ -64,6 +64,7 @@ func (s *Server) AdminStats(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"users":            map[string]int{"total": st.Users, "free": st.Free, "pro": st.Pro, "enterprise": st.Enterprise},
 		"signups_7d":       st.Signups7d,
+		"signups_today":    st.SignupsToday,
 		"licenses":         map[string]int{"live": st.LicensesLive, "revoked": st.LicensesRevoked},
 		"mrr_estimate_usd": st.Pro * proPriceUSD,
 		"generated_at":     s.now().UTC().Format(time.RFC3339),
@@ -118,21 +119,34 @@ func (s *Server) AdminSetPlan(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"user": user, "license_sent": sent})
 }
 
-// AdminRevoke turns off any key (a stolen one, say). No replacement is sent.
+// AdminRevoke turns off any key (a stolen one, say), given either its license_id (what the
+// admin panel sends, since it never holds full keys) or the license_key. No replacement
+// is sent.
 func (s *Server) AdminRevoke(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		LicenseID  string `json:"license_id"`
 		LicenseKey string `json:"license_key"`
 	}
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	notFound := func() { httpx.Error(w, http.StatusNotFound, "No license with that key.") }
-	key, ok := s.canonicalKey(in.LicenseKey)
-	if !ok {
-		notFound()
+	if in.LicenseID != "" && in.LicenseKey != "" {
+		httpx.Error(w, http.StatusBadRequest, "Send license_id or license_key, not both.")
 		return
 	}
-	st, err := s.Store.RevokeLicense(r.Context(), key, "")
+	notFound := func() { httpx.Error(w, http.StatusNotFound, "No license with that key.") }
+	var st db.LicenseStatus
+	var err error
+	if in.LicenseID != "" {
+		st, err = s.Store.RevokeLicenseByID(r.Context(), in.LicenseID)
+	} else {
+		key, ok := s.canonicalKey(in.LicenseKey)
+		if !ok {
+			notFound()
+			return
+		}
+		st, err = s.Store.RevokeLicense(r.Context(), key, "")
+	}
 	if errors.Is(err, db.ErrUnknownLicense) {
 		notFound()
 		return
@@ -144,4 +158,60 @@ func (s *Server) AdminRevoke(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"revoked": true, "revoked_at": st.License.RevokedAt, "license_id": st.License.ID, "email": st.Email, "user_id": st.License.UserID,
 	})
+}
+
+// AdminLicenses lists licenses, newest first, without their keys:
+// ?q=<email part>&status=live|revoked&user_id=&limit=1..200&offset=.
+func (s *Server) AdminLicenses(w http.ResponseWriter, r *http.Request) {
+	limit, ok1 := intParam(r, "limit", 50, 1, 200)
+	offset, ok2 := intParam(r, "offset", 0, 0, 1<<31-1)
+	if !ok1 || !ok2 {
+		httpx.Error(w, http.StatusBadRequest, "limit must be 1-200 and offset 0 or more.")
+		return
+	}
+	q := r.URL.Query()
+	status := q.Get("status")
+	if status != "" && status != "live" && status != "revoked" {
+		httpx.Error(w, http.StatusBadRequest, `status must be "live" or "revoked".`)
+		return
+	}
+	list, total, err := s.Store.ListLicenses(r.Context(), db.LicenseFilter{
+		Status: status, Q: q.Get("q"), UserID: q.Get("user_id"), Limit: limit, Offset: offset,
+	})
+	if err != nil {
+		httpx.Internal(w, "list licenses", err)
+		return
+	}
+	out := make([]map[string]any, len(list))
+	for i, l := range list {
+		st := "live"
+		if l.RevokedAt != nil {
+			st = "revoked"
+		}
+		out[i] = map[string]any{
+			"id": l.ID, "key_hint": l.KeyHint, "user_id": l.UserID, "email": l.Email, "plan": l.Plan, "status": st,
+			"created_at": l.CreatedAt, "activated_at": l.ActivatedAt, "revoked_at": l.RevokedAt,
+		}
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"licenses": out, "total": total, "limit": limit, "offset": offset})
+}
+
+// AdminSignups counts sign-ups per UTC day: ?days=1..365, default 30, oldest first.
+// Sign-up times come from the database clock, so the window ends at the wall-clock day.
+func (s *Server) AdminSignups(w http.ResponseWriter, r *http.Request) {
+	days, ok := intParam(r, "days", 30, 1, 365)
+	if !ok {
+		httpx.Error(w, http.StatusBadRequest, "days must be 1-365.")
+		return
+	}
+	list, err := s.Store.SignupsPerDay(r.Context(), days, time.Now())
+	if err != nil {
+		httpx.Internal(w, "signups per day", err)
+		return
+	}
+	out := make([]map[string]any, len(list))
+	for i, d := range list {
+		out[i] = map[string]any{"day": d.Day, "count": d.Count}
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"days": out})
 }
