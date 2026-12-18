@@ -8,6 +8,7 @@ index.html            landing page
 pricing/index.html    plans, comparison, FAQ
 signup/index.html     email → code → plan → install checklist
 signin/index.html     email → code → signed in
+admin/                admin panel (not linked from the site; see below)
 llms.txt              the same information, for agents
 assets/config.js      set authEndpoint here
 assets/auth.js        sign-up / sign-in flows
@@ -17,6 +18,26 @@ assets/site.js        nav, copy buttons, toast, token bars, billing toggle
 
 Preview locally: `python3 -m http.server -d site 8080`, then open http://localhost:8080.
 Pages use root-relative paths, so serve `site/` as the web root.
+
+## Admin panel
+
+`/admin/` is a separate page for the owner: dashboard, users (search, change plan, revoke a
+license), licenses and sign-up stats. Plain HTML, CSS and JS calling the server's `/admin/*`
+routes; it loads `assets/config.js` but none of the site's CSS or JS.
+
+- It needs `authEndpoint` set, and it signs in with the server's `ADMIN_SECRET`, sent as the
+  `X-Admin-Secret` header. The secret is kept in `sessionStorage`: that tab only, gone when the
+  tab closes. Any 401 signs the panel out.
+- It is not linked from anywhere and carries `noindex`. Its own CSP allows no inline script;
+  every value from the API is written as text, never as HTML, since emails are typed by
+  strangers and this page holds the secret.
+- Full license keys are never listed; the API returns only the last six characters, and revoking
+  goes by license id.
+- Setting a plan to Pro or Enterprise for someone with no live key creates one and emails it. If
+  they have a Stripe subscription, its next event sets the plan again; the panel says so.
+- The admin API allows 60 requests a minute per IP. Search waits for a pause in typing.
+- Host it on the site's origin (it must match the server's `SITE_ORIGIN` for CORS), and ideally
+  put it behind the host's own access control too.
 
 ## Before launch
 

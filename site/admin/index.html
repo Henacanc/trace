@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.usetrace.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Admin: Trace</title>
+  <meta name="theme-color" content="#000000">
+  <link rel="preload" href="/assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/admin/admin.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000'/%3E%3Cg stroke='%23f5f5f5' stroke-width='2' fill='none'%3E%3Cpath d='M10 21 16 10l6 11z'/%3E%3C/g%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='10' cy='21' r='3' fill='%23f5f5f5'/%3E%3Ccircle cx='22' cy='21' r='3' fill='%23f5f5f5'/%3E%3C/svg%3E">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <div class="bar-in">
+    <a class="wordmark" href="#dashboard" aria-label="Trace admin, dashboard">
+      <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 13 9 4.5 13.5 13z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="9" cy="4.5" r="2" fill="currentColor"/><circle cx="4.5" cy="13" r="2" fill="currentColor"/><circle cx="13.5" cy="13" r="2" fill="currentColor"/></svg>
+      TRACE <span>Admin</span>
+    </a>
+    <nav class="tabs" aria-label="Admin" data-signed-in hidden>
+      <a href="#dashboard">Dashboard</a>
+      <a href="#users">Users</a>
+      <a href="#licenses">Licenses</a>
+      <a href="#stats">Stats</a>
+    </nav>
+    <button class="btn sm" type="button" id="signout" data-signed-in hidden>Sign out</button>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+
+  <section class="login" id="login" aria-labelledby="login-title" hidden>
+    <h1 id="login-title">Admin sign in</h1>
+    <p class="muted">Enter the <code>ADMIN_SECRET</code> from the server's environment. It is kept in this tab only and is gone when you close it.</p>
+    <p class="notice" id="no-api" hidden>No API is configured. Set <code>authEndpoint</code> in <code>/assets/config.js</code> to the server's address.</p>
+    <form id="login-form" novalidate>
+      <label for="secret">Admin secret</label>
+      <input id="secret" name="secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <p class="error" id="login-error" role="alert" hidden></p>
+      <button class="btn solid" type="submit" id="login-submit">Sign in</button>
+    </form>
+  </section>
+
+  <section class="view" data-view="dashboard" aria-labelledby="dash-title" hidden>
+    <div class="view-head">
+      <h1 id="dash-title">Dashboard</h1>
+      <p class="stamp"><span id="dash-time"></span> <button class="link" type="button" data-refresh>Refresh</button></p>
+    </div>
+    <dl class="figures" id="figures" aria-busy="true">
+      <div><dt>Total users</dt><dd data-fig="total">–</dd></div>
+      <div><dt>MRR estimate</dt><dd data-fig="mrr">–</dd><p class="fine">Pro users × $9. Enterprise is invoiced and not counted. Stripe is the source of truth.</p></div>
+      <div><dt>New sign-ups today</dt><dd data-fig="today">–</dd><p class="fine">Since 00:00 UTC.</p></div>
+      <div class="plans-fig"><dt>Plans</dt><dd><span><b data-fig="free">–</b> Free</span><span><b data-fig="pro">–</b> Pro</span><span><b data-fig="enterprise">–</b> Enterprise</span></dd></div>
+    </dl>
+    <dl class="figures small">
+      <div><dt>Sign-ups, last 7 days</dt><dd data-fig="week">–</dd></div>
+      <div><dt>Live licenses</dt><dd data-fig="live">–</dd></div>
+      <div><dt>Revoked licenses</dt><dd data-fig="revoked">–</dd></div>
+    </dl>
+    <p class="error" data-error role="alert" hidden></p>
+  </section>
+
+  <section class="view" data-view="users" aria-labelledby="users-title" hidden>
+    <div class="view-head">
+      <h1 id="users-title">Users</h1>
+      <div class="filters">
+        <label class="search"><span class="sr-only">Search by email</span><input type="search" id="user-q" placeholder="Search by email" autocomplete="off" spellcheck="false"></label>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="grid" id="users-table">
+        <thead><tr><th scope="col">Email</th><th scope="col">Plan</th><th scope="col">Created (UTC)</th><th scope="col">Last sign-in (UTC)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="empty" data-empty hidden></p>
+    <p class="error" data-error role="alert" hidden></p>
+    <div class="pager" data-pager></div>
+  </section>
+
+  <section class="view" data-view="licenses" aria-labelledby="lic-title" hidden>
+    <div class="view-head">
+      <h1 id="lic-title">Licenses</h1>
+      <div class="filters">
+        <p class="seg" role="group" aria-label="Status">
+          <button type="button" data-status="" aria-pressed="true">All</button><button type="button" data-status="live" aria-pressed="false">Live</button><button type="button" data-status="revoked" aria-pressed="false">Revoked</button>
+        </p>
+        <label class="search"><span class="sr-only">Search by owner email</span><input type="search" id="lic-q" placeholder="Search by owner email" autocomplete="off" spellcheck="false"></label>
+      </div>
+    </div>
+    <p class="muted note">Full keys are never shown here; they go to their owner once, by email. The key column is the last six characters.</p>
+    <div class="table-wrap">
+      <table class="grid" id="lic-table">
+        <thead><tr><th scope="col">Key</th><th scope="col">Status</th><th scope="col">Belongs to</th><th scope="col">Plan</th><th scope="col">Issued (UTC)</th><th scope="col">Activated</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="empty" data-empty hidden></p>
+    <p class="error" data-error role="alert" hidden></p>
+    <div class="pager" data-pager></div>
+  </section>
+
+  <section class="view" data-view="stats" aria-labelledby="stats-title" hidden>
+    <div class="view-head">
+      <h1 id="stats-title">Stats</h1>
+    </div>
+    <article class="chart-block" aria-labelledby="signups-title">
+      <div class="chart-head">
+        <h2 id="signups-title">Sign-ups per day <span class="dim" id="signups-total"></span></h2>
+        <p class="seg" role="group" aria-label="Range">
+          <button type="button" data-days="30" aria-pressed="true">30 days</button><button type="button" data-days="90" aria-pressed="false">90 days</button>
+        </p>
+      </div>
+      <div class="chart" id="signups-chart">
+        <canvas role="img" aria-label="Sign-ups per day"></canvas>
+        <div class="tip" aria-hidden="true" hidden></div>
+      </div>
+      <details class="as-table">
+        <summary>Show as a table</summary>
+        <div class="table-wrap short"><table class="grid compact" id="signups-table"><thead><tr><th scope="col">Day (UTC)</th><th scope="col" class="num">Sign-ups</th></tr></thead><tbody></tbody></table></div>
+      </details>
+    </article>
+    <article class="chart-block" aria-labelledby="dist-title">
+      <div class="chart-head"><h2 id="dist-title">Plan distribution <span class="dim" id="dist-total"></span></h2></div>
+      <ul class="dist" id="dist"></ul>
+    </article>
+    <p class="error" data-error role="alert" hidden></p>
+  </section>
+
+</main>
+
+<p class="toast" id="toast" role="status" aria-live="polite" hidden></p>
+
+<script src="/assets/config.js"></script>
+<script src="/admin/admin.js"></script>
+</body>
+</html>

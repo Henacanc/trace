@@ -281,6 +281,8 @@ The system is flat, with tonal layering: Field Black, then Panel, then Panel Rai
 - Toast: bottom-centred #0e0e0e.
 - Progress: 2px segments that turn white when done.
 
+**Admin panel (`/admin/`).** A tool, not a page to sell from: same black field, Ink and Danger Ink, Inter, pill buttons and 8px radii, but denser. Body 14px; table headers, notes and controls 12-13px; tabular numbers throughout. The dashboard is a hairline-ruled grid of figures (2.5rem Display), never cards. Tables are hairline rows; row actions open an inline panel on Panel Raised beneath the row with an explicit second step for anything that emails or revokes. Revoke buttons use Danger Ink; the confirm is solid Danger. Charts: white bars (78% ink, hovered bar full white, others drop to 40%) with 4px rounded data-ends on a black field, faint gridlines, a white tooltip, and a table view under each chart. No motion beyond state changes.
+
 ### Motion
 - Easing: `--ease` cubic-bezier(.16, 1, .3, 1) on every transition and entrance.
 - Micro-interactions take .12 to .2s; button hover scale is .15s.
