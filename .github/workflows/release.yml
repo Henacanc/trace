@@ -65,7 +65,10 @@ jobs:
   build-mcp:
     name: MCP (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ${{ matrix.runner }}
+    # Pure Go with CGO off: every target cross-compiles on Linux, so no job waits on
+    # macOS runner capacity (darwin/arm64 once sat unacquired and blocked a release).
     continue-on-error: ${{ matrix.continue-on-error == true }}
+    timeout-minutes: 15
     strategy:
       matrix:
         include:
@@ -79,11 +82,11 @@ jobs:
             asset: trace-mcp-linux-aarch64
           - goos: darwin
             goarch: amd64
-            runner: macos-latest
+            runner: ubuntu-latest
             asset: trace-mcp-darwin-amd64
           - goos: darwin
             goarch: arm64
-            runner: macos-latest
+            runner: ubuntu-latest
             asset: trace-mcp-darwin-aarch64
             continue-on-error: true
 
